@@ -17,10 +17,12 @@
     <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
 
+    <string name="tab_phone">Telefoon</string>
     <string name="tab_status">Status</string>
     <string name="tab_settings">Instellingen</string>
 
     <!-- Status -->
+    <string name="gallery_phone_empty">Geen foto\'s of video\'s gevonden op de telefoon.</string>
     <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>

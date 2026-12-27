@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,12 +38,17 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
@@ -58,8 +64,19 @@ class MainActivity : ComponentActivity() {
         val scheduler = remember { BackupScheduler(this) }
         var tab by rememberSaveable { mutableIntStateOf(TAB_STATUS) }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
+        val phoneVm: PhoneGalleryViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer {
+                    PhoneGalleryViewModel(
+                        scan = { withContext(Dispatchers.IO) { MediaStoreScanner(contentResolver).scan(includeVideos = true) } },
+                        statuses = container.database.files().statuses(MediaStoreScanner.SOURCE),
+                    )
+                }
+            },
+        )
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             hasMediaPermission = hasMediaPermission()
+            if (hasMediaPermission) phoneVm.refresh()
         }
 
         val settingsVm: SettingsViewModel = viewModel(
@@ -97,6 +114,12 @@ class MainActivity : ComponentActivity() {
             bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
+                        selected = tab == TAB_PHONE,
+                        onClick = { tab = TAB_PHONE },
+                        icon = { Icon(Icons.Default.PhotoLibrary, null) },
+                        label = { Text(stringResource(R.string.tab_phone)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == TAB_STATUS,
                         onClick = { tab = TAB_STATUS },
                         icon = { Icon(Icons.Default.CloudUpload, null) },
@@ -112,6 +135,13 @@ class MainActivity : ComponentActivity() {
             },
         ) { padding ->
             when (tab) {
+                TAB_PHONE -> PhoneGalleryScreen(
+                    state = phoneVm.state.collectAsStateWithLifecycle().value,
+                    hasMediaPermission = hasMediaPermission,
+                    onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
+                    onOpen = {},
+                    modifier = Modifier.padding(padding),
+                )
                 TAB_STATUS -> StatusScreen(
                     state = statusVm.state.collectAsStateWithLifecycle().value,
                     hasMediaPermission = hasMediaPermission,
@@ -122,7 +152,7 @@ class MainActivity : ComponentActivity() {
                     onVerifyNas = statusVm::verifyNas,
                     modifier = Modifier.padding(padding),
                 )
-                else -> SettingsScreen(
+                TAB_SETTINGS -> SettingsScreen(
                     state = settingsVm.state.collectAsStateWithLifecycle().value,
                     onEdit = settingsVm::edit,
                     onAddFolder = { folderPicker.launch(null) },
@@ -165,8 +195,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val TAB_STATUS = 0
-        private const val TAB_SETTINGS = 1
+        private const val TAB_PHONE = 0
+        private const val TAB_STATUS = 1
+        private const val TAB_SETTINGS = 2
 
         /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
         fun folderName(treeDocumentId: String): String =

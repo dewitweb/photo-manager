@@ -1,0 +1,62 @@
+package io.github.dewitweb.nasbackup.app.ui
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.gallery.MonthGroup
+import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryState
+import io.github.dewitweb.nasbackup.app.gallery.PhoneItem
+import io.github.dewitweb.nasbackup.app.gallery.monthTitle
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.YearMonth
+import java.util.Locale
+
+@RunWith(AndroidJUnit4::class)
+class PhoneGalleryScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val opened = mutableListOf<String>()
+    private val december = YearMonth.of(2026, 12)
+
+    private fun show(state: PhoneGalleryState, permission: Boolean = true) = compose.setContent {
+        PhoneGalleryScreen(state, permission, onRequestPermission = { opened += "permission" }, onOpen = { opened += it.key })
+    }
+
+    @Test
+    fun shows_month_headers_and_status_per_item_and_opens_items() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE),
+            PhoneItem("media:2", "content://2", "b.mp4", MediaKind.VIDEO, BackupStatus.FAILED),
+        )
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+
+        compose.onNodeWithText(monthTitle(december)).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Veilig op de NAS").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Mislukt").assertIsDisplayed()
+        compose.onNodeWithTag("tile:media:2").performClick()
+        assertEquals(listOf("media:2"), opened)
+    }
+
+    @Test
+    fun asks_for_media_access_when_missing() {
+        show(PhoneGalleryState(loading = false), permission = false)
+        compose.onNodeWithText("Toegang geven").performClick()
+        assertEquals(listOf("permission"), opened)
+    }
+
+    @Test
+    fun month_title_is_in_the_given_language() {
+        assertEquals("december 2026", monthTitle(december, Locale.forLanguageTag("nl")))
+    }
+}

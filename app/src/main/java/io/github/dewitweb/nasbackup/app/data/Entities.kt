@@ -42,3 +42,5 @@ data class ContentIndexEntity(
 )
 
 data class StatusCount(val status: BackupStatus, val count: Int)
+
+data class KeyStatus(val key: String, val status: BackupStatus)

@@ -1,0 +1,87 @@
+package io.github.dewitweb.nasbackup.app.gallery
+
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.KeyStatus
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PhoneGalleryViewModelTest {
+    private val statuses = MutableStateFlow(listOf<KeyStatus>())
+    private var files = listOf<ScannedFile>()
+    private var permission = true
+
+    @Before
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun file(id: Int, name: String, at: String) =
+        ScannedFile("media:$id", "media", "content://media/$id", name, "DCIM/Camera/$name", 1, 1, Instant.parse(at).toEpochMilli())
+
+    private fun vm() = PhoneGalleryViewModel(
+        scan = { if (!permission) throw SecurityException("denied") else files },
+        statuses = statuses,
+        zone = ZoneId.of("Europe/Amsterdam"),
+    )
+
+    @Test
+    fun `groups media by month, newest first, with live backup status`() = runTest {
+        files = listOf(
+            file(1, "a.jpg", "2026-11-03T10:00:00Z"),
+            file(2, "b.mp4", "2026-12-24T10:00:00Z"),
+            file(3, "c.jpg", "2026-11-20T10:00:00Z"),
+        )
+        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        val months = vm.state.value.months
+        assertEquals(listOf(YearMonth.of(2026, 12), YearMonth.of(2026, 11)), months.map { it.month })
+        assertEquals(listOf("media:2"), months[0].items.map { it.key })
+        assertEquals(MediaKind.VIDEO, months[0].items[0].kind)
+        assertEquals(listOf("media:3", "media:1"), months[1].items.map { it.key })
+        assertEquals(listOf(null, BackupStatus.DONE), months[1].items.map { it.status })
+
+        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE), KeyStatus("media:3", BackupStatus.FAILED))
+        assertEquals(BackupStatus.FAILED, vm.state.value.months[1].items[0].status)
+    }
+
+    @Test
+    fun `a month boundary uses the phone's time zone`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-30T23:30:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertEquals(YearMonth.of(2026, 12), vm.state.value.months.single().month)
+    }
+
+    @Test
+    fun `missing media access is reported and a refresh after granting it loads the media`() = runTest {
+        permission = false
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertTrue(vm.state.value.noPermission)
+
+        permission = true
+        vm.refresh()
+        assertEquals(1, vm.state.value.months.single().items.size)
+    }
+}

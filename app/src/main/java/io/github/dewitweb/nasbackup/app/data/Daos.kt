@@ -37,6 +37,9 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status = 'FAILED' ORDER BY captured_at DESC")
     fun failed(): Flow<List<BackupFileEntity>>
 
+    @Query("SELECT `key`, status FROM backup_files WHERE source = :source")
+    fun statuses(source: String): Flow<List<KeyStatus>>
+
     @Upsert
     suspend fun upsert(files: List<BackupFileEntity>)
 
