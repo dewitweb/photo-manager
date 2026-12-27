@@ -32,12 +32,12 @@ class TrashRequest(val id: Long, val sender: IntentSender) {
  * the app has "Media beheren" access. The activity launches each [requests] item while it is started, one dialog at
  * a time: it calls [launching] first and reports the answer via [onResult]. A request not shown within
  * [timeoutMillis] counts as cancelled, so a lost request never blocks later deletes; once shown, the app waits for
- * the user's real answer, at most [shownTimeoutMillis] or until the activity is closed for good ([abandonShown]).
+ * the user's real answer, or until the activity is closed for good ([abandonShown]). Only one request exists at a
+ * time, so a result always belongs to the dialog that produced it.
  */
 class PhoneTrash(
     private val context: Context,
     private val timeoutMillis: Long = TIMEOUT_MILLIS,
-    private val shownTimeoutMillis: Long = SHOWN_TIMEOUT_MILLIS,
     private val createRequest: (List<String>) -> IntentSender = { uris ->
         MediaStore.createTrashRequest(context.contentResolver, uris.map { it.toUri() }, true).intentSender
     },
@@ -56,7 +56,8 @@ class PhoneTrash(
             _requests.send(request)
             val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
             if (!shown && synchronized(lock) { giveUpUnlessShown(request) }) return@withLock false
-            withTimeoutOrNull(shownTimeoutMillis) { request.result.await() } ?: false
+            // No limit once shown: the dialog may still be on screen, and its answer must never meet another request.
+            request.result.await()
         } finally {
             synchronized(lock) {
                 request.result.complete(false)
@@ -74,7 +75,7 @@ class PhoneTrash(
 
     /** Returns false when the request was already given up; the activity must not show it then. */
     fun launching(request: TrashRequest): Boolean = synchronized(lock) {
-        if (request.result.isCompleted) return false
+        if (request.result.isCompleted || (launched != null && launched !== request)) return false
         launched = request
         request.shown.complete(Unit)
         true
@@ -112,6 +113,5 @@ class PhoneTrash(
 
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
-        const val SHOWN_TIMEOUT_MILLIS = 15 * 60_000L
     }
 }

@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +20,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PhoneTrashTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val trash = PhoneTrash(context, timeoutMillis = 1_000, shownTimeoutMillis = 900_000) {
+    private val trash = PhoneTrash(context, timeoutMillis = 1_000) {
         PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE).intentSender
     }
 
@@ -90,15 +92,27 @@ class PhoneTrashTest {
     }
 
     @Test
-    fun `a shown dialog without any answer is cancelled after the safety timeout`() = runTest {
-        val deleting = async { trash.trash(listOf("content://media/1")) }
+    fun `regression - an old dialog answered after any delay completes only its own request`() = runTest {
+        val first = async { trash.trash(listOf("content://media/1")) }
         runCurrent()
-        val request = trash.requests.first()
-        assertTrue(trash.launching(request))
-        advanceTimeBy(900_001)
-        assertFalse(deleting.await())
-        trash.onResult(request.id, true)
-        assertFalse(trash.launching(request))
+        val old = trash.requests.first()
+        assertTrue(trash.launching(old))
+
+        val second = async { trash.trash(listOf("content://media/2")) }
+        advanceTimeBy(3_600_000)
+        assertNull(withTimeoutOrNull(1) { trash.requests.first() })
+        assertFalse(first.isCompleted)
+
+        trash.onResult(old.id, true)
+        assertTrue(first.await())
+        runCurrent()
+        val next = trash.requests.first()
+        assertTrue(trash.launching(next))
+        trash.onResult(old.id, true)
+        runCurrent()
+        assertFalse(second.isCompleted)
+        trash.onResult(next.id, false)
+        assertFalse(second.await())
     }
 
     @Test
