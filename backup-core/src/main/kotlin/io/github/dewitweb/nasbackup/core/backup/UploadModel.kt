@@ -16,6 +16,12 @@ interface LocalFile {
     /** Path relative to the source folder ('/'-separated); for photos/videos usually just [name]. */
     val relativePath: String get() = name
 
+    /**
+     * Optional grouping folder(s) on the NAS for photos/videos, e.g. `Camera` or `WhatsApp/Video's`
+     * ('/'-separated), placed before the year/month folders.
+     */
+    val category: String? get() = null
+
     fun open(): InputStream
 }
 

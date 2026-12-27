@@ -25,14 +25,16 @@ fun interface TargetStrategy {
     fun plan(file: LocalFile): TargetPlan
 }
 
-/** Photos and videos: `<baseDir>/yyyy/MM/<name>` by capture date in [zone]. */
+/** Photos and videos: `<baseDir>/[<category>/]yyyy/MM/<name>` by capture date in [zone]. */
 class DateTargetStrategy(baseDir: String, private val zone: ZoneId = ZoneId.systemDefault()) : TargetStrategy {
     private val baseDir = RemotePaths.normalizeBaseDir(baseDir)
 
     override fun plan(file: LocalFile): TargetPlan {
         val date = file.capturedAt.atZone(zone)
+        val category = file.category.orEmpty().split('/').filter { it.isNotBlank() }.map(RemotePaths::sanitizeSegment)
         val path = RemotePaths.join(
             baseDir,
+            *category.toTypedArray(),
             date.year.toString().padStart(4, '0'),
             date.monthValue.toString().padStart(2, '0'),
             RemotePaths.sanitizeSegment(file.name),

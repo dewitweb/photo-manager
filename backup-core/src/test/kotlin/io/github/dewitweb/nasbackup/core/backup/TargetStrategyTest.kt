@@ -30,6 +30,27 @@ class TargetStrategyTest {
     }
 
     @Test
+    fun `date strategy puts the category folders before year and month`() {
+        val strategy = DateTargetStrategy("/photo", amsterdam)
+        val at = Instant.parse("2026-03-15T10:00:00Z")
+        assertEquals("/photo/Camera/2026/03/a.jpg", strategy.plan(TestFile("a.jpg", ByteArray(0), at, category = "Camera")).path)
+        assertEquals(
+            "/photo/WhatsApp/Video's/2026/03/v.mp4",
+            strategy.plan(TestFile("v.mp4", ByteArray(0), at, category = "WhatsApp/Video's")).path,
+        )
+        assertEquals("/photo/a_b/2026/03/x.jpg", strategy.plan(TestFile("x.jpg", ByteArray(0), at, category = "/a:b//")).path)
+        assertEquals("/photo/2026/03/x.jpg", strategy.plan(TestFile("x.jpg", ByteArray(0), at, category = " ")).path)
+    }
+
+    @Test
+    fun `regression - category cannot escape the base directory`() {
+        val plan = DateTargetStrategy("/photo", amsterdam)
+            .plan(TestFile("x.jpg", ByteArray(0), Instant.parse("2026-03-15T10:00:00Z"), category = "../../etc"))
+        assertTrue(plan.path.startsWith("/photo/"), plan.path)
+        assertFalse(plan.path.contains("/../"), plan.path)
+    }
+
+    @Test
     fun `date strategy sanitizes the file name`() {
         val plan = DateTargetStrategy("/photo", amsterdam)
             .plan(TestFile("a:b.jpg", ByteArray(0), Instant.parse("2026-03-15T10:00:00Z")))

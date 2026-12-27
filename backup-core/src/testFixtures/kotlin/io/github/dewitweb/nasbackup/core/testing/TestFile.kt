@@ -13,6 +13,7 @@ class TestFile(
     override val capturedAt: Instant = Instant.parse("2026-03-15T10:00:00Z"),
     override val relativePath: String = name,
     override val id: String = relativePath,
+    override val category: String? = null,
 ) : LocalFile {
     var unreadable = false
     var opens = 0
