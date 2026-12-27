@@ -48,7 +48,11 @@ class MigrationTest {
             db.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('abc', '/p/a.jpg', 1)")
             db.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('def', '/p/restored.jpg', 1)")
         }
-        helper.runMigrationsAndValidate(DB, 3, true).close()
+        helper.runMigrationsAndValidate(DB, 3, true).use { db ->
+            db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tmp_backup_files_sha'").use {
+                assertEquals(0, it.count)
+            }
+        }
 
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, DB)
             .allowMainThreadQueries().build()

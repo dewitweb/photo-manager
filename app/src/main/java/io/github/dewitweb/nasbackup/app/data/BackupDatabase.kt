@@ -23,10 +23,13 @@ abstract class BackupDatabase : RoomDatabase() {
     /** Fills the new capture dates of the content index from the backed-up phone files. */
     class Migration2To3 : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            // Without an index on sha256 the lookup per row makes this quadratic; dropped so the schema stays as exported.
+            db.execSQL("CREATE INDEX IF NOT EXISTS tmp_backup_files_sha ON backup_files(sha256)")
             db.execSQL(
                 "UPDATE content_index SET captured_at = " +
                     "(SELECT captured_at FROM backup_files b WHERE b.sha256 = content_index.sha256 LIMIT 1)",
             )
+            db.execSQL("DROP INDEX tmp_backup_files_sha")
         }
     }
 
