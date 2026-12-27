@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -77,6 +78,14 @@ class SettingsRepositoryTest {
         val loaded = repo(SecretCipher { otherKey }).current()
         assertEquals("", loaded.password)
         assertEquals("wouter", loaded.username)
+    }
+
+    @Test
+    fun `regression - the choice to continue without Media beheren is remembered across restarts`() = scope.runTest {
+        assertFalse(repo().manageMediaDeclined.first())
+        repo().setManageMediaDeclined(true)
+        repo().save(settings)
+        assertTrue(repo().manageMediaDeclined.first())
     }
 
     @Test

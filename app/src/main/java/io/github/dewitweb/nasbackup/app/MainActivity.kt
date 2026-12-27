@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(Tab.STATUS) }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+        val manageMediaDeclined by container.settings.manageMediaDeclined.collectAsStateWithLifecycle(initialValue = true)
         val snackbar = remember { SnackbarHostState() }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
@@ -195,6 +196,8 @@ class MainActivity : ComponentActivity() {
                 deletions = container.deletions,
                 deleter = container.deleteExecutor,
                 phoneTrash = container.phoneTrash,
+                manageMediaDeclined = manageMediaDeclined,
+                onManageMediaDeclined = { container.settings.setManageMediaDeclined(true) },
                 snackbar = snackbar,
                 onClose = { viewer = null },
             )

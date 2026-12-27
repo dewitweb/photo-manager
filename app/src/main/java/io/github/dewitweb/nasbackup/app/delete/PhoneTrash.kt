@@ -39,7 +39,6 @@ class PhoneTrash(
     private val _requests = Channel<TrashRequest>(Channel.UNLIMITED)
     val requests: Flow<TrashRequest> = _requests.receiveAsFlow()
     @Volatile private var launched: TrashRequest? = null
-    @Volatile private var continueWithConfirmation = false
 
     suspend fun trash(uris: List<String>): Boolean = mutex.withLock {
         val request = TrashRequest(createRequest(uris))
@@ -60,14 +59,9 @@ class PhoneTrash(
         launched = null
     }
 
-    /** True before the first phone delete while the app lacks "Media beheren" access and the user was not asked yet. */
-    fun shouldAskManageMedia(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !continueWithConfirmation && !MediaStore.canManageMedia(context)
-
-    /** The user chose to keep confirming each delete in Android's own dialog. */
-    fun continueWithConfirmation() {
-        continueWithConfirmation = true
-    }
+    /** True before the first phone delete while the app lacks "Media beheren" access and the user has not declined it. */
+    fun shouldAskManageMedia(declined: Boolean): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !declined && !MediaStore.canManageMedia(context)
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun manageMediaSettings(): Intent =

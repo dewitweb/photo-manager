@@ -44,6 +44,13 @@ class SettingsRepository(
 
     suspend fun update(transform: (NasSettings) -> NasSettings) = save(transform(current()))
 
+    /** True once the user chose to delete from the phone without "Media beheren" access. */
+    val manageMediaDeclined: Flow<Boolean> = store.data.map { it[MANAGE_MEDIA_DECLINED] ?: false }
+
+    suspend fun setManageMediaDeclined(declined: Boolean) {
+        store.edit { it[MANAGE_MEDIA_DECLINED] = declined }
+    }
+
     private fun toSettings(p: Preferences): NasSettings {
         val defaults = NasSettings()
         return NasSettings(
@@ -84,5 +91,6 @@ class SettingsRepository(
         val FOLDER_SORT_DESCENDING = booleanPreferencesKey("folder_sort_descending")
         val PHONE_SWIPE_DELETE = stringPreferencesKey("phone_swipe_delete")
         val FOLDERS = stringPreferencesKey("folders")
+        val MANAGE_MEDIA_DECLINED = booleanPreferencesKey("manage_media_declined")
     }
 }

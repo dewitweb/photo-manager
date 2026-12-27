@@ -44,6 +44,8 @@ fun ViewerHost(
     deletions: DeletionController,
     deleter: DeleteExecutor,
     phoneTrash: PhoneTrash,
+    manageMediaDeclined: Boolean,
+    onManageMediaDeclined: suspend () -> Unit,
     snackbar: SnackbarHostState,
     onClose: () -> Unit,
 ) {
@@ -60,7 +62,11 @@ fun ViewerHost(
     }
 
     fun schedule(plan: DeletePlan) {
-        if (plan.phone.isNotEmpty() && phoneTrash.shouldAskManageMedia()) dialog = DeleteDialog.ManageMedia(plan) else deletions.schedule(plan)
+        if (plan.phone.isNotEmpty() && phoneTrash.shouldAskManageMedia(manageMediaDeclined)) {
+            dialog = DeleteDialog.ManageMedia(plan)
+        } else {
+            deletions.schedule(plan)
+        }
     }
 
     fun decide(target: DeleteTarget) = scope.launch {
@@ -122,7 +128,7 @@ fun ViewerHost(
             },
             onContinue = {
                 dialog = null
-                phoneTrash.continueWithConfirmation()
+                scope.launch { onManageMediaDeclined() }
                 deletions.schedule(d.plan)
             },
             onDismiss = { dialog = null },
