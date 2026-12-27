@@ -50,6 +50,15 @@ class RemoteSessionTest {
     }
 
     @Test
+    fun `regression - a missing file on a healthy connection is reported without reconnecting`() = runTest {
+        val session = session()
+        session.use { it.stat("/") }
+        val error = runCatching { session.use { it.openRead("/missing.jpg").use { s -> s.read() } } }.exceptionOrNull()
+        assertEquals(true, error is java.io.IOException)
+        assertEquals(1, nas.connects)
+    }
+
+    @Test
     fun `login problems are not retried`() = runTest {
         var attempts = 0
         val session = session { attempts++; throw AuthenticationFailedException("wrong password") }

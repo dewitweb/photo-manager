@@ -53,6 +53,8 @@ class RemoteSession(
                 return block(existing)
             } catch (e: IOException) {
                 if (e is AuthenticationFailedException || e is UnknownHostKeyException || e is HostKeyMismatchException) throw e
+                // A file-level error (e.g. no such file) on a healthy connection must not trigger a reconnect and retry.
+                if (runCatching { existing.stat("/") }.isSuccess) throw e
                 closeConnection()
             }
         }
