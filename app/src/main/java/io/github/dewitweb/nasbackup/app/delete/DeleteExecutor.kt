@@ -1,0 +1,100 @@
+package io.github.dewitweb.nasbackup.app.delete
+
+import androidx.room.withTransaction
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import kotlinx.coroutines.CancellationException
+
+/** What the user swiped away: a phone item, or a NAS file (with the answer about its phone copies, if asked). */
+sealed interface DeleteTarget {
+    data class Phone(val target: PhoneTarget) : DeleteTarget
+    data class Nas(val path: String, val choice: PhoneCopyChoice? = null) : DeleteTarget
+}
+
+/**
+ * Loads the facts for [DeletePolicy] and carries out a [DeletePlan]: phone files to the Android trash first, then the
+ * NAS file, then the database. Locks and shared NAS files are checked again right before deleting.
+ */
+class DeleteExecutor(
+    private val db: BackupDatabase,
+    private val deleteOnNas: suspend (path: String) -> Unit,
+    private val trashPhone: suspend (uris: List<String>) -> Boolean,
+    private val phoneMode: suspend () -> PhoneDeleteMode,
+) {
+    private val files get() = db.files()
+    private val locks get() = db.locks()
+
+    suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
+        is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), phoneMode())
+        is DeleteTarget.Nas -> nasFacts(target.path).let { facts ->
+            target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts)
+        }
+    }
+
+    suspend fun phoneFacts(target: PhoneTarget): PhoneFacts {
+        val row = files.get(target.key)
+        val remote = row?.remotePath
+        return PhoneFacts(
+            target = target,
+            locked = locks.isLocked(LockScope.PHONE, target.key),
+            status = row?.status,
+            remotePath = remote,
+            nasLocked = remote != null && locks.isLocked(LockScope.NAS, remote),
+            nasSharedWithOthers = remote != null && files.byRemotePath(remote).any { it.key != target.key },
+        )
+    }
+
+    suspend fun nasFacts(path: String): NasFacts = NasFacts(
+        path = path,
+        locked = locks.isLocked(LockScope.NAS, path),
+        phoneCopies = files.byRemotePath(path).map {
+            PhoneCopy(PhoneTarget(it.key, it.uri), locks.isLocked(LockScope.PHONE, it.key), inMediaStore = it.source == MediaStoreScanner.SOURCE)
+        },
+    )
+
+    suspend fun execute(plan: DeletePlan): DeleteOutcome {
+        val keys = plan.phone.mapTo(HashSet()) { it.key }
+        if (keys.any { locks.isLocked(LockScope.PHONE, it) }) return DeleteOutcome.Locked
+        var nasPath = plan.nasPath
+        var kept = plan.nasKept
+        if (nasPath != null) {
+            val keepReason = when {
+                locks.isLocked(LockScope.NAS, nasPath) -> NasKeepReason.LOCKED
+                keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys } -> NasKeepReason.SHARED
+                else -> null
+            }
+            if (keepReason != null) {
+                if (keys.isEmpty()) return DeleteOutcome.Locked
+                nasPath = null
+                kept = keepReason
+            }
+        }
+        if (keys.isNotEmpty() && !trashPhone(plan.phone.map { it.uri })) return DeleteOutcome.Cancelled
+        if (nasPath != null) {
+            try {
+                deleteOnNas(nasPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return DeleteOutcome.Failed(phoneTrashed = keys.isNotEmpty(), cause = e)
+            }
+            forgetNasCopy(nasPath, keys, plan.afterNas)
+        }
+        return DeleteOutcome.Done(phoneTrashed = keys.isNotEmpty(), nasDeleted = nasPath != null, nasKept = kept)
+    }
+
+    /** No backup row may keep pointing at the deleted file: identical photos share one NAS file. */
+    private suspend fun forgetNasCopy(path: String, trashed: Set<String>, after: AfterNasDelete) = db.withTransaction {
+        db.contentIndex().deleteByPath(path)
+        files.byRemotePath(path).forEach { row ->
+            when {
+                row.key in trashed -> files.delete(listOf(row.key))
+                after == AfterNasDelete.EXCLUDE -> files.markExcluded(row.key)
+                else -> files.markPending(row.key)
+            }
+        }
+        locks.unlock(LockScope.NAS, path)
+    }
+}

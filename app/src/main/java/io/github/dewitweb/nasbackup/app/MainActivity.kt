@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +79,12 @@ class MainActivity : ComponentActivity() {
         val requestPermission = { permissionLauncher.launch(requestedPermissions()) }
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let { settingsVm.addFolder(takeFolder(it)) }
+        }
+        val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            container.phoneTrash.onResult(result.resultCode == RESULT_OK)
+        }
+        LaunchedEffect(Unit) {
+            container.phoneTrash.requests.collect { trashLauncher.launch(IntentSenderRequest.Builder(it).build()) }
         }
 
         Scaffold(bottomBar = { MainNavigationBar(tab, onSelect = { tab = it }) }) { padding ->

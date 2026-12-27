@@ -13,7 +13,11 @@ import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
+import io.github.dewitweb.nasbackup.app.delete.DeletionController
+import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
+import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -77,6 +81,20 @@ class AppContainer(private val context: Context) {
     val nasImages: NasImageStore by lazy {
         NasImageStore(nasSessions, ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024))
     }
+
+    val phoneTrash: PhoneTrash by lazy { PhoneTrash(context) }
+
+    val deleteExecutor: DeleteExecutor by lazy {
+        DeleteExecutor(
+            database,
+            deleteOnNas = { path -> nasSessions.use { NasDeleter().delete(it, path) } },
+            trashPhone = phoneTrash::trash,
+            phoneMode = { settings.current().phoneSwipeDelete },
+        )
+    }
+
+    /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
+    val deletions: DeletionController by lazy { DeletionController(appScope, deleteExecutor::execute) }
 
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 
