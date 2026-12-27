@@ -13,6 +13,7 @@ fun ViewerHost(
     phone: PhoneGalleryViewModel,
     nas: NasGalleryViewModel,
     nasImages: NasImageStore,
+    openNasVideo: () -> NasVideoConnection,
     onClose: () -> Unit,
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
@@ -31,5 +32,6 @@ fun ViewerHost(
                 LockScope.NAS -> nas.toggleLock(item.id)
             }
         },
+        videoPlayer = { source, modifier -> ExoVideoPlayer(source, openNasVideo, modifier) },
     )
 }

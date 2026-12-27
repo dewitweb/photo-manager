@@ -2,6 +2,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,8 +19,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,12 +56,17 @@ data class ViewerItem(
     val takenAt: LocalDateTime? = null,
     /** Shown when no capture time is known, e.g. the month of a NAS `yyyy/MM` folder. */
     val fallbackMonth: YearMonth? = null,
+    /** Where to play a video from; null for photos. */
+    val video: VideoSource? = null,
 )
 
 /** [lockScope] tells which locks apply: phone photos and NAS files are locked separately. */
 data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val lockScope: LockScope = LockScope.PHONE)
 
-/** Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. */
+/**
+ * Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. A video plays inline
+ * after tapping its play button, in [videoPlayer]; it is stopped when another page is shown or the viewer closes.
+ */
 @Composable
 fun MediaViewer(
     request: ViewerRequest,
@@ -65,11 +75,14 @@ fun MediaViewer(
     lookupTakenAt: suspend (ViewerItem) -> LocalDateTime? = { null },
     locked: Set<String> = emptySet(),
     onToggleLock: (ViewerItem) -> Unit = {},
+    videoPlayer: VideoPlayerContent = { _, _ -> },
 ) {
     BackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = request.startIndex.coerceIn(0, (request.items.size - 1).coerceAtLeast(0))) {
         request.items.size
     }
+    var playing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pager.currentPage) { playing = null }
     VerticalPager(state = pager, modifier = modifier.fillMaxSize().background(Color.Black).testTag("viewer"), key = { request.items[it].id }) { page ->
         val item = request.items[page]
         LockMenuBox(
@@ -84,8 +97,16 @@ fun MediaViewer(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (item.kind == MediaKind.VIDEO) {
-                Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
+            val video = item.video
+            if (video != null && playing == item.id) {
+                videoPlayer(video, Modifier.fillMaxSize())
+            } else if (item.kind == MediaKind.VIDEO) {
+                Icon(
+                    Icons.Default.PlayCircle,
+                    null,
+                    Modifier.align(Alignment.Center).size(72.dp).clickable(enabled = video != null) { playing = item.id }.testTag("viewerPlay"),
+                    tint = Color.White,
+                )
             }
             InfoHeader(item, lookupTakenAt, item.id in locked)
         }

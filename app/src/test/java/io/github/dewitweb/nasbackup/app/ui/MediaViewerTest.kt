@@ -1,15 +1,20 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
+import io.github.dewitweb.nasbackup.app.gallery.NasVideo
+import io.github.dewitweb.nasbackup.app.gallery.VideoSource
 import io.github.dewitweb.nasbackup.app.gallery.ViewerItem
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.formatTakenAt
@@ -57,5 +62,28 @@ class MediaViewerTest {
         compose.onNodeWithText("Camera / 2026 / 12").assertIsDisplayed()
         compose.onNodeWithText("IMG_9.jpg").assertIsDisplayed()
         compose.onNodeWithText(formatTakenAt(java.time.LocalDateTime.of(2026, 12, 24, 14, 32))).assertIsDisplayed()
+    }
+
+    @Test
+    fun tapping_play_plays_the_video_inline_and_swiping_away_stops_it() {
+        val video = ViewerItem("v1", "VID_1.mp4", MediaKind.VIDEO, image = "x", preview = "x", video = NasVideo("/p/VID_1.mp4", 10))
+        val played = mutableListOf<VideoSource>()
+        compose.setContent {
+            MediaViewer(ViewerRequest(listOf(video) + items, 0), onClose = {}, videoPlayer = { source, modifier ->
+                played += source
+                Text("playing", modifier.testTag("fakePlayer"))
+            })
+        }
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("viewerPlay").performClick()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(NasVideo("/p/VID_1.mp4", 10), played.first())
+
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("viewerPage:id1").assertIsDisplayed()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("viewer").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("viewerPlay").assertIsDisplayed()
     }
 }

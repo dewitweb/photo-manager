@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        viewer?.let { request -> ViewerHost(request, phoneVm, nasVm, container.nasImages, onClose = { viewer = null }) }
+        viewer?.let { request -> ViewerHost(request, phoneVm, nasVm, container.nasImages, container::nasVideoConnection, onClose = { viewer = null }) }
     }
 
     @Composable

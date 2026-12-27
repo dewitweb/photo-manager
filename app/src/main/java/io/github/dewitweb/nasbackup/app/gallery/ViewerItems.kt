@@ -26,6 +26,7 @@ private fun PhoneItem.toViewerItem() = ViewerItem(
     key, name, kind, image = uri, preview = LocalThumbnail(uri, VIEWER_PREVIEW_PX),
     folder = folder.replace("/", " / "),
     takenAt = Instant.ofEpochMilli(capturedAtMillis).atZone(ZoneId.systemDefault()).toLocalDateTime(),
+    video = if (kind == MediaKind.VIDEO) LocalVideo(uri) else null,
 )
 
 private fun NasMedia.toViewerItem(folderTitle: String): ViewerItem {
@@ -40,6 +41,7 @@ private fun NasMedia.toViewerItem(folderTitle: String): ViewerItem {
         preview = preview,
         folder = folderTitle,
         fallbackMonth = monthFromFolder(path),
+        video = if (kind == MediaKind.VIDEO) NasVideo(path, entry.size) else null,
     )
 }
 
