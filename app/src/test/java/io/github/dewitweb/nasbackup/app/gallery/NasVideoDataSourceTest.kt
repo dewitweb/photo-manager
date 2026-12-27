@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
@@ -98,5 +99,17 @@ class NasVideoDataSourceTest {
         assertArrayEquals(data.copyOfRange(800, 1000), source.readAll())
         source.close()
         assertEquals(2, nas.connects)
+    }
+
+    @Test
+    fun `regression - a failed login is not retried`() {
+        var attempts = 0
+        val failing = NasVideoConnection {
+            attempts++
+            throw AuthenticationFailedException("wrong password")
+        }
+        val source = NasVideoDataSource(failing, "/p/v.mp4", data.size.toLong())
+        assertThrows(AuthenticationFailedException::class.java) { source.open(DataSpec(uri)) }
+        assertEquals(1, attempts)
     }
 }

@@ -9,30 +9,37 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
+import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import java.io.IOException
 import java.io.InputStream
 
 /**
  * The NAS connection of one video player, separate from the gallery's shared session so streaming never blocks
  * browsing. It connects on first use (on the player's loading thread) and is closed when the player is released.
- * A dropped connection is replaced once per open.
+ * A dropped connection is replaced once per open; login and host key errors are never retried.
  */
 class NasVideoConnection(private val connect: () -> RemoteFs) : AutoCloseable {
     private var remote: RemoteFs? = null
     private var closed = false
 
     @Synchronized
-    fun openRead(path: String, offset: Long): InputStream = try {
-        remote().openRead(path, offset)
-    } catch (_: IOException) {
-        drop()
-        remote().openRead(path, offset)
-    }
-
-    private fun remote(): RemoteFs {
+    fun openRead(path: String, offset: Long): InputStream {
         if (closed) throw IOException("NAS video connection is closed")
-        return remote ?: connect().also { remote = it }
+        val existing = remote
+        if (existing != null) {
+            try {
+                return existing.openRead(path, offset)
+            } catch (e: IOException) {
+                if (e is AuthenticationFailedException || e is UnknownHostKeyException || e is HostKeyMismatchException) throw e
+                // A file-level error on a healthy connection must not trigger a reconnect and retry.
+                if (runCatching { existing.stat("/") }.isSuccess) throw e
+                drop()
+            }
+        }
+        return connect().also { remote = it }.openRead(path, offset)
     }
 
     private fun drop() {
