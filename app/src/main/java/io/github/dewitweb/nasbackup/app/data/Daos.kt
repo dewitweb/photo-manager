@@ -131,11 +131,11 @@ interface ContentIndexDao {
     @Query("SELECT * FROM content_index WHERE sha256 = :sha256")
     fun find(sha256: String): ContentIndexEntity?
 
-    /** Upsert that never erases a known capture date: a null [capturedAt] keeps the stored one. */
+    /** Upsert that never changes a known capture date: [capturedAt] is only stored when none is known yet. */
     @Query(
         "INSERT INTO content_index (sha256, remote_path, size, captured_at) VALUES (:sha256, :remotePath, :size, :capturedAt) " +
             "ON CONFLICT(sha256) DO UPDATE SET remote_path = excluded.remote_path, size = excluded.size, " +
-            "captured_at = COALESCE(excluded.captured_at, captured_at)",
+            "captured_at = COALESCE(captured_at, excluded.captured_at)",
     )
     fun put(sha256: String, remotePath: String, size: Long, capturedAt: Long?)
 

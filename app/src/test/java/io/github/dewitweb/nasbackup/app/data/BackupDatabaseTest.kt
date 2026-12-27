@@ -149,14 +149,16 @@ class BackupDatabaseTest {
     }
 
     @Test
-    fun `regression - recording content again without a date keeps the known capture date`() = runTest {
+    fun `regression - recording content again never changes a known capture date`() = runTest {
         val index = RoomUploadIndex(db.contentIndex())
         index.record("abc", "/photo/2026/03/a.jpg", 10, 7_000)
         index.record("abc", "/photo/Camera/2026/03/a.jpg", 10, null)
         assertEquals(7_000L, db.contentIndex().find("abc")!!.capturedAt)
         assertEquals(mapOf("/photo/Camera/2026/03/a.jpg" to 7_000L), db.contentIndex().capturedAt(listOf("/photo/Camera/2026/03/a.jpg")))
         index.record("abc", "/photo/Camera/2026/03/a.jpg", 10, 8_000)
-        assertEquals(8_000L, db.contentIndex().find("abc")!!.capturedAt)
+        assertEquals(7_000L, db.contentIndex().find("abc")!!.capturedAt)
+        index.record("new", "/photo/Camera/2026/03/b.jpg", 10, 8_000)
+        assertEquals(8_000L, db.contentIndex().find("new")!!.capturedAt)
     }
 
     @Test

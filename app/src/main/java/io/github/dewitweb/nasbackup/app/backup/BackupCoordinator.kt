@@ -159,7 +159,8 @@ class BackupCoordinator(
     /**
      * Moves photos/videos already on the NAS whose folder no longer matches the current layout (e.g. after turning
      * "folder per app" on), then removes the emptied old folders. Only files under the photo folder are touched and
-     * nothing is overwritten. Files that turn out to be missing on the NAS are backed up again in the next run.
+     * nothing is overwritten. Only the category part of the path changes: a file keeps its year/month folder, and a file
+     * without one is not moved (the phone's date may be wrong, e.g. for a restored photo). Files that turn out to be missing on the NAS are backed up again in the next run.
      * Best effort: on connection problems it stops and continues in the next run. Returns the number of moved files.
      */
     private suspend fun relocateMedia(settings: NasSettings, strategy: TargetStrategy): Int {
@@ -170,7 +171,7 @@ class BackupCoordinator(
             .groupBy { it.remotePath!! }
             .mapNotNull { (from, sharing) ->
                 val owners = sharing.sortedBy { it.key }
-                val targets = owners.map { strategy.plan(openFile(it)).path }
+                val targets = owners.map { keepMonth(strategy.plan(openFile(it)).path, from) ?: return@mapNotNull null }
                 // Already in a folder that fits one of the phone files: leave it there.
                 if (targets.any { RemotePaths.parent(it) == RemotePaths.parent(from) }) null else Triple(owners, from, targets.first())
             }
@@ -199,5 +200,16 @@ class BackupCoordinator(
             // NAS unreachable or a move failed: what was moved is recorded; the rest is retried next run.
         }
         return moved
+    }
+
+    /** [planned] (`.../yyyy/MM/<name>`) with the year/month folder of [current]; null when [current] has none. */
+    private fun keepMonth(planned: String, current: String): String? {
+        val month = MONTH_FOLDER.find(current)?.groupValues?.get(1) ?: return null
+        val categoryDir = RemotePaths.parent(RemotePaths.parent(RemotePaths.parent(planned)))
+        return "$categoryDir/$month/${planned.substringAfterLast('/')}"
+    }
+
+    private companion object {
+        val MONTH_FOLDER = Regex("""/(\d{4}/\d{2})/[^/]+$""")
     }
 }

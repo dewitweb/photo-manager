@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
+import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.runBlocking
@@ -41,6 +42,7 @@ class RestoredFileBackupTest {
     private val lock = Mutex()
     private val path = "/photo/Phone/Camera/2026/03/IMG_1.jpg"
     private val data = Random(5).nextBytes(5_000)
+    private val march = Instant.parse("2026-03-15T10:00:00Z").toEpochMilli()
     private val settings = NasSettings(
         addresses = listOf(NasAddress("192.168.1.10")),
         username = "wouter",
@@ -76,7 +78,15 @@ class RestoredFileBackupTest {
         mediaScanLock = lock,
     )
 
-    private suspend fun restore() = nas.connect().use { restorer().restore(it, path) }
+    private suspend fun restore(from: String = path) = nas.connect().use { restorer().restore(it, from) }
+
+    /** Restores [from] with a known capture date, then the phone loses its DATE_TAKEN (date becomes the restore time). */
+    private suspend fun restoreAndLoseDate(from: String) {
+        nas.put(from, data)
+        RoomUploadIndex(db.contentIndex()).record(Sha256.of(data), from, data.size.toLong(), march)
+        restore(from)
+        phone.datesTaken.clear()
+    }
 
     @Before
     fun setUp() {
@@ -147,5 +157,36 @@ class RestoredFileBackupTest {
 
         assertEquals(BackupOutcome.Finished(uploaded = 0, alreadyPresent = 1, failed = 0), coordinator().run(settings))
         assertBackedUpOnce()
+    }
+
+    @Test
+    fun `regression - a restored photo that lost its phone date stays in its NAS month and keeps its known date`() = runTest {
+        restoreAndLoseDate(path)
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertBackedUpOnce()
+        assertEquals(march, db.contentIndex().find(Sha256.of(data))!!.capturedAt)
+    }
+
+    @Test
+    fun `regression - moving to the folder per app layout keeps the NAS month and the known date`() = runTest {
+        nas.files.clear()
+        restoreAndLoseDate("/photo/Phone/2026/03/IMG_1.jpg")
+
+        val outcome = coordinator().run(settings) as BackupOutcome.Finished
+
+        assertEquals(1, outcome.relocated)
+        val moved = nas.files.keys.single()
+        assertTrue(moved, moved.endsWith("/2026/03/IMG_1.jpg") && moved != "/photo/Phone/2026/03/IMG_1.jpg")
+        assertEquals(march, db.contentIndex().find(Sha256.of(data))!!.capturedAt)
+    }
+
+    @Test
+    fun `regression - a NAS file without a year and month folder is never moved`() = runTest {
+        nas.files.clear()
+        restoreAndLoseDate("/photo/Phone/Camera/IMG_1.jpg")
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertEquals(setOf("/photo/Phone/Camera/IMG_1.jpg"), nas.files.keys)
     }
 }
