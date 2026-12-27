@@ -32,12 +32,12 @@ class SettingsRepositoryTest {
 
     private val settings = NasSettings(
         addresses = listOf(NasAddress("192.168.1.10"), NasAddress("nas.example.org", 2222)),
-        username = "wouter",
+        username = "user",
         password = "hunter2",
         hostKeyFingerprint = "SHA256:abc",
         photoBaseDir = "/photo/Telefoon",
         photoFolderPerApp = false,
-        folderBaseDir = "/homes/wouter/Telefoon",
+        folderBaseDir = "/homes/user/Telefoon",
         wifiOnly = false,
         chargingOnly = true,
         includeVideos = false,
@@ -83,7 +83,7 @@ class SettingsRepositoryTest {
         val otherKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val loaded = repo(SecretCipher { otherKey }).current()
         assertEquals("", loaded.password)
-        assertEquals("wouter", loaded.username)
+        assertEquals("user", loaded.username)
     }
 
     @Test

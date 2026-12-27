@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class SftpConfigTest {
-    private fun config(host: String = "nas.local", port: Int = 22, user: String = "wouter") =
+    private fun config(host: String = "nas.local", port: Int = 22, user: String = "user") =
         SftpConfig(host = host, port = port, username = user, password = "hunter2")
 
     @Test
