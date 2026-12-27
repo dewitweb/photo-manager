@@ -1,0 +1,42 @@
+package io.github.dewitweb.nasbackup.app.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+enum class BackupStatus { PENDING, DONE, FAILED }
+
+/**
+ * Backup state of one local file. [key] is `<source>:<localId>`, e.g. `media:1234` or `folder:<treeId>:<docId>`.
+ * [size] and [modifiedAt] are the local values at the last scan, used to detect changes.
+ */
+@Entity(
+    tableName = "backup_files",
+    indices = [Index("status"), Index("source")],
+)
+data class BackupFileEntity(
+    @PrimaryKey val key: String,
+    val source: String,
+    val name: String,
+    @ColumnInfo(name = "relative_path") val relativePath: String,
+    val size: Long,
+    @ColumnInfo(name = "modified_at") val modifiedAt: Long,
+    @ColumnInfo(name = "captured_at") val capturedAt: Long,
+    val status: BackupStatus = BackupStatus.PENDING,
+    val sha256: String? = null,
+    @ColumnInfo(name = "remote_path") val remotePath: String? = null,
+    val attempts: Int = 0,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "backed_up_at") val backedUpAt: Long? = null,
+)
+
+/** Content known to be on the NAS (photos/videos only), so moved or renamed files are not uploaded twice. */
+@Entity(tableName = "content_index")
+data class ContentIndexEntity(
+    @PrimaryKey val sha256: String,
+    @ColumnInfo(name = "remote_path") val remotePath: String,
+    val size: Long,
+)
+
+data class StatusCount(val status: BackupStatus, val count: Int)

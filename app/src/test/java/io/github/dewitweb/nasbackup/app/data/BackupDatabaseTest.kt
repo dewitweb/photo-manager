@@ -1,0 +1,116 @@
+package io.github.dewitweb.nasbackup.app.data
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class BackupDatabaseTest {
+    private lateinit var db: BackupDatabase
+    private val dao get() = db.files()
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private fun scanned(id: Int, size: Long = 100, modified: Long = 1_000, name: String = "IMG_$id.jpg") =
+        ScannedFile("media:$id", "media", name, name, size, modified, capturedAt = 5_000L + id)
+
+    @Test
+    fun `new files become pending`() = runTest {
+        assertEquals(2, dao.applyScan("media", listOf(scanned(1), scanned(2))))
+        assertEquals(listOf("media:2", "media:1"), dao.pending().map { it.key })
+    }
+
+    @Test
+    fun `unchanged done files stay done`() = runTest {
+        dao.applyScan("media", listOf(scanned(1)))
+        dao.markDone("media:1", "abc", "/photo/2026/03/IMG_1.jpg", at = 9)
+        assertEquals(0, dao.applyScan("media", listOf(scanned(1))))
+        val entity = dao.get("media:1")!!
+        assertEquals(BackupStatus.DONE, entity.status)
+        assertEquals("/photo/2026/03/IMG_1.jpg", entity.remotePath)
+    }
+
+    @Test
+    fun `regression - modified file is backed up again`() = runTest {
+        dao.applyScan("media", listOf(scanned(1)))
+        dao.markDone("media:1", "abc", "/p", at = 9)
+        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))))
+        val entity = dao.get("media:1")!!
+        assertEquals(BackupStatus.PENDING, entity.status)
+        assertNull(entity.sha256)
+    }
+
+    @Test
+    fun `rename only updates metadata and keeps done state`() = runTest {
+        dao.applyScan("media", listOf(scanned(1)))
+        dao.markDone("media:1", "abc", "/p", at = 9)
+        dao.applyScan("media", listOf(scanned(1, name = "renamed.jpg")))
+        val entity = dao.get("media:1")!!
+        assertEquals("renamed.jpg", entity.name)
+        assertEquals(BackupStatus.DONE, entity.status)
+    }
+
+    @Test
+    fun `files deleted locally are forgotten only for the scanned source`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.upsert(listOf(BackupFileEntity("folder:x:1", "folder:x", "a.pdf", "a.pdf", 1, 1, 1)))
+        dao.applyScan("media", listOf(scanned(2)))
+        assertNull(dao.get("media:1"))
+        assertEquals("a.pdf", dao.get("folder:x:1")!!.name)
+    }
+
+    @Test
+    fun `large scans with many deletions work`() = runTest {
+        dao.applyScan("media", (1..1_200).map { scanned(it) })
+        dao.applyScan("media", listOf(scanned(1)))
+        assertEquals(listOf("media:1"), dao.bySource("media").map { it.key })
+    }
+
+    @Test
+    fun `failures count attempts and can be retried`() = runTest {
+        dao.applyScan("media", listOf(scanned(1)))
+        dao.markFailed("media:1", "timeout")
+        dao.markFailed("media:1", "timeout")
+        assertEquals(2, dao.get("media:1")!!.attempts)
+        assertEquals(listOf("media:1"), dao.failed().first().map { it.key })
+
+        dao.retryFailed()
+        val entity = dao.get("media:1")!!
+        assertEquals(BackupStatus.PENDING, entity.status)
+        assertEquals(0, entity.attempts)
+    }
+
+    @Test
+    fun `status counts per status`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.markDone("media:1", "a", "/p", 1)
+        dao.markFailed("media:2", "x")
+        val counts = dao.statusCounts().first().associate { it.status to it.count }
+        assertEquals(mapOf(BackupStatus.DONE to 1, BackupStatus.FAILED to 1, BackupStatus.PENDING to 1), counts)
+    }
+
+    @Test
+    fun `room upload index stores and finds content`() {
+        val index = RoomUploadIndex(db.contentIndex())
+        assertNull(index.findPath("abc"))
+        index.record("abc", "/photo/2026/03/a.jpg", 10)
+        index.record("abc", "/photo/2026/04/a.jpg", 10)
+        assertEquals("/photo/2026/04/a.jpg", index.findPath("abc"))
+    }
+}

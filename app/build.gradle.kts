@@ -51,6 +51,10 @@ android {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":backup-core"))
     implementation(libs.bouncycastle.prov)

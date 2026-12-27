@@ -1,0 +1,98 @@
+package io.github.dewitweb.nasbackup.app.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/** A local file as found by a scan. */
+data class ScannedFile(
+    val key: String,
+    val source: String,
+    val name: String,
+    val relativePath: String,
+    val size: Long,
+    val modifiedAt: Long,
+    val capturedAt: Long,
+)
+
+@Dao
+interface BackupFileDao {
+    @Query("SELECT * FROM backup_files WHERE `key` = :key")
+    suspend fun get(key: String): BackupFileEntity?
+
+    @Query("SELECT * FROM backup_files WHERE source = :source")
+    suspend fun bySource(source: String): List<BackupFileEntity>
+
+    @Query("SELECT * FROM backup_files WHERE status != 'DONE' ORDER BY captured_at DESC")
+    suspend fun pending(): List<BackupFileEntity>
+
+    @Query("SELECT status, COUNT(*) AS count FROM backup_files GROUP BY status")
+    fun statusCounts(): Flow<List<StatusCount>>
+
+    @Query("SELECT * FROM backup_files WHERE status = 'FAILED' ORDER BY captured_at DESC")
+    fun failed(): Flow<List<BackupFileEntity>>
+
+    @Upsert
+    suspend fun upsert(files: List<BackupFileEntity>)
+
+    @Query("DELETE FROM backup_files WHERE `key` IN (:keys)")
+    suspend fun delete(keys: List<String>)
+
+    @Query("UPDATE backup_files SET status = 'DONE', sha256 = :sha256, remote_path = :remotePath, last_error = NULL, attempts = 0, backed_up_at = :at WHERE `key` = :key")
+    suspend fun markDone(key: String, sha256: String, remotePath: String, at: Long)
+
+    @Query("UPDATE backup_files SET status = 'FAILED', attempts = attempts + 1, last_error = :error WHERE `key` = :key")
+    suspend fun markFailed(key: String, error: String)
+
+    @Query("UPDATE backup_files SET status = 'PENDING', attempts = 0, last_error = NULL WHERE status = 'FAILED'")
+    suspend fun retryFailed()
+
+    /**
+     * Reconciles a full scan of [source] with the database:
+     * new files and files whose size or modification time changed become PENDING; files no longer present
+     * locally are forgotten (their NAS copy is kept — this is a backup). Unchanged files keep their state.
+     * Returns the number of files that need a backup after the scan.
+     */
+    @Transaction
+    suspend fun applyScan(source: String, scanned: List<ScannedFile>): Int {
+        val known = bySource(source).associateBy { it.key }
+        val changed = scanned.mapNotNull { file ->
+            val old = known[file.key]
+            when {
+                old == null -> file.toEntity()
+                old.size != file.size || old.modifiedAt != file.modifiedAt ->
+                    file.toEntity()
+                old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt ->
+                    old.copy(name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
+                else -> null
+            }
+        }
+        upsert(changed)
+        val present = scanned.mapTo(HashSet()) { it.key }
+        known.keys.filterNot(present::contains).chunked(MAX_SQL_ARGS).forEach { delete(it) }
+        return countNotDone(source)
+    }
+
+    @Query("SELECT COUNT(*) FROM backup_files WHERE source = :source AND status != 'DONE'")
+    suspend fun countNotDone(source: String): Int
+}
+
+private const val MAX_SQL_ARGS = 500
+
+private fun ScannedFile.toEntity() = BackupFileEntity(
+    key = key, source = source, name = name, relativePath = relativePath,
+    size = size, modifiedAt = modifiedAt, capturedAt = capturedAt,
+)
+
+@Dao
+interface ContentIndexDao {
+    @Query("SELECT * FROM content_index WHERE sha256 = :sha256")
+    fun find(sha256: String): ContentIndexEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun put(entry: ContentIndexEntity)
+}
