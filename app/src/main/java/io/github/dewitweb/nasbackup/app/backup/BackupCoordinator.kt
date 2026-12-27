@@ -25,6 +25,8 @@ import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.time.ZoneId
 
@@ -77,12 +79,14 @@ class BackupCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Called after a backed-up file was moved on the NAS, so data tied to its path (e.g. locks) can follow. */
     private val onMoved: suspend (from: String, to: String) -> Unit = { _, _ -> },
+    /** Shared with restoring, so a scan never drops or re-adds a restored photo while its backup record is written. */
+    private val mediaScanLock: Mutex = Mutex(),
 ) {
     suspend fun run(settings: NasSettings, progress: BackupProgress = BackupProgress { _, _, _, _, _ -> }): BackupOutcome {
         settings.problems().takeIf { it.isNotEmpty() }?.let { return BackupOutcome.NotConfigured(it) }
 
         try {
-            dao.applyScan(MediaStoreScanner.SOURCE, scanMedia(settings.includeVideos))
+            mediaScanLock.withLock { dao.applyScan(MediaStoreScanner.SOURCE, scanMedia(settings.includeVideos)) }
         } catch (_: SecurityException) {
             return BackupOutcome.NoMediaPermission
         }

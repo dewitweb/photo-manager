@@ -1,5 +1,7 @@
 package io.github.dewitweb.nasbackup.app.restore
 
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.core.backup.DateTargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.InMemoryUploadIndex
 import io.github.dewitweb.nasbackup.core.backup.LocalFileException
@@ -7,6 +9,7 @@ import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.backup.UploadEngine
 import io.github.dewitweb.nasbackup.core.backup.UploadResult
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
@@ -20,6 +23,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.InputStream
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
@@ -32,6 +36,22 @@ class PhoneRestorerTest {
     private val restorer = PhoneRestorer(phone, "/photo/Telefoon", { backedUp[it].orEmpty() }, index)
     private val path = "/photo/Telefoon/WhatsApp/2026/03/IMG-1.jpg"
     private val data = Random(3).nextBytes(200_000)
+    private val zone = ZoneId.of("Europe/Amsterdam")
+    private val recorded = mutableListOf<BackupFileEntity>()
+    private val warnings = mutableListOf<String>()
+    private val knownDates = mutableMapOf<String, Long>()
+
+    /** A restorer as the app builds it: known dates by content hash, backup records and DATE_TAKEN in [zone]. */
+    private fun recordingRestorer(store: PhoneMediaStore = phone) = PhoneRestorer(
+        store, "/photo/Telefoon", { backedUp[it].orEmpty() }, index,
+        knownCapturedAt = { sha256, _ -> knownDates[sha256] },
+        recordBackedUp = { recorded += it },
+        zone = zone,
+        clock = { 42 },
+        warn = { warnings += it },
+    )
+
+    private fun local(text: String) = LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
 
     private suspend fun restore(fs: RemoteFs = nas.connect(), progress: (Long, Long) -> Unit = { _, _ -> }) =
         fs.use { restorer.restore(it, path, progress) }
@@ -51,6 +71,99 @@ class PhoneRestorerTest {
         index.record(Sha256.of(data), path, data.size.toLong(), 7_000)
         assertEquals(RestoreOutcome.RESTORED, restore())
         assertEquals(7_000L, index.capturedAt(Sha256.of(data)))
+    }
+
+    @Test
+    fun `regression - a restored file is recorded as backed up with the values the next scan reports`() = runTest {
+        nas.put(path, data)
+        nas.connect().use { recordingRestorer().restore(it, path) }
+
+        val scanned = phone.scanAll().single()
+        val row = recorded.single()
+        assertEquals(scanned.key, row.key)
+        assertEquals(scanned.uri, row.uri)
+        assertEquals(scanned.relativePath, row.relativePath)
+        assertEquals(scanned.modifiedAt, row.modifiedAt)
+        assertEquals(scanned.capturedAt, row.capturedAt)
+        assertEquals(BackupStatus.DONE, row.status)
+        assertEquals(Sha256.of(data), row.sha256)
+        assertEquals(path, row.remotePath)
+        assertEquals(42L, row.backedUpAt)
+    }
+
+    @Test
+    fun `a restored file whose size on the phone differs is not recorded as backed up`() = runTest {
+        nas.put(path, data)
+        val resized = object : PhoneMediaStore by phone {
+            override fun scanOne(id: Long) = phone.scanOne(id)?.copy(size = 1)
+        }
+        assertEquals(RestoreOutcome.RESTORED, nas.connect().use { recordingRestorer(resized).restore(it, path) })
+        assertTrue(recorded.isEmpty())
+        assertEquals(1, warnings.size)
+    }
+
+    @Test
+    fun `regression - the content index knows the restored file before it becomes visible`() = runTest {
+        nas.put(path, data)
+        var indexedAtPublish: String? = null
+        val checking = object : PhoneMediaStore by phone {
+            override fun pending(folder: String, name: String, kind: MediaKind): PendingMedia {
+                val target = phone.pending(folder, name, kind)
+                return object : PendingMedia by target {
+                    override fun commit() {
+                        indexedAtPublish = index.findPath(Sha256.of(data))
+                        target.commit()
+                    }
+                }
+            }
+        }
+        nas.connect().use { recordingRestorer(checking).restore(it, path) }
+        assertEquals(path, indexedAtPublish)
+    }
+
+    @Test
+    fun `regression - a restored photo without its own date gets the known capture date`() = runTest {
+        nas.put(path, data)
+        knownDates[Sha256.of(data)] = 7_000
+        nas.connect().use { recordingRestorer().restore(it, path) }
+
+        assertEquals(7_000L, phone.datesTaken.values.single())
+        assertEquals(7_000L, recorded.single().capturedAt)
+        assertEquals(7_000L, index.capturedAt(Sha256.of(data)))
+    }
+
+    @Test
+    fun `regression - without a known date the name, else the NAS folder, gives the date in local time and is not indexed`() = runTest {
+        val named = "/photo/Telefoon/Camera/2026/03/IMG_20260310_101530.jpg"
+        val plain = "/photo/Telefoon/Camera/2026/03/holiday.jpg"
+        nas.put(named, data)
+        nas.put(plain, data.copyOf(1000))
+        nas.connect().use { recordingRestorer().restore(it, named) }
+        nas.connect().use { recordingRestorer().restore(it, plain) }
+
+        assertEquals(listOf(local("2026-03-10T10:15:30"), local("2026-03-01T00:00:00")), recorded.map { it.capturedAt })
+        assertNull(index.capturedAt(Sha256.of(data)))
+        assertNull(index.capturedAt(Sha256.of(data.copyOf(1000))))
+    }
+
+    @Test
+    fun `regression - a date the phone already has is never replaced`() = runTest {
+        nas.put(path, data)
+        knownDates[Sha256.of(data)] = 7_000
+        phone.dateTakenOnPublish = 5_000
+        nas.connect().use { recordingRestorer().restore(it, path) }
+        assertEquals(5_000L, phone.datesTaken.values.single())
+        assertTrue(warnings.isEmpty())
+    }
+
+    @Test
+    fun `a DATE_TAKEN that does not stick is reported`() = runTest {
+        nas.put(path, data)
+        knownDates[Sha256.of(data)] = 7_000
+        phone.ignoresDateTakenWrites = true
+        assertEquals(RestoreOutcome.RESTORED, nas.connect().use { recordingRestorer().restore(it, path) })
+        assertTrue(warnings.single().contains("DATE_TAKEN"))
+        assertEquals(BackupStatus.DONE, recorded.single().status)
     }
 
     @Test

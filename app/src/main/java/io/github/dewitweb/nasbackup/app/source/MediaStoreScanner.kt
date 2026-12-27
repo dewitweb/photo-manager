@@ -29,6 +29,13 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
         return cursor.use(::readAll)
     }
 
+    /** The finished item [id] exactly as [scan] reports it, or null when it is pending, trashed or gone. */
+    fun scanOne(id: Long): ScannedFile? {
+        val selection = "${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+        val cursor = resolver.query(COLLECTION, PROJECTION, selection, arrayOf(id.toString()), null) ?: return null
+        return cursor.use(::readAll).firstOrNull()
+    }
+
     private fun readAll(cursor: Cursor): List<ScannedFile> {
         val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
         val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)

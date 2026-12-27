@@ -170,4 +170,18 @@ class BackupDatabaseTest {
 
         assertEquals(mapOf("/p/a.jpg" to 42L, "/p/b.jpg" to 5_002L), db.contentIndex().capturedAt(paths))
     }
+
+    @Test
+    fun `known capture date comes from the content first, then from the NAS path`() = runTest {
+        dao.applyScan("media", listOf(scanned(1)))
+        dao.markDone("media:1", "old", "/p/a.jpg", at = 9)
+        assertEquals(5_001L, db.contentIndex().knownCapturedAt("new", "/p/a.jpg"))
+        db.contentIndex().put("other", "/p/a.jpg", 1, 42)
+        assertEquals(42L, db.contentIndex().knownCapturedAt("new", "/p/a.jpg"))
+        db.contentIndex().put("new", "/p/elsewhere.jpg", 1, 7)
+        assertEquals(7L, db.contentIndex().knownCapturedAt("new", "/p/a.jpg"))
+        db.contentIndex().put("dateless", "/p/a.jpg", 1, null)
+        assertEquals(42L, db.contentIndex().knownCapturedAt("dateless", "/p/a.jpg"))
+        assertNull(db.contentIndex().knownCapturedAt("none", "/p/none.jpg"))
+    }
 }

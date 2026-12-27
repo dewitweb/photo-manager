@@ -155,6 +155,10 @@ interface ContentIndexDao {
             .distinctBy { it.path }
             .associate { it.path to it.capturedAt }
 
+    /** Capture date known for the content [sha256], else for the NAS file at [remotePath] ([capturedAt]). */
+    suspend fun knownCapturedAt(sha256: String, remotePath: String): Long? =
+        find(sha256)?.capturedAt ?: capturedAt(listOf(remotePath))[remotePath]
+
     @Query("DELETE FROM content_index WHERE remote_path = :remotePath")
     fun deleteByPath(remotePath: String)
 }

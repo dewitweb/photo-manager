@@ -1,5 +1,6 @@
 package io.github.dewitweb.nasbackup.app.restore
 
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.restore.RestoreTarget
 
@@ -18,7 +19,21 @@ interface PhoneMediaStore {
      * A pending (not yet visible) item [name] in [folder]; continues the data of an earlier interrupted restore when
      * one is left. [RestoreTarget.commit] makes it visible, [RestoreTarget.discard] removes it.
      */
-    fun pending(folder: String, name: String, kind: MediaKind): RestoreTarget
+    fun pending(folder: String, name: String, kind: MediaKind): PendingMedia
+
+    /** The finished item [id] as the backup scan reports it ([io.github.dewitweb.nasbackup.app.source.MediaStoreScanner]), or null. */
+    fun scanOne(id: Long): ScannedFile?
+
+    /** DATE_TAKEN (epoch millis) of the item at [uri]; null when it is not set. */
+    fun dateTaken(uri: String): Long?
+
+    fun setDateTaken(uri: String, millis: Long)
+}
+
+/** A pending item of [PhoneMediaStore]; [id] is its MediaStore id and stays the same after [commit]. */
+interface PendingMedia : RestoreTarget {
+    val id: Long
+    val contentUri: String
 }
 
 object MediaStoreNames {

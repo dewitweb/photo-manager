@@ -9,8 +9,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.media.MediaKind
-import io.github.dewitweb.nasbackup.core.restore.RestoreTarget
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
@@ -31,7 +31,7 @@ class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMedia
             } ?: false
     }
 
-    override fun pending(folder: String, name: String, kind: MediaKind): RestoreTarget {
+    override fun pending(folder: String, name: String, kind: MediaKind): PendingMedia {
         val collection = if (kind == MediaKind.IMAGE) IMAGES else VIDEOS
         val uri = findPending(collection, folder, name) ?: resolver.insert(
             collection,
@@ -43,6 +43,17 @@ class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMedia
             },
         ) ?: throw IOException("Cannot create $folder$name on the phone")
         return MediaStoreRestoreTarget(resolver, uri)
+    }
+
+    override fun scanOne(id: Long) = MediaStoreScanner(resolver).scanOne(id)
+
+    override fun dateTaken(uri: String): Long? =
+        resolver.query(uri.toUri(), arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+
+    override fun setDateTaken(uri: String, millis: Long) {
+        resolver.update(uri.toUri(), ContentValues().apply { put(MediaStore.MediaColumns.DATE_TAKEN, millis) }, null, null)
     }
 
     private fun findPending(collection: Uri, folder: String, name: String): Uri? {
@@ -71,8 +82,11 @@ class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMedia
     }
 }
 
-/** A pending MediaStore item as [RestoreTarget]: invisible to other apps until [commit] clears IS_PENDING. */
-private class MediaStoreRestoreTarget(private val resolver: ContentResolver, private val uri: Uri) : RestoreTarget {
+/** A pending MediaStore item as [PendingMedia]: invisible to other apps until [commit] clears IS_PENDING. */
+private class MediaStoreRestoreTarget(private val resolver: ContentResolver, private val uri: Uri) : PendingMedia {
+    override val id: Long = ContentUris.parseId(uri)
+    override val contentUri: String = uri.toString()
+
     override fun partialSize(): Long = try {
         resolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } ?: 0
     } catch (_: FileNotFoundException) {

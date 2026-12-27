@@ -97,6 +97,17 @@ class MediaStoreScannerTest {
     }
 
     @Test
+    fun `scanning one item maps it like the full scan and only finds it when it is not pending`() {
+        provider.rows = listOf(row(7, "IMG_7.jpg", 1234, 1_700_000_000, null, "DCIM/Camera/"))
+
+        val one = MediaStoreScanner(resolver).scanOne(7)
+        assertEquals(listOf("7"), provider.lastSelectionArgs)
+        assert(provider.lastSelection.contains("is_pending = 0"))
+
+        assertEquals(MediaStoreScanner(resolver).scan(includeVideos = true).single(), one)
+    }
+
+    @Test
     fun `content local file reads through the content resolver`() {
         val data = byteArrayOf(1, 2, 3)
         provider.file = File.createTempFile("media", ".jpg").apply { writeBytes(data); deleteOnExit() }

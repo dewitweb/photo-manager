@@ -1,0 +1,151 @@
+package io.github.dewitweb.nasbackup.app.restore
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.source.MediaCategory
+import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
+import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.random.Random
+
+/** A photo restored from the NAS must show as backed up and must not be uploaded again, whatever the backup does meanwhile. */
+@RunWith(AndroidJUnit4::class)
+class RestoredFileBackupTest {
+    private lateinit var db: BackupDatabase
+    private val nas = FakeNas()
+    private val phone = FakePhoneMediaStore()
+    private val lock = Mutex()
+    private val path = "/photo/Phone/Camera/2026/03/IMG_1.jpg"
+    private val data = Random(5).nextBytes(5_000)
+    private val settings = NasSettings(
+        addresses = listOf(NasAddress("192.168.1.10")),
+        username = "wouter",
+        password = "secret",
+        hostKeyFingerprint = "SHA256:x",
+        photoBaseDir = "/photo/Phone",
+    )
+
+    /** What the backup scan reads; by default the phone as it is at that moment. */
+    private var scanMedia: () -> List<ScannedFile> = { phone.scanAll() }
+    private var recordBackedUp: suspend (BackupFileEntity) -> Unit = { db.files().upsert(listOf(it)) }
+
+    private fun restorer() = PhoneRestorer(
+        phone, settings.photoBaseDir, db.files()::urisFor, RoomUploadIndex(db.contentIndex()),
+        knownCapturedAt = db.contentIndex()::knownCapturedAt,
+        recordBackedUp = { recordBackedUp(it) },
+        mediaScanLock = lock,
+        zone = ZoneId.of("UTC"),
+    )
+
+    private fun coordinator() = BackupCoordinator(
+        dao = db.files(),
+        index = RoomUploadIndex(db.contentIndex()),
+        scanMedia = { scanMedia() },
+        scanFolder = { emptyList() },
+        openFile = { e ->
+            val bytes = phone.files.getValue(e.relativePath)
+            TestFile(e.name, bytes, Instant.ofEpochMilli(e.capturedAt), e.relativePath, e.key, MediaCategory.of(e.relativePath))
+        },
+        connector = { nas::connect },
+        zone = ZoneId.of("UTC"),
+        retry = RetryPolicy(initialBackoffMillis = 0, maxBackoffMillis = 0),
+        mediaScanLock = lock,
+    )
+
+    private suspend fun restore() = nas.connect().use { restorer().restore(it, path) }
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        nas.put(path, data)
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private suspend fun assertBackedUpOnce() {
+        val row = db.files().bySource("media").single()
+        assertEquals(BackupStatus.DONE, row.status)
+        assertEquals(path, row.remotePath)
+        assertEquals(setOf(path), nas.files.keys)
+    }
+
+    @Test
+    fun `regression - the next scan finds nothing to change for a restored photo`() = runTest {
+        restore()
+        val before = db.files().bySource("media")
+
+        assertEquals(0, db.files().applyScan("media", phone.scanAll()))
+        assertEquals(before, db.files().bySource("media"))
+        assertBackedUpOnce()
+    }
+
+    @Test
+    fun `regression - a backup after the restore uploads nothing`() = runTest {
+        restore()
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertBackedUpOnce()
+    }
+
+    @Test
+    fun `regression - a scan read before the restore published does not drop the restored photo`() {
+        val scanned = CountDownLatch(1)
+        val restored = CountDownLatch(1)
+        scanMedia = {
+            val snapshot = phone.scanAll()
+            scanned.countDown()
+            // Without the shared lock the restore would finish here and the stale snapshot would forget its record.
+            restored.await(500, TimeUnit.MILLISECONDS)
+            snapshot
+        }
+        val restoring = thread {
+            scanned.await()
+            runBlocking { restore() }
+            restored.countDown()
+        }
+        val outcome = runBlocking { coordinator().run(settings) }
+        restoring.join()
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), outcome)
+        runBlocking {
+            assertEquals(0, db.files().applyScan("media", phone.scanAll()))
+            assertBackedUpOnce()
+        }
+    }
+
+    @Test
+    fun `regression - after a crash before the backup record the next backup recognizes the restored photo`() = runTest {
+        recordBackedUp = { throw IllegalStateException("process killed") }
+        assertEquals(RestoreOutcome.RESTORED, restore())
+        assertTrue(db.files().bySource("media").isEmpty())
+
+        assertEquals(BackupOutcome.Finished(uploaded = 0, alreadyPresent = 1, failed = 0), coordinator().run(settings))
+        assertBackedUpOnce()
+    }
+}

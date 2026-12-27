@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import java.io.File
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
@@ -72,6 +73,9 @@ class AppContainer(private val context: Context) {
     val settings: SettingsRepository by lazy {
         SettingsRepository(context.settingsStore, SecretCipher(AndroidKeystoreKeyProvider()))
     }
+
+    /** Held while the media scan is applied and while a restored photo is published and recorded. */
+    private val mediaScanLock = Mutex()
 
     fun backupCoordinator(): BackupCoordinator {
         val resolver = context.contentResolver
@@ -85,6 +89,7 @@ class AppContainer(private val context: Context) {
             openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
             connector = { configs -> FallbackConnector(configs)::connect },
             onMoved = { from, to -> database.locks().move(LockScope.NAS, from, to) },
+            mediaScanLock = mediaScanLock,
         )
     }
 
@@ -192,6 +197,10 @@ class AppContainer(private val context: Context) {
             baseDir = settings.photoBaseDir,
             backedUpUris = database.files()::urisFor,
             index = RoomUploadIndex(database.contentIndex()),
+            knownCapturedAt = database.contentIndex()::knownCapturedAt,
+            recordBackedUp = { entity -> database.files().upsert(listOf(entity)) },
+            mediaScanLock = mediaScanLock,
+            warn = { Log.w("NasBackupRestore", it) },
         )
         return RestoreRunner(FallbackConnector(settings.sftpConfigs())::connect, restorer)
     }
