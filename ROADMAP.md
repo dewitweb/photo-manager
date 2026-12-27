@@ -11,6 +11,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - **Eén kopie per bestand, geen versiegeschiedenis.**
   - Foto's/video's: zelfde naam met andere inhoud = andere foto → beide bewaren (`naam (1).jpg`).
   - Gekozen mappen: zelfde pad met nieuwe inhoud = nieuwere versie → vervangt de kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen).
+- **Geen cloud:** alle gegevens gaan rechtstreeks van telefoon naar NAS. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
 - **Indeling op de NAS:**
   - Foto's/video's: `<doelmap>/jaar/maand/bestand`.
   - Gekozen mappen: `<doelmap>/<mapnaam>/<zelfde structuur als op de telefoon>`.
@@ -50,17 +51,34 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Terugzetten: losse bestanden of een hele maand/map van de NAS naar de telefoon
 - [ ] Na terugzetten geen dubbele backup (herkend via SHA-256)
 
-## Fase 5 – Buiten huis en robuustheid
-- [ ] Handleiding Tailscale op DSM + telefoon
-- [ ] Netwerkkeuze: LAN-adres thuis, Tailscale-adres onderweg (automatisch wisselen)
+## Fase 5 – Labels en zoeken (volledig op de telefoon)
+- [ ] Automatische labels uit bestaande metadata: datum, camera, plaats (GPS → plaatsnaam via offline plaatsenlijst, bijv. GeoNames)
+- [ ] Handmatige labels en waardering (sterren)
+- [ ] Labels opslaan in de app-database (snel zoeken) én als XMP-sidecar naast de foto op de NAS (origineel blijft onaangeroerd)
+- [ ] Onderwerpherkenning met een in de app meegeleverd TensorFlow Lite/LiteRT-model (hond, strand, document, …)
+- [ ] Zoeken en filteren op labels, plaats, datum en persoon
+- [ ] Personen (standaard uit, apart aan te zetten): gezichtsdetectie + gezichtsafdrukken op de telefoon, groeperen, eenmalig naam geven, correcties; namen als XMP "personen in beeld"; alles per persoon of in één keer te wissen
+- [ ] Indexeren alleen tijdens laden en op wifi
+- [ ] Later: zoeken in gewone taal (CLIP-achtig model op de telefoon)
+
+## Fase 6 – Buiten huis en robuustheid
+- [ ] Meerdere verbindingsadressen per NAS, op volgorde geprobeerd (bijv. eerst thuis-IP, dan extern adres) met korte time-out
+- [ ] Ondersteunde manieren voor buiten huis, elk met handleiding (geen cloud):
+  - [ ] VPN Server-pakket op DSM (OpenVPN) + poort doorsturen op de router; telefoon via OpenVPN-app
+  - [ ] WireGuard op een router die dat ondersteunt of op een apart apparaat; telefoon via WireGuard-app
+  - [ ] SFTP-poort direct doorsturen (niet-standaard poort, sterk wachtwoord of SSH-sleutel, DSM automatisch blokkeren aanzetten)
+  - [ ] Optioneel: Tailscale/Headscale voor wie dat toch wil (Tailscale gebruikt een coördinatieserver in de cloud)
+- [ ] Extern adres via vast IP of DDNS (DDNS-dienst ziet alleen het IP-adres, geen data)
+- [ ] Inloggen met SSH-sleutel als alternatief voor wachtwoord
 - [ ] Bandbreedte- en batterijbewuste instellingen; grote video's alleen op wifi
 - [ ] Logboek/diagnose-scherm voor mislukte uploads
 
-## Fase 6 – Desktop (later)
+## Fase 7 – Desktop (later)
 - [ ] Desktopclient (Linux/Windows) op basis van `backup-core`
 
 ## Bewuste keuzes
 - **Backup, geen sync:** de NAS is de veilige kopie; de app haalt daar nooit automatisch iets weg.
 - **Geen agent op de NAS:** een instap-NAS (weinig geheugen, geen Docker) is daar te beperkt voor; alle logica zit in de client.
+- **Geen Tailscale als standaard:** de coördinatieserver van Tailscale is een clouddienst; de app werkt met elke VPN of een directe verbinding.
 - **SFTP i.p.v. WebDAV/File Station API:** ondersteunt schrijven op offset (hervatten) en rename; standaard beschikbaar in DSM.
 - **Kotlin i.p.v. Rust-kern:** de app is I/O-gebonden; een aparte pure-Kotlin-module houdt de kern herbruikbaar zonder JNI-complexiteit.

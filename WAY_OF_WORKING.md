@@ -7,6 +7,7 @@ Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 - **Platformscheiding:** `backup-core` is pure Kotlin/JVM en bevat geen Android-code. Android-specifieke code hoort alleen in `app`. Zo blijft de kern herbruikbaar voor een desktopclient.
 - **Afhankelijkheden via interfaces** (bijv. `RemoteFs`, `StateStore`), zodat implementaties in tests vervangen kunnen worden.
 - **Veiligheid:** geen wachtwoorden of sleutels in code, logs of Git. Wachtwoorden op Android versleuteld via de Keystore. Host key van de NAS altijd controleren.
+- **Geen cloud:** geen dependencies of diensten die gegevens naar derden sturen (analytics, crashrapportage, Firebase, ML Kit, online geocoding). Modellen en referentiedata worden met de app meegeleverd.
 - **Gegevensintegriteit gaat voor snelheid:** nooit lokaal verwijderen zonder bewijs (grootte + SHA-256) dat de kopie op de NAS compleet is. De app verwijdert of overschrijft op de NAS niets automatisch; alleen expliciet door de gebruiker, of het veilig vervangen van een nieuwere versie uit een gekozen map.
 - **Duidelijke fouten:** fouten per bestand isoleren, zodat één mislukt bestand de rest van de backup niet stopt.
 - Versies van dependencies staan centraal in `gradle/libs.versions.toml`.
