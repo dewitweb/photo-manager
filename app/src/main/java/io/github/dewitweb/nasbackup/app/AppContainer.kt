@@ -5,6 +5,18 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.work.WorkManager
+import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
+import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
+import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
+import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.core.media.NasBrowser
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
@@ -71,5 +83,40 @@ class AppContainer(private val context: Context) {
     suspend fun setLocked(scope: LockScope, id: String, locked: Boolean) {
         val dao = database.locks()
         if (locked) dao.lock(LockEntity(scope, id)) else dao.unlock(scope, id)
+    }
+
+    fun phoneGalleryViewModel() = PhoneGalleryViewModel(
+        scan = { withContext(Dispatchers.IO) { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) } },
+        statuses = database.files().statuses(MediaStoreScanner.SOURCE),
+        locks = database.locks().locked(LockScope.PHONE),
+        setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
+        byFolder = settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
+        setByFolder = { v -> settings.update { it.copy(phoneByFolder = v) } },
+    )
+
+    fun nasGalleryViewModel() = NasGalleryViewModel(
+        rootDir = { settings.current().photoBaseDir },
+        browse = { path -> nasSessions.use { NasBrowser().list(it, path) } },
+        continuous = { settings.current().nasContinuous },
+        walk = { walker -> nasSessions.use { walker.next(it) } },
+        locks = database.locks().locked(LockScope.NAS),
+        setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
+        setContinuous = { v -> settings.update { it.copy(nasContinuous = v) } },
+    )
+
+    fun settingsViewModel(onSaved: (NasSettings) -> Unit) =
+        SettingsViewModel(repository = settings, testConnection = ConnectionTester()::test, onSaved = onSaved)
+
+    fun statusViewModel(scheduler: BackupScheduler): StatusViewModel {
+        val dao = database.files()
+        return StatusViewModel(
+            settings = settings.settings,
+            counts = dao.statusCounts(),
+            failedFiles = dao.failed(),
+            workInfos = WorkManager.getInstance(context).getWorkInfosByTagFlow(BackupScheduler.TAG),
+            startBackup = scheduler::runNow,
+            retryFailed = dao::retryFailed,
+            verifyNas = nasVerifier()::verify,
+        )
     }
 }

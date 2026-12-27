@@ -54,6 +54,8 @@ data class PhoneGalleryState(
     /** All items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
 
+    val lockedKeys: Set<String> get() = items.filter { it.locked }.mapTo(HashSet()) { it.key }
+
     /** App folders by name; items without a folder are under [OTHER_FOLDER]. */
     val folders: List<PhoneFolder>
         get() = items.groupBy { MediaCategory.of("${it.folder}/${it.name}") ?: OTHER_FOLDER }
@@ -124,6 +126,10 @@ class PhoneGalleryViewModel(
 
     fun toggleLock(item: PhoneItem) {
         viewModelScope.launch { setLocked(item.key, !item.locked) }
+    }
+
+    fun toggleLock(key: String) {
+        state.value.items.firstOrNull { it.key == key }?.let(::toggleLock)
     }
 
     private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =

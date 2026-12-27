@@ -60,7 +60,7 @@ fun PhoneGalleryScreen(
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
     Column(modifier.fillMaxSize()) {
         ViewModeToggle(state.byFolder, onViewChange)
-        PhoneContent(state, hasMediaPermission, onRequestPermission, onOpen, onToggleLock, onOpenFolder, onCloseFolder)
+        PhoneContent(state, hasMediaPermission, onRequestPermission, onOpen, onToggleLock, onOpenFolder, onCloseFolder, Modifier.weight(1f))
     }
 }
 
@@ -73,8 +73,8 @@ private fun PhoneContent(
     onToggleLock: (PhoneItem) -> Unit,
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
+    modifier: Modifier,
 ) {
-    val modifier = Modifier
     when {
         !hasMediaPermission || state.noPermission -> Column(
             modifier.padding(16.dp),
@@ -85,8 +85,8 @@ private fun PhoneContent(
         }
         state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.months.isEmpty() -> Text(stringResource(R.string.gallery_phone_empty), modifier.padding(16.dp))
-        state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder)
-        state.byFolder -> Column {
+        state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder, modifier)
+        state.byFolder -> Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCloseFolder, modifier = Modifier.testTag("phoneFolderUp")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.gallery_nas_up))
@@ -145,10 +145,10 @@ private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (Ph
 }
 
 @Composable
-private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit) {
+private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit, modifier: Modifier) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp).testTag("phoneFolders"),
+        modifier = modifier.fillMaxSize().padding(horizontal = 8.dp).testTag("phoneFolders"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

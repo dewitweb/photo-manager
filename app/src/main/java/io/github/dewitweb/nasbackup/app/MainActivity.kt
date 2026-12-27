@@ -25,41 +25,25 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
-import io.github.dewitweb.nasbackup.app.data.LockScope
-import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
-import io.github.dewitweb.nasbackup.app.gallery.NasImage
-import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
-import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
+import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
-import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
-import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
-import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
-import io.github.dewitweb.nasbackup.app.status.StatusViewModel
-import io.github.dewitweb.nasbackup.core.media.NasBrowser
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
@@ -73,142 +57,65 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         val scheduler = remember { BackupScheduler(this) }
-        var tab by rememberSaveable { mutableIntStateOf(TAB_STATUS) }
+        var tab by rememberSaveable { mutableStateOf(Tab.STATUS) }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
-        val phoneVm: PhoneGalleryViewModel = viewModel(
-            factory = viewModelFactory {
-                initializer {
-                    PhoneGalleryViewModel(
-                        scan = { withContext(Dispatchers.IO) { MediaStoreScanner(contentResolver).scan(includeVideos = true) } },
-                        statuses = container.database.files().statuses(MediaStoreScanner.SOURCE),
-                        locks = container.database.locks().locked(LockScope.PHONE),
-                        setLocked = { key, locked -> container.setLocked(LockScope.PHONE, key, locked) },
-                        byFolder = container.settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
-                        setByFolder = { v -> container.settings.update { it.copy(phoneByFolder = v) } },
-                    )
-                }
-            },
-        )
-        val nasVm: NasGalleryViewModel = viewModel(
-            factory = viewModelFactory {
-                initializer {
-                    NasGalleryViewModel(
-                        rootDir = { container.settings.current().photoBaseDir },
-                        browse = { path -> container.nasSessions.use { NasBrowser().list(it, path) } },
-                        continuous = { container.settings.current().nasContinuous },
-                        walk = { walker -> container.nasSessions.use { walker.next(it) } },
-                        locks = container.database.locks().locked(LockScope.NAS),
-                        setLocked = { path, locked -> container.setLocked(LockScope.NAS, path, locked) },
-                        setContinuous = { v -> container.settings.update { it.copy(nasContinuous = v) } },
-                    )
-                }
-            },
-        )
+
+        val phoneVm = viewModel { container.phoneGalleryViewModel() }
+        val nasVm = viewModel { container.nasGalleryViewModel() }
+        val statusVm = viewModel { container.statusViewModel(scheduler) }
+        val settingsVm = viewModel {
+            container.settingsViewModel(onSaved = { saved ->
+                scheduler.schedulePeriodic(saved)
+                nasVm.reload()
+            })
+        }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             hasMediaPermission = hasMediaPermission()
             if (hasMediaPermission) phoneVm.refresh()
         }
-
-        val settingsVm: SettingsViewModel = viewModel(
-            factory = viewModelFactory {
-                initializer {
-                    SettingsViewModel(
-                        repository = container.settings,
-                        testConnection = ConnectionTester()::test,
-                        onSaved = { saved ->
-                            scheduler.schedulePeriodic(saved)
-                            nasVm.reload()
-                        },
-                    )
-                }
-            },
-        )
-        val statusVm: StatusViewModel = viewModel(
-            factory = viewModelFactory {
-                initializer {
-                    val dao = container.database.files()
-                    StatusViewModel(
-                        settings = container.settings.settings,
-                        counts = dao.statusCounts(),
-                        failedFiles = dao.failed(),
-                        workInfos = WorkManager.getInstance(this@MainActivity).getWorkInfosByTagFlow(BackupScheduler.TAG),
-                        startBackup = scheduler::runNow,
-                        retryFailed = dao::retryFailed,
-                        verifyNas = container.nasVerifier()::verify,
-                    )
-                }
-            },
-        )
+        val requestPermission = { permissionLauncher.launch(requestedPermissions()) }
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let { settingsVm.addFolder(takeFolder(it)) }
         }
 
-        Scaffold(
-            bottomBar = {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = tab == TAB_PHONE,
-                        onClick = { tab = TAB_PHONE },
-                        icon = { Icon(Icons.Default.PhotoLibrary, null) },
-                        label = { Text(stringResource(R.string.tab_phone)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == TAB_NAS,
-                        onClick = { tab = TAB_NAS },
-                        icon = { Icon(Icons.Default.Storage, null) },
-                        label = { Text(stringResource(R.string.tab_nas)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == TAB_STATUS,
-                        onClick = { tab = TAB_STATUS },
-                        icon = { Icon(Icons.Default.CloudUpload, null) },
-                        label = { Text(stringResource(R.string.tab_status)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == TAB_SETTINGS,
-                        onClick = { tab = TAB_SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, null) },
-                        label = { Text(stringResource(R.string.tab_settings)) },
-                    )
-                }
-            },
-        ) { padding ->
+        Scaffold(bottomBar = { MainNavigationBar(tab, onSelect = { tab = it }) }) { padding ->
+            val modifier = Modifier.padding(padding)
             when (tab) {
-                TAB_PHONE -> PhoneGalleryScreen(
+                Tab.PHONE -> PhoneGalleryScreen(
                     state = phoneVm.state.collectAsStateWithLifecycle().value,
                     hasMediaPermission = hasMediaPermission,
-                    onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
+                    onRequestPermission = requestPermission,
                     onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
                     onToggleLock = phoneVm::toggleLock,
                     onViewChange = phoneVm::showByFolder,
                     onOpenFolder = phoneVm::openFolder,
                     onCloseFolder = phoneVm::closeFolder,
-                    modifier = Modifier.padding(padding),
+                    modifier = modifier,
                 )
-                TAB_NAS -> NasGalleryScreen(
+                Tab.NAS -> NasGalleryScreen(
                     state = nasVm.state.collectAsStateWithLifecycle().value,
                     onOpenFolder = nasVm::open,
                     onUp = nasVm::up,
                     onRetry = nasVm::retry,
-                    onOpenSettings = { tab = TAB_SETTINGS },
+                    onOpenSettings = { tab = Tab.SETTINGS },
                     onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
-                    modifier = Modifier.padding(padding),
+                    modifier = modifier,
                     onLoadMore = nasVm::loadMore,
                     onToggleLock = { nasVm.toggleLock(it.path) },
                     onViewChange = nasVm::showContinuous,
                 )
-                TAB_STATUS -> StatusScreen(
+                Tab.STATUS -> StatusScreen(
                     state = statusVm.state.collectAsStateWithLifecycle().value,
                     hasMediaPermission = hasMediaPermission,
-                    onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
-                    onOpenSettings = { tab = TAB_SETTINGS },
+                    onRequestPermission = requestPermission,
+                    onOpenSettings = { tab = Tab.SETTINGS },
                     onBackupNow = statusVm::backupNow,
                     onRetryFailed = statusVm::retryFailedFiles,
                     onVerifyNas = statusVm::verifyNas,
-                    modifier = Modifier.padding(padding),
+                    modifier = modifier,
                 )
-                TAB_SETTINGS -> SettingsScreen(
+                Tab.SETTINGS -> SettingsScreen(
                     state = settingsVm.state.collectAsStateWithLifecycle().value,
                     onEdit = settingsVm::edit,
                     onAddFolder = { folderPicker.launch(null) },
@@ -217,28 +124,32 @@ class MainActivity : ComponentActivity() {
                     onTest = settingsVm::test,
                     onConfirmHostKey = settingsVm::confirmHostKey,
                     onDismissTestResult = settingsVm::dismissTestResult,
-                    modifier = Modifier.padding(padding),
+                    modifier = modifier,
                 )
             }
         }
-        viewer?.let { request ->
-            MediaViewer(
-                request,
-                onClose = { viewer = null },
-                lookupTakenAt = { item -> (item.image as? NasImage)?.let { container.nasImages.takenAt(it) } },
-                locked = when (request.lockScope) {
-                    LockScope.PHONE -> phoneVm.state.collectAsStateWithLifecycle().value.items
-                        .filter { it.locked }.mapTo(HashSet()) { it.key }
-                    LockScope.NAS -> nasVm.state.collectAsStateWithLifecycle().value.locked
-                },
-                onToggleLock = { item ->
-                    when (request.lockScope) {
-                        LockScope.PHONE -> phoneVm.state.value.items.firstOrNull { it.key == item.id }?.let(phoneVm::toggleLock)
-                        LockScope.NAS -> nasVm.toggleLock(item.id)
-                    }
-                },
-            )
+        viewer?.let { request -> ViewerHost(request, phoneVm, nasVm, container.nasImages, onClose = { viewer = null }) }
+    }
+
+    @Composable
+    private fun MainNavigationBar(selected: Tab, onSelect: (Tab) -> Unit) {
+        NavigationBar {
+            Tab.entries.forEach { tab ->
+                NavigationBarItem(
+                    selected = tab == selected,
+                    onClick = { onSelect(tab) },
+                    icon = { Icon(tab.icon, null) },
+                    label = { Text(stringResource(tab.label)) },
+                )
+            }
         }
+    }
+
+    private enum class Tab(val icon: ImageVector, val label: Int) {
+        PHONE(Icons.Default.PhotoLibrary, R.string.tab_phone),
+        NAS(Icons.Default.Storage, R.string.tab_nas),
+        STATUS(Icons.Default.CloudUpload, R.string.tab_status),
+        SETTINGS(Icons.Default.Settings, R.string.tab_settings),
     }
 
     /** Keeps read access to the chosen folder across reboots and derives its name for the NAS. */
@@ -269,10 +180,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val TAB_PHONE = 0
-        private const val TAB_NAS = 1
-        private const val TAB_STATUS = 2
-        private const val TAB_SETTINGS = 3
 
         /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
         fun folderName(treeDocumentId: String): String =
