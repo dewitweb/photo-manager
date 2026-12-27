@@ -77,4 +77,10 @@ object SynologyThumbnails {
         val order = listOf(size) + Size.entries.filter { it != size }.sortedByDescending { it.ordinal }
         return order.map { RemotePaths.join(dir, it.fileName) }
     }
+
+    /** Reads the best available Synology thumbnail of [path], or null when Synology Photos made none. */
+    fun read(remote: RemoteFs, path: String, size: Size): ByteArray? {
+        val found = candidates(path, size).firstOrNull { remote.stat(it)?.isDirectory == false } ?: return null
+        return remote.openRead(found).use { it.readBytes() }
+    }
 }

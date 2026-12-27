@@ -39,6 +39,15 @@ class NasBrowserTest {
     }
 
     @Test
+    fun `reads the best available Synology thumbnail, or none`() {
+        nas.put("/p/@eaDir/a.jpg/SYNOPHOTO_THUMB_XL.jpg", byteArrayOf(7))
+        nas.connect().use { remote ->
+            assertEquals(listOf<Byte>(7), SynologyThumbnails.read(remote, "/p/a.jpg", SynologyThumbnails.Size.MEDIUM)?.toList())
+            assertNull(SynologyThumbnails.read(remote, "/p/b.jpg", SynologyThumbnails.Size.MEDIUM))
+        }
+    }
+
+    @Test
     fun `Synology thumbnail candidates start with the requested size`() {
         assertEquals(
             listOf(
