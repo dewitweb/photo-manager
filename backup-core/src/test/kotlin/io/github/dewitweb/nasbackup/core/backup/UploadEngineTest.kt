@@ -89,7 +89,7 @@ class UploadEngineTest {
         fun `skips upload when index knows the content elsewhere on the NAS`() {
             val file = TestFile("renamed.jpg", bytes(5000))
             nas.put("/photo/Phone/2020/01/original.jpg", file.data.copyOf())
-            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/original.jpg", 5000)
+            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/original.jpg", 5000, null)
 
             val result = uploadPhoto(file)
 
@@ -98,10 +98,24 @@ class UploadEngineTest {
         }
 
         @Test
+        fun `records the capture date of uploaded and already present photos in the index`() {
+            val taken = Instant.parse("2026-03-15T10:00:00Z")
+            val uploaded = TestFile("a.jpg", bytes(5000, seed = 1), capturedAt = taken)
+            uploadPhoto(uploaded)
+            assertEquals(taken.toEpochMilli(), index.capturedAt(Sha256.of(uploaded.data)))
+
+            val known = TestFile("b.jpg", bytes(5000, seed = 2), capturedAt = taken)
+            nas.put("/photo/Phone/2020/01/b.jpg", known.data.copyOf())
+            index.record(Sha256.of(known.data), "/photo/Phone/2020/01/b.jpg", 5000, null)
+            assertTrue(uploadPhoto(known) is UploadResult.AlreadyPresent)
+            assertEquals(taken.toEpochMilli(), index.capturedAt(Sha256.of(known.data)))
+        }
+
+        @Test
         fun `regression - indexed path with different content of the same size is not trusted`() {
             val file = TestFile("a.jpg", bytes(5000, seed = 1))
             nas.put("/photo/Phone/2020/01/other.jpg", bytes(5000, seed = 2))
-            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/other.jpg", 5000)
+            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/other.jpg", 5000, null)
 
             val result = uploadPhoto(file)
 
@@ -112,7 +126,7 @@ class UploadEngineTest {
         @Test
         fun `uploads again when the indexed copy was removed from the NAS`() {
             val file = TestFile("a.jpg", bytes(5000))
-            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/gone.jpg", 5000)
+            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/gone.jpg", 5000, null)
             assertTrue(uploadPhoto(file) is UploadResult.Uploaded)
             assertEquals("$dir/a.jpg", index.findPath(Sha256.of(file.data)))
         }
@@ -164,7 +178,7 @@ class UploadEngineTest {
         fun `is not deduplicated against identical content elsewhere`() {
             val file = doc(bytes(3000))
             nas.put("/photo/Phone/2020/01/same.pdf", file.data.copyOf())
-            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/same.pdf", 3000)
+            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/same.pdf", 3000, null)
             assertEquals(target, uploadDoc(file).remotePath)
             assertArrayEquals(file.data, nas.files[target])
         }

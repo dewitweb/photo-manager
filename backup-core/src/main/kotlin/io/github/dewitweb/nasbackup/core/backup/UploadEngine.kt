@@ -36,7 +36,7 @@ class UploadEngine(
                 // The indexed copy may have been changed or replaced on the NAS since, so verify its content.
                 val entry = remote.stat(known)
                 if (entry != null && isSameContent(remote, known, entry.isDirectory, entry.size, local)) {
-                    return UploadResult.AlreadyPresent(known, local.hex)
+                    return alreadyPresent(plan, file, known, local)
                 }
             }
         }
@@ -66,11 +66,11 @@ class UploadEngine(
             }
             true
         }
-        identical?.let { return alreadyPresent(plan, it, local) }
+        identical?.let { return alreadyPresent(plan, file, it, local) }
 
         val (part, offset, sent) = uploadPart(remote, file, dir, local, progress)
         remote.rename(part, target)
-        recordIfDeduplicated(plan, local, target)
+        recordIfDeduplicated(plan, file, local, target)
         return UploadResult.Uploaded(target, local.hex, sent, offset)
     }
 
@@ -89,7 +89,7 @@ class UploadEngine(
         val existing = remote.stat(target)
         if (existing != null) {
             if (existing.isDirectory) throw RemoteFsException("Cannot replace directory $target with a file")
-            if (isSameContent(remote, target, false, existing.size, local)) return alreadyPresent(plan, target, local)
+            if (isSameContent(remote, target, false, existing.size, local)) return alreadyPresent(plan, file, target, local)
         }
 
         val (part, offset, sent) = uploadPart(remote, file, dir, local, progress)
@@ -105,7 +105,7 @@ class UploadEngine(
             }
             remote.delete(previous)
         }
-        recordIfDeduplicated(plan, local, target)
+        recordIfDeduplicated(plan, file, local, target)
         return UploadResult.Uploaded(target, local.hex, sent, offset, replacedPrevious = existing != null)
     }
 
@@ -134,14 +134,14 @@ class UploadEngine(
     private fun isSameContent(remote: RemoteFs, path: String, isDirectory: Boolean, size: Long, local: Sha256.Result) =
         !isDirectory && size == local.bytes && remoteHash(remote, path) == local.hex
 
-    private fun alreadyPresent(plan: TargetPlan, path: String, local: Sha256.Result): UploadResult {
-        recordIfDeduplicated(plan, local, path)
+    private fun alreadyPresent(plan: TargetPlan, file: LocalFile, path: String, local: Sha256.Result): UploadResult {
+        recordIfDeduplicated(plan, file, local, path)
         return UploadResult.AlreadyPresent(path, local.hex)
     }
 
-    private fun recordIfDeduplicated(plan: TargetPlan, local: Sha256.Result, path: String) {
+    private fun recordIfDeduplicated(plan: TargetPlan, file: LocalFile, local: Sha256.Result, path: String) {
         // Mirrored folders may later be replaced with other content, so only immutable photo/video paths are indexed.
-        if (plan.dedupeByContent) index.record(local.hex, path, local.bytes)
+        if (plan.dedupeByContent) index.record(local.hex, path, local.bytes, file.capturedAt.toEpochMilli())
     }
 
     private fun hashLocal(file: LocalFile): Sha256.Result = localIo(file) { file.open().use { Sha256.of(it) } }

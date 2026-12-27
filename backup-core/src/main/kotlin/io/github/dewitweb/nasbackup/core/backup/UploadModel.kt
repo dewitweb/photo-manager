@@ -28,18 +28,23 @@ interface LocalFile {
 /** Remembers which content (by SHA-256) is already on the NAS, so moved/renamed files are not uploaded twice. */
 interface UploadIndex {
     fun findPath(sha256: String): String?
-    fun record(sha256: String, remotePath: String, size: Long)
+
+    /** [capturedAt] (epoch millis) null keeps a capture date recorded earlier for the same content. */
+    fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?)
 }
 
 class InMemoryUploadIndex : UploadIndex {
-    private val entries = mutableMapOf<String, String>()
+    private val entries = mutableMapOf<String, Pair<String, Long?>>()
 
     @Synchronized
-    override fun findPath(sha256: String): String? = entries[sha256]
+    override fun findPath(sha256: String): String? = entries[sha256]?.first
 
     @Synchronized
-    override fun record(sha256: String, remotePath: String, size: Long) {
-        entries[sha256] = remotePath
+    fun capturedAt(sha256: String): Long? = entries[sha256]?.second
+
+    @Synchronized
+    override fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?) {
+        entries[sha256] = remotePath to (capturedAt ?: entries[sha256]?.second)
     }
 }
 
