@@ -86,4 +86,17 @@ class NasVideoDataSourceTest {
         source()
         assertEquals(0, nas.connects)
     }
+
+    @Test
+    fun `regression - a dropped connection is replaced once and seeking works again`() {
+        val source = source()
+        source.open(DataSpec(uri))
+        source.close()
+        connections.single().close()
+
+        assertEquals(200L, source.open(DataSpec.Builder().setUri(uri).setPosition(800).build()))
+        assertArrayEquals(data.copyOfRange(800, 1000), source.readAll())
+        source.close()
+        assertEquals(2, nas.connects)
+    }
 }

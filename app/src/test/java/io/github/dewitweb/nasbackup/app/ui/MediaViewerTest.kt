@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.NasVideo
@@ -85,5 +86,19 @@ class MediaViewerTest {
         compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("viewer").performTouchInput { swipeDown() }
         compose.onNodeWithTag("viewerPlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun regression_stopping_the_app_stops_the_video() {
+        val video = ViewerItem("v1", "VID_1.mp4", MediaKind.VIDEO, image = "x", preview = "x", video = NasVideo("/p/VID_1.mp4", 10))
+        compose.setContent {
+            MediaViewer(ViewerRequest(listOf(video), 0), onClose = {}, videoPlayer = { _, modifier -> Text("playing", modifier.testTag("fakePlayer")) })
+        }
+        compose.onNodeWithTag("viewerPlay").performClick()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertExists()
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.waitForIdle()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
     }
 }

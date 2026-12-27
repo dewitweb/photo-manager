@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.core.media.MediaKind
@@ -65,7 +66,8 @@ data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val l
 
 /**
  * Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. A video plays inline
- * after tapping its play button, in [videoPlayer]; it is stopped when another page is shown or the viewer closes.
+ * after tapping its play button, in [videoPlayer]; it is stopped when another page is shown, the viewer closes or
+ * the app is stopped.
  */
 @Composable
 fun MediaViewer(
@@ -83,6 +85,8 @@ fun MediaViewer(
     }
     var playing by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pager.currentPage) { playing = null }
+    // Leaving the app (Home, screen lock) stops the video and releases its NAS connection.
+    LifecycleStartEffect(Unit) { onStopOrDispose { playing = null } }
     VerticalPager(state = pager, modifier = modifier.fillMaxSize().background(Color.Black).testTag("viewer"), key = { request.items[it].id }) { page ->
         val item = request.items[page]
         LockMenuBox(

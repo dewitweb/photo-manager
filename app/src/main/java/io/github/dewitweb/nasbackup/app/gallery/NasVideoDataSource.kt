@@ -16,22 +16,34 @@ import java.io.InputStream
 /**
  * The NAS connection of one video player, separate from the gallery's shared session so streaming never blocks
  * browsing. It connects on first use (on the player's loading thread) and is closed when the player is released.
+ * A dropped connection is replaced once per open.
  */
 class NasVideoConnection(private val connect: () -> RemoteFs) : AutoCloseable {
     private var remote: RemoteFs? = null
     private var closed = false
 
     @Synchronized
-    fun remote(): RemoteFs {
+    fun openRead(path: String, offset: Long): InputStream = try {
+        remote().openRead(path, offset)
+    } catch (_: IOException) {
+        drop()
+        remote().openRead(path, offset)
+    }
+
+    private fun remote(): RemoteFs {
         if (closed) throw IOException("NAS video connection is closed")
         return remote ?: connect().also { remote = it }
+    }
+
+    private fun drop() {
+        runCatching { remote?.close() }
+        remote = null
     }
 
     @Synchronized
     override fun close() {
         closed = true
-        remote?.close()
-        remote = null
+        drop()
     }
 }
 
@@ -57,7 +69,7 @@ class NasVideoDataSource(
         if (position > size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         val available = size - position
         remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) available else minOf(dataSpec.length, available)
-        stream = connection.remote().openRead(path, position)
+        stream = connection.openRead(path, position)
         opened = true
         transferStarted(dataSpec)
         return remaining
