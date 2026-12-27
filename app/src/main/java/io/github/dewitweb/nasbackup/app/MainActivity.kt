@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
@@ -41,6 +42,7 @@ import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
+import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
@@ -63,11 +65,14 @@ class MainActivity : ComponentActivity() {
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
         val nasVm = viewModel { container.nasGalleryViewModel() }
+        val restoreBrowseVm = viewModel(key = "restoreBrowse") { container.nasGalleryViewModel(browseOnly = true) }
+        val restoreVm = viewModel { container.restoreViewModel() }
         val statusVm = viewModel { container.statusViewModel(scheduler) }
         val settingsVm = viewModel {
             container.settingsViewModel(onSaved = { saved ->
                 scheduler.schedulePeriodic(saved)
                 nasVm.reload()
+                restoreBrowseVm.reload()
             })
         }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -104,6 +109,19 @@ class MainActivity : ComponentActivity() {
                     onLoadMore = nasVm::loadMore,
                     onToggleLock = { nasVm.toggleLock(it.path) },
                     onViewChange = nasVm::showContinuous,
+                )
+                Tab.RESTORE -> RestoreScreen(
+                    browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,
+                    state = restoreVm.state.collectAsStateWithLifecycle().value,
+                    onOpenFolder = restoreBrowseVm::open,
+                    onUp = restoreBrowseVm::up,
+                    onRetry = restoreBrowseVm::retry,
+                    onOpenSettings = { tab = Tab.SETTINGS },
+                    onToggle = { restoreVm.toggle(it.path) },
+                    onSelectFolder = restoreVm::selectFolder,
+                    onClear = restoreVm::clear,
+                    onStart = restoreVm::start,
+                    modifier = modifier,
                 )
                 Tab.STATUS -> StatusScreen(
                     state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -148,6 +166,7 @@ class MainActivity : ComponentActivity() {
     private enum class Tab(val icon: ImageVector, val label: Int) {
         PHONE(Icons.Default.PhotoLibrary, R.string.tab_phone),
         NAS(Icons.Default.Storage, R.string.tab_nas),
+        RESTORE(Icons.Default.CloudDownload, R.string.tab_restore),
         STATUS(Icons.Default.CloudUpload, R.string.tab_status),
         SETTINGS(Icons.Default.Settings, R.string.tab_settings),
     }

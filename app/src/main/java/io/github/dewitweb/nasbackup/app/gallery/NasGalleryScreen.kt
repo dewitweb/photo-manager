@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -73,7 +74,7 @@ fun NasGalleryScreen(
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, onOpen, onLoadMore, onRetry, onOpenSettings, onToggleLock)
-            state.error != null -> ErrorMessage(state.error, onRetry, onOpenSettings)
+            state.error != null -> NasErrorMessage(state.error, onRetry, onOpenSettings)
             state.continuous -> Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
                 Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
@@ -84,14 +85,7 @@ fun NasGalleryScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(state.folder.folders, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { folder ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpenFolder(folder.path) }.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Icon(Icons.Default.Folder, null)
-                        Text(folder.name)
-                    }
+                    NasFolderRow(folder.name) { onOpenFolder(folder.path) }
                 }
                 items(state.folder.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
             }
@@ -125,7 +119,7 @@ private fun ContinuousGrid(
             items(section.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
         }
         when {
-            state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { ErrorMessage(state.error, onRetry, onOpenSettings) }
+            state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { NasErrorMessage(state.error, onRetry, onOpenSettings) }
             !state.endReached -> item(key = "more:${state.sections.size}", span = { GridItemSpan(maxLineSpan) }) {
                 LaunchedEffect(state.sections.size) { onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(16.dp).testTag("nasLoadingMore"), contentAlignment = Alignment.Center) {
@@ -144,21 +138,39 @@ private fun MediaTile(media: NasMedia, locked: Boolean, onOpen: (NasMedia) -> Un
         onClick = { onOpen(media) },
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("nasTile:${media.name}"),
     ) {
-        AsyncImage(
-            model = NasThumbnail(media.path, media.entry.size, media.entry.modifiedAt?.toEpochMilli() ?: 0, media.kind),
-            contentDescription = media.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
-        )
-        if (media.kind == MediaKind.VIDEO) {
-            Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
-        }
+        NasMediaThumbnail(media)
         if (locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
     }
 }
 
+/** Thumbnail of a NAS photo/video filling its parent, with a play icon on videos. */
 @Composable
-private fun ErrorMessage(error: NasError, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+internal fun BoxScope.NasMediaThumbnail(media: NasMedia) {
+    AsyncImage(
+        model = NasThumbnail(media.path, media.entry.size, media.entry.modifiedAt?.toEpochMilli() ?: 0, media.kind),
+        contentDescription = media.name,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+    if (media.kind == MediaKind.VIDEO) {
+        Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
+    }
+}
+
+@Composable
+internal fun NasFolderRow(name: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(Icons.Default.Folder, null)
+        Text(name)
+    }
+}
+
+@Composable
+internal fun NasErrorMessage(error: NasError, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (error) {
             NasError.NOT_CONFIGURED -> {

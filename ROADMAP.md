@@ -51,8 +51,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 4 – Ruimte vrijmaken en terugzetten
 - [ ] Lokaal ruimte vrijmaken voor bestanden die aantoonbaar veilig op de NAS staan (grootte + SHA-256)
-- [ ] Terugzetten: losse bestanden of een hele maand/map van de NAS naar de telefoon
-- [ ] Na terugzetten geen dubbele backup (herkend via SHA-256)
+- [x] Terugzetten: losse bestanden of een hele maand/map van de NAS naar de telefoon
+- [x] Na terugzetten geen dubbele backup (herkend via SHA-256)
 
 ## Fase 5 – Labels en zoeken (volledig op de telefoon)
 - [ ] Automatische labels uit bestaande metadata: datum, camera, plaats (GPS → plaatsnaam via offline plaatsenlijst, bijv. GeoNames)

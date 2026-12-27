@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
@@ -27,6 +28,13 @@ import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
+import io.github.dewitweb.nasbackup.app.restore.AndroidPhoneMediaStore
+import io.github.dewitweb.nasbackup.app.restore.PhoneRestorer
+import io.github.dewitweb.nasbackup.app.restore.RestoreProgress
+import io.github.dewitweb.nasbackup.app.restore.RestoreQueue
+import io.github.dewitweb.nasbackup.app.restore.RestoreRunner
+import io.github.dewitweb.nasbackup.app.restore.RestoreViewModel
+import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
@@ -94,15 +102,44 @@ class AppContainer(private val context: Context) {
         setByFolder = { v -> settings.update { it.copy(phoneByFolder = v) } },
     )
 
-    fun nasGalleryViewModel() = NasGalleryViewModel(
+    /** [browseOnly]: always per folder and without changing the remembered view mode (used by the restore tab). */
+    fun nasGalleryViewModel(browseOnly: Boolean = false) = NasGalleryViewModel(
         rootDir = { settings.current().photoBaseDir },
         browse = { path -> nasSessions.use { NasBrowser().list(it, path) } },
-        continuous = { settings.current().nasContinuous },
+        continuous = { !browseOnly && settings.current().nasContinuous },
         walk = { walker -> nasSessions.use { walker.next(it) } },
         locks = database.locks().locked(LockScope.NAS),
         setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
-        setContinuous = { v -> settings.update { it.copy(nasContinuous = v) } },
+        setContinuous = { v -> if (!browseOnly) settings.update { it.copy(nasContinuous = v) } },
     )
+
+    val restoreQueue: RestoreQueue by lazy { RestoreQueue(File(context.filesDir, "restore")) }
+
+    fun restoreRunner(settings: NasSettings): RestoreRunner {
+        val restorer = PhoneRestorer(
+            phone = AndroidPhoneMediaStore(context.contentResolver),
+            baseDir = settings.photoBaseDir,
+            backedUpUris = database.files()::urisFor,
+            index = RoomUploadIndex(database.contentIndex()),
+        )
+        return RestoreRunner(FallbackConnector(settings.sftpConfigs())::connect, restorer)
+    }
+
+    fun restoreViewModel(): RestoreViewModel {
+        val workManager = WorkManager.getInstance(context)
+        return RestoreViewModel(
+            walk = { walker -> nasSessions.use { walker.next(it, minMedia = 500) } },
+            startRestore = { paths ->
+                val id = withContext(Dispatchers.IO) { restoreQueue.add(paths) }
+                RestoreWorker.enqueue(workManager, id)
+            },
+            running = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG).map { infos ->
+                infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->
+                    RestoreProgress(p.getInt(RestoreWorker.KEY_DONE, 0), p.getInt(RestoreWorker.KEY_TOTAL, 0))
+                }
+            },
+        )
+    }
 
     fun settingsViewModel(onSaved: (NasSettings) -> Unit) =
         SettingsViewModel(repository = settings, testConnection = ConnectionTester()::test, onSaved = onSaved)
