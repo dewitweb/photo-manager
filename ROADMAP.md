@@ -71,6 +71,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [ ] WireGuard op een router die dat ondersteunt of op een apart apparaat; telefoon via WireGuard-app
   - [ ] SFTP-poort direct doorsturen (niet-standaard poort, sterk wachtwoord of SSH-sleutel, DSM automatisch blokkeren aanzetten)
   - [ ] Optioneel: Tailscale/Headscale voor wie dat toch wil (Tailscale gebruikt een coördinatieserver in de cloud)
+- [ ] VPN-controle: buiten het thuisnetwerk alleen back-uppen als er een VPN actief is (van welke VPN-app dan ook), anders wachten met een melding; handleiding voor "Altijd-aan VPN" in Android
+- [ ] Later, optioneel: WireGuard ingebouwd in de app (geen extra VPN-app nodig), alleen met een WireGuard-server op een ander apparaat (DSM heeft geen WireGuard-server; OpenVPN inbouwen afgewezen vanwege omvang en GPL)
 - [ ] Extern adres via vast IP of DDNS (DDNS-dienst ziet alleen het IP-adres, geen data)
 - [ ] Inloggen met SSH-sleutel als alternatief voor wachtwoord
 - [ ] Bandbreedte- en batterijbewuste instellingen; grote video's alleen op wifi
