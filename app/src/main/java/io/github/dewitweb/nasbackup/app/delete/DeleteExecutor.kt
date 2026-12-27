@@ -4,7 +4,8 @@ import androidx.room.withTransaction
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.LockScope
-import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import kotlinx.coroutines.CancellationException
 
@@ -16,7 +17,7 @@ sealed interface DeleteTarget {
 
 /**
  * Loads the facts for [DeletePolicy] and carries out a [DeletePlan]: phone files to the Android trash first, then the
- * NAS file, then the database. Locks and shared NAS files are checked again right before deleting.
+ * NAS file, then the database. Locks, shared NAS files and whether a NAS is set up are checked again right before deleting.
  */
 class DeleteExecutor(
     private val db: BackupDatabase,
@@ -24,13 +25,13 @@ class DeleteExecutor(
     /** Checks after a failed delete whether the NAS file is gone anyway, so its rows can be updated. */
     private val existsOnNas: suspend (path: String) -> Boolean,
     private val trashPhone: suspend (uris: List<String>) -> Boolean,
-    private val phoneMode: suspend () -> PhoneDeleteMode,
+    private val settings: suspend () -> NasSettings,
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
 
     suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
-        is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), phoneMode(), target.choice)
+        is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), effectiveDeleteMode(settings()), target.choice)
         is DeleteTarget.Nas -> nasFacts(target.path).let { facts ->
             target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts)
         }
@@ -64,13 +65,16 @@ class DeleteExecutor(
         var kept = plan.nasKept
         if (nasPath != null) {
             val keepReason = when {
+                settings().targetState == BackupTargetState.NONE -> NasKeepReason.NOT_CONFIGURED
                 keys.isNotEmpty() && !allBackedUpTo(keys, nasPath) -> NasKeepReason.NOT_BACKED_UP
                 locks.isLocked(LockScope.NAS, nasPath) -> NasKeepReason.LOCKED
                 keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys } -> NasKeepReason.SHARED
                 else -> null
             }
             if (keepReason != null) {
-                if (keys.isEmpty()) return DeleteOutcome.Locked
+                if (keys.isEmpty()) {
+                    return if (keepReason == NasKeepReason.NOT_CONFIGURED) DeleteOutcome.Failed(phoneTrashed = false) else DeleteOutcome.Locked
+                }
                 nasPath = null
                 kept = keepReason
             }

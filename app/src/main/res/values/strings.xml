@@ -43,6 +43,7 @@
     <string name="delete_kept_not_backed_up">Van telefoon verwijderd. De NAS is niet aangepast: de foto stond nog niet veilig op de NAS.</string>
     <string name="delete_kept_locked">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want die is vergrendeld.</string>
     <string name="delete_kept_shared">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want een andere foto op de telefoon gebruikt hetzelfde bestand.</string>
+    <string name="delete_kept_not_configured">Van telefoon verwijderd. Er is geen NAS meer ingesteld, dus de NAS is niet aangepast.</string>
     <string name="delete_failed">Verwijderen mislukt. De foto is bewaard.</string>
     <string name="delete_failed_nas">De NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
     <string name="delete_failed_after_phone">Van telefoon verwijderd, maar de NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
@@ -64,6 +65,7 @@
     <string name="delete_ask_reason_not_backed_up">nog niet veilig op de NAS</string>
     <string name="delete_ask_reason_locked">vergrendeld</string>
     <string name="delete_ask_reason_shared">een andere foto op de telefoon gebruikt hetzelfde bestand</string>
+    <string name="delete_ask_reason_not_configured">geen NAS ingesteld</string>
     <string name="manage_media_title">Media beheren</string>
     <string name="manage_media">Met de toegang \'Media beheren\' verplaatst de app foto\'s zonder extra vraag naar de prullenbak van Android (daar blijven ze 30 dagen). Zonder die toegang vraagt Android bij elke verwijdering om bevestiging.</string>
     <string name="manage_media_open_settings">Toegang geven</string>

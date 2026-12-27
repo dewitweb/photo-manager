@@ -42,6 +42,7 @@ fun scheduledMessage(plan: DeletePlan): Int = when {
     plan.nasKept == NasKeepReason.NOT_BACKED_UP -> R.string.delete_kept_not_backed_up
     plan.nasKept == NasKeepReason.LOCKED -> R.string.delete_kept_locked
     plan.nasKept == NasKeepReason.SHARED -> R.string.delete_kept_shared
+    plan.nasKept == NasKeepReason.NOT_CONFIGURED -> R.string.delete_kept_not_configured
     plan.phone.isNotEmpty() && plan.nasPath != null -> R.string.delete_scheduled_phone_and_nas
     plan.phone.isNotEmpty() -> R.string.delete_scheduled_phone
     else -> R.string.delete_scheduled_nas
@@ -136,6 +137,7 @@ private fun NasKeepReason.reason() = when (this) {
     NasKeepReason.NOT_BACKED_UP -> R.string.delete_ask_reason_not_backed_up
     NasKeepReason.LOCKED -> R.string.delete_ask_reason_locked
     NasKeepReason.SHARED -> R.string.delete_ask_reason_shared
+    NasKeepReason.NOT_CONFIGURED -> R.string.delete_ask_reason_not_configured
 }
 
 /** Asked before the first phone delete while the app lacks "Media beheren" access. */

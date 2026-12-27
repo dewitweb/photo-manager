@@ -1,6 +1,9 @@
 package io.github.dewitweb.nasbackup.app.delete
 
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -10,6 +13,39 @@ class DeletePolicyTest {
     private val path = "/photo/Camera/2026/12/a.jpg"
     private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path)
     private val phoneOnly = DeletePlan(phone = listOf(target))
+
+    private val settingsByState = mapOf(
+        BackupTargetState.NONE to NasSettings(),
+        BackupTargetState.INCOMPLETE to NasSettings(addresses = listOf(NasAddress("nas.local"))),
+        BackupTargetState.READY to NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo"),
+    )
+
+    @Test
+    fun `without a NAS every mode only deletes from the phone, otherwise the stored mode applies`() {
+        val notOnNas = done.copy(status = BackupStatus.PENDING, remotePath = null)
+        settingsByState.forEach { (state, base) ->
+            assertEquals(state, base.targetState)
+            PhoneDeleteMode.entries.forEach { mode ->
+                val settings = base.copy(phoneSwipeDelete = mode)
+                val effective = effectiveDeleteMode(settings)
+                assertEquals("$state $mode", if (state == BackupTargetState.NONE) PhoneDeleteMode.PHONE_ONLY else mode, effective)
+                listOf(done, notOnNas).forEach { facts ->
+                    val decision = DeletePolicy.phone(facts, effective)
+                    if (state == BackupTargetState.NONE) assertEquals("$state $mode", DeleteDecision.Delete(phoneOnly), decision)
+                    else assertEquals("$state $mode", DeletePolicy.phone(facts, mode), decision)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the stored mode is used again once a NAS is set up`() {
+        val none = NasSettings(phoneSwipeDelete = PhoneDeleteMode.ASK)
+        assertEquals(PhoneDeleteMode.PHONE_ONLY, effectiveDeleteMode(none))
+        assertEquals(PhoneDeleteMode.ASK, none.phoneSwipeDelete)
+        val ready = settingsByState.getValue(BackupTargetState.READY).copy(phoneSwipeDelete = none.phoneSwipeDelete)
+        assertEquals(PhoneDeleteMode.ASK, effectiveDeleteMode(ready))
+    }
 
     @Test
     fun `a locked phone item is never deleted`() {

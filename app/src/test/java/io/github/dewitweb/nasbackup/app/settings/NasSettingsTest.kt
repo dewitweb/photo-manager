@@ -72,6 +72,19 @@ class NasSettingsTest {
     }
 
     @Test
+    fun `classifies the backup target from the settings`() {
+        assertEquals(BackupTargetState.NONE, NasSettings().targetState)
+        assertEquals(BackupTargetState.NONE, NasSettings(hostKeyFingerprint = "SHA256:abc", phoneSwipeDelete = PhoneDeleteMode.ASK).targetState)
+        assertEquals(BackupTargetState.INCOMPLETE, NasSettings(addresses = listOf(NasAddress("nas.local"))).targetState)
+        assertEquals(BackupTargetState.INCOMPLETE, complete.copy(photoBaseDir = "photo").targetState)
+        assertEquals(BackupTargetState.READY, complete.targetState)
+        val download = BackupFolder("content://t/1", "Download")
+        val duplicates = listOf(download, BackupFolder("content://t/2", "download"))
+        assertEquals(BackupTargetState.INCOMPLETE, NasSettings(folderBaseDir = "/docs", folders = duplicates).targetState)
+        assertEquals(BackupTargetState.READY, complete.copy(folderBaseDir = "/docs", folders = duplicates).targetState)
+    }
+
+    @Test
     fun `can connect without backup folders configured`() {
         assertTrue(complete.copy(photoBaseDir = "").canConnect)
         assertFalse(complete.copy(password = "").canConnect)

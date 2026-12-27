@@ -9,6 +9,8 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
@@ -32,6 +34,7 @@ class DeleteExecutorTest {
     private val trashed = mutableListOf<List<String>>()
     private var confirmTrash = true
     private var mode = PhoneDeleteMode.PHONE_AND_NAS
+    private var settings = NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo")
 
     private var afterNasDelete: () -> Unit = {}
 
@@ -43,7 +46,7 @@ class DeleteExecutorTest {
         },
         existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
         trashPhone = { uris -> trashed += uris; confirmTrash },
-        phoneMode = { mode },
+        settings = { settings.copy(phoneSwipeDelete = mode) },
     )
 
     private fun row(id: Int, remotePath: String? = path, status: BackupStatus = BackupStatus.DONE, source: String = "media") = BackupFileEntity(
@@ -120,6 +123,22 @@ class DeleteExecutorTest {
         val outcome = executor().execute(planFor(DeleteTarget.Phone(target(1))))
         assertEquals(DeleteOutcome.Cancelled, outcome)
         assertTrue(path in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a NAS plan run after the NAS was removed only trashes the phone file`() = runTest {
+        db.files().upsert(listOf(row(1)))
+        val plan = planFor(DeleteTarget.Phone(target(1)))
+        assertEquals(path, plan.nasPath)
+        val nasPlan = DeletePlan(nasPath = path)
+
+        settings = NasSettings()
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_CONFIGURED), executor().execute(plan))
+        assertTrue(executor().execute(nasPlan) is DeleteOutcome.Failed)
+
+        assertEquals(listOf(listOf("content://media/1")), trashed)
+        assertEquals(2, nas.files.size)
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
     }
 

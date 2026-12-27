@@ -122,6 +122,19 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `the swipe mode stored without a NAS is kept when a NAS is set up`() = scope.runTest {
+        repository.save(NasSettings(phoneSwipeDelete = PhoneDeleteMode.ASK))
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.fillComplete()
+        vm.save()
+        vm.awaitSaved()
+
+        assertEquals(BackupTargetState.READY, repository.current().targetState)
+        assertEquals(PhoneDeleteMode.ASK, repository.current().phoneSwipeDelete)
+    }
+
+    @Test
     fun `incomplete settings are saved but no backup is scheduled`() = scope.runTest {
         val vm = viewModel()
         vm.state.first { it.loaded }

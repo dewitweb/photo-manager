@@ -115,7 +115,7 @@ class AppContainer(private val context: Context) {
             deleteOnNas = { path -> nasSessions.use { NasDeleter().delete(it, path) } },
             existsOnNas = { path -> nasSessions.use { it.stat(path) != null } },
             trashPhone = phoneTrash::trash,
-            phoneMode = { settings.current().phoneSwipeDelete },
+            settings = { settings.current() },
         )
     }
 

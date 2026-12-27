@@ -1,13 +1,15 @@
 package io.github.dewitweb.nasbackup.app.delete
 
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 
 /** A photo/video on the phone: its backup key and MediaStore content URI. */
 data class PhoneTarget(val key: String, val uri: String)
 
 /** Why a phone delete leaves the NAS copy in place. */
-enum class NasKeepReason { NOT_BACKED_UP, LOCKED, SHARED }
+enum class NasKeepReason { NOT_BACKED_UP, LOCKED, SHARED, NOT_CONFIGURED }
 
 /** What happens to backup rows of files kept on the phone after their NAS copy was deleted. */
 enum class AfterNasDelete { BACK_UP_AGAIN, EXCLUDE }
@@ -54,6 +56,10 @@ data class PhoneFacts(
 data class PhoneCopy(val target: PhoneTarget, val locked: Boolean, val inMediaStore: Boolean = true)
 
 data class NasFacts(val path: String, val locked: Boolean, val phoneCopies: List<PhoneCopy>)
+
+/** Without a backup target a swipe only deletes from the phone; the stored mode is kept for when a NAS is set up again. */
+fun effectiveDeleteMode(settings: NasSettings): PhoneDeleteMode =
+    if (settings.targetState == BackupTargetState.NONE) PhoneDeleteMode.PHONE_ONLY else settings.phoneSwipeDelete
 
 /** Decides what a delete swipe may do. Pure: the facts are loaded by the caller. */
 object DeletePolicy {

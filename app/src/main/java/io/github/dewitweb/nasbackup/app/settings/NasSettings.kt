@@ -42,6 +42,9 @@ data class NasAddress(val host: String, val port: Int = DEFAULT_PORT) {
 /** What swiping left on a photo in the Phone tab deletes; [ASK] lets the user choose on each swipe. */
 enum class PhoneDeleteMode { PHONE_ONLY, PHONE_IF_ON_NAS, PHONE_AND_NAS, ASK }
 
+/** How far the backup target is set up; only [NONE] makes the app local-only. */
+enum class BackupTargetState { NONE, INCOMPLETE, READY }
+
 /** All user settings. The password is stored encrypted, separately from the rest. */
 data class NasSettings(
     /** Tried in order: typically the home LAN address first, then an external/VPN address. */
@@ -85,6 +88,15 @@ data class NasSettings(
 
     val canConnect: Boolean
         get() = addresses.isNotEmpty() && username.isNotBlank() && password.isNotEmpty()
+
+    /** [BackupTargetState.READY] ignores problems with the extra folders; they do not block photo backups. */
+    val targetState: BackupTargetState
+        get() = when {
+            addresses.isEmpty() && username.isBlank() && password.isEmpty() && photoBaseDir.isBlank() &&
+                folderBaseDir.isBlank() && folders.isEmpty() -> BackupTargetState.NONE
+            canConnect && isValidDir(photoBaseDir) -> BackupTargetState.READY
+            else -> BackupTargetState.INCOMPLETE
+        }
 
     /** One [SftpConfig] per address, in order. */
     fun sftpConfigs(): List<SftpConfig> {
