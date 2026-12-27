@@ -48,6 +48,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Thumbnails van de NAS uit `@eaDir` (Synology), fallback naar zelf gegenereerde thumbnails met lokale cache
 - [ ] Foto- en videoweergave op volledig scherm (lokaal en vanaf NAS)
 - [ ] Foto's/video's op de NAS verwijderen vanuit de galerij (expliciet, met bevestiging; bij voorkeur naar `#recycle`)
+- [ ] Delen via apps op de telefoon (Android-deelmenu): één of meer foto's/video's, vanaf de telefoon én vanaf de NAS (NAS-bestand eerst tijdelijk naar de telefoon, gedeeld via een tijdelijke link die na het delen vervalt)
 
 ## Fase 4 – Ruimte vrijmaken en terugzetten
 - [ ] Lokaal ruimte vrijmaken voor bestanden die aantoonbaar veilig op de NAS staan (grootte + SHA-256)
