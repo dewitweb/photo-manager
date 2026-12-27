@@ -20,7 +20,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Gradle-project met version catalog en `backup-core`-module
 - [x] Privé GitHub-repository
 
-## Fase 1 – Backup-kern (`backup-core`)
+## Fase 1 – Backup-kern (`backup-core`) ✅
 - [x] `PathPlanner`: doelmap `jaar/maand`, veilige bestandsnamen, naamconflicten (`naam (1).jpg`)
 - [x] `RemoteFs`-interface + `SftpRemoteFs` (sshj), host-key pinning (SHA256-vingerafdruk, trust-on-first-use)
 - [x] Doelpad-strategieën: datum (foto/video) en gespiegelde mapstructuur (gekozen mappen)
@@ -30,14 +30,15 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Integratietests tegen een embedded SFTP-server (Apache MINA SSHD)
 - [x] Regressietests: verbroken verbinding, corrupte `.part`, naamconflict, verkeerde host key
 
-## Fase 2 – Android-basis (`app`)
-- [ ] Projectopzet (Compose, minSdk 30), BouncyCastle-provider correct registreren
-- [ ] Instellingen: host, poort, gebruiker, wachtwoord, doelmappen; verbindingstest en host key bevestigen
-- [ ] Wachtwoord versleuteld opslaan via Android Keystore
-- [ ] Bronnen: foto's/video's via MediaStore; extra mappen kiezen via de Android-mapkiezer (SAF)
-- [ ] Room-database met back-upstatus per bestand (incl. SHA-256 en pad op de NAS)
-- [ ] `BackupWorker` (WorkManager): periodiek + direct, voorwaarden (alleen wifi / alleen laden), voortgangsnotificatie
-- [ ] Statusoverzicht: wachtend / bezig / klaar / mislukt, handmatig opnieuw proberen
+## Fase 2 – Android-basis (`app`) ✅
+- [x] Projectopzet (Compose, minSdk 30), BouncyCastle-provider correct registreren
+- [x] Instellingen: host, poort, gebruiker, wachtwoord, doelmappen; verbindingstest en host key bevestigen
+- [x] Wachtwoord versleuteld opslaan via Android Keystore
+- [x] Bronnen: foto's/video's via MediaStore; extra mappen kiezen via de Android-mapkiezer (SAF)
+- [x] Room-database met back-upstatus per bestand (incl. SHA-256 en pad op de NAS)
+- [x] `BackupWorker` (WorkManager): periodiek + direct, voorwaarden (alleen wifi / alleen laden), voortgangsnotificatie
+- [x] Statusoverzicht: wachtend / bezig / klaar / mislukt, handmatig opnieuw proberen
+- [ ] Test op echte telefoon met een Synology NAS
 
 ## Fase 3 – Galerij
 - [ ] Tijdlijn van lokale media met back-upstatus per item
@@ -62,7 +63,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Later: zoeken in gewone taal (CLIP-achtig model op de telefoon)
 
 ## Fase 6 – Buiten huis en robuustheid
-- [ ] Meerdere verbindingsadressen per NAS, op volgorde geprobeerd (bijv. eerst thuis-IP, dan extern adres) met korte time-out
+- [x] Meerdere verbindingsadressen per NAS, op volgorde geprobeerd (bijv. eerst thuis-IP, dan extern adres) met korte time-out
 - [ ] Ondersteunde manieren voor buiten huis, elk met handleiding (geen cloud):
   - [ ] VPN Server-pakket op DSM (OpenVPN) + poort doorsturen op de router; telefoon via OpenVPN-app
   - [ ] WireGuard op een router die dat ondersteunt of op een apart apparaat; telefoon via WireGuard-app
