@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.core.media.MediaKind
 
 /** Full-screen viewer for a phone or NAS item, wired to the locks of the tab it was opened from. */
 @Composable
@@ -19,7 +20,7 @@ fun ViewerHost(
     MediaViewer(
         request,
         onClose = onClose,
-        lookupTakenAt = { item -> (item.image as? NasImage)?.let { nasImages.takenAt(it) } },
+        lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { nasImages.takenAt(it) } },
         locked = when (request.lockScope) {
             LockScope.PHONE -> phoneState.lockedKeys
             LockScope.NAS -> nasState.locked

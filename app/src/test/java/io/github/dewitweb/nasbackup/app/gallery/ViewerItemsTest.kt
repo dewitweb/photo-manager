@@ -6,6 +6,7 @@ import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.YearMonth
@@ -33,6 +34,14 @@ class ViewerItemsTest {
         assertEquals(1, request.startIndex)
         assertEquals(NasImage("/p/a.jpg", 10, 5), request.items[0].image)
         assertEquals(NasThumbnail("/p/b.mp4", 20, 6, MediaKind.VIDEO), request.items[1].preview)
+    }
+
+    @Test
+    fun `regression - a NAS video is never downloaded whole for the viewer`() {
+        val video = NasMedia(RemoteEntry("/p/b.mp4", "b.mp4", 2_000_000_000, false, null), MediaKind.VIDEO)
+        val state = NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), listOf(video)))
+        val item = state.viewerRequest(video).items.single()
+        assertTrue(item.image !is NasImage)
     }
 
     @Test

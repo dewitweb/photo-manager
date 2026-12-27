@@ -1,6 +1,7 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import java.time.Instant
@@ -29,12 +30,14 @@ private fun PhoneItem.toViewerItem() = ViewerItem(
 
 private fun NasMedia.toViewerItem(folderTitle: String): ViewerItem {
     val modified = entry.modifiedAt?.toEpochMilli() ?: 0
+    val preview = NasThumbnail(path, entry.size, modified, kind)
     return ViewerItem(
         id = path,
         name = name,
         kind = kind,
-        image = NasImage(path, entry.size, modified),
-        preview = NasThumbnail(path, entry.size, modified, kind),
+        // Videos are never downloaded whole for the viewer; they are streamed when played.
+        image = if (kind == MediaKind.IMAGE) NasImage(path, entry.size, modified) else preview,
+        preview = preview,
         folder = folderTitle,
         fallbackMonth = monthFromFolder(path),
     )
