@@ -2,6 +2,8 @@ package io.github.dewitweb.nasbackup.app.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudUpload
@@ -31,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +47,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
@@ -89,7 +93,7 @@ fun SettingsScreen(
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
             SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder)
-            SettingsPage.GALLERY -> Text(stringResource(R.string.settings_gallery_view_hint))
+            SettingsPage.GALLERY -> GalleryFields(state, onEdit)
             SettingsPage.MAIN -> Unit
         }
 
@@ -144,7 +148,7 @@ private fun MainMenu(state: SettingsUiState, onOpen: (SettingsPage) -> Unit, mod
         )
         MenuEntry(
             SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
-            summary = stringResource(R.string.settings_gallery_view_hint),
+            summary = stringResource(form.phoneSwipeDelete.label()),
             hasProblem = false, onOpen = onOpen,
         )
     }
@@ -243,6 +247,36 @@ private fun BackupFields(
     Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
     Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
     Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
+}
+
+@Composable
+private fun GalleryFields(state: SettingsUiState, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
+    Section(stringResource(R.string.settings_swipe_delete_title))
+    Column(Modifier.selectableGroup()) {
+        PhoneDeleteMode.entries.forEach { mode ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .selectable(
+                        selected = state.form.phoneSwipeDelete == mode,
+                        enabled = state.loaded,
+                        role = Role.RadioButton,
+                        onClick = { onEdit { it.copy(phoneSwipeDelete = mode) } },
+                    )
+                    .testTag("deleteMode:${mode.name}"),
+            ) {
+                RadioButton(selected = state.form.phoneSwipeDelete == mode, onClick = null, enabled = state.loaded)
+                Text(stringResource(mode.label()), Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+    Text(stringResource(R.string.settings_gallery_view_hint))
+}
+
+private fun PhoneDeleteMode.label() = when (this) {
+    PhoneDeleteMode.PHONE_ONLY -> R.string.settings_swipe_delete_phone_only
+    PhoneDeleteMode.PHONE_IF_ON_NAS -> R.string.settings_swipe_delete_phone_if_on_nas
+    PhoneDeleteMode.PHONE_AND_NAS -> R.string.settings_swipe_delete_phone_and_nas
 }
 
 @Composable

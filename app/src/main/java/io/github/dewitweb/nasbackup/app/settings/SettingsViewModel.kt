@@ -23,6 +23,7 @@ data class SettingsForm(
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
+    val phoneSwipeDelete: PhoneDeleteMode = PhoneDeleteMode.PHONE_IF_ON_NAS,
     val folders: List<BackupFolder> = emptyList(),
     val hostKeyFingerprint: String? = null,
 ) {
@@ -42,6 +43,7 @@ data class SettingsForm(
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         includeVideos = includeVideos,
+        phoneSwipeDelete = phoneSwipeDelete,
         folders = folders,
     )
 
@@ -58,7 +60,7 @@ data class SettingsForm(
             wifiOnly = s.wifiOnly,
             chargingOnly = s.chargingOnly,
             includeVideos = s.includeVideos,
-
+            phoneSwipeDelete = s.phoneSwipeDelete,
             folders = s.folders,
             hostKeyFingerprint = s.hostKeyFingerprint,
         )

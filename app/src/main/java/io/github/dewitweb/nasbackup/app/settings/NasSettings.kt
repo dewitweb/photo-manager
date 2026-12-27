@@ -39,6 +39,9 @@ data class NasAddress(val host: String, val port: Int = DEFAULT_PORT) {
     }
 }
 
+/** What swiping left on a photo in the Phone tab deletes. */
+enum class PhoneDeleteMode { PHONE_ONLY, PHONE_IF_ON_NAS, PHONE_AND_NAS }
+
 /** All user settings. The password is stored encrypted, separately from the rest. */
 data class NasSettings(
     /** Tried in order: typically the home LAN address first, then an external/VPN address. */
@@ -58,6 +61,8 @@ data class NasSettings(
     val nasContinuous: Boolean = false,
     /** Phone tab shows photos per app folder instead of as a timeline by month. */
     val phoneByFolder: Boolean = false,
+    /** What swiping left in the Phone tab deletes; by default only phone files already safe on the NAS. */
+    val phoneSwipeDelete: PhoneDeleteMode = PhoneDeleteMode.PHONE_IF_ON_NAS,
     /** Extra folders (SAF trees) backed up to [folderBaseDir]/<name>. */
     val folders: List<BackupFolder> = emptyList(),
 ) {
@@ -90,7 +95,7 @@ data class NasSettings(
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
-            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folders=$folders)"
+            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

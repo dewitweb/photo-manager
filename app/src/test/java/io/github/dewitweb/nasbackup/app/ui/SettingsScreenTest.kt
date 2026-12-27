@@ -19,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.MainActivity
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTestResult
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.app.settings.SettingsForm
 import io.github.dewitweb.nasbackup.app.settings.SettingsPage
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
@@ -145,6 +146,7 @@ class SettingsScreenTest {
             page = SettingsPage.MAIN,
         )
         compose.onNodeWithText("192.168.1.10 · wouter").assertIsDisplayed()
+        compose.onNodeWithText("Alleen van de telefoon, en alleen als hij al veilig op de NAS staat").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(2)
 
         compose.onNodeWithTag("menu:BACKUP").performClick()
@@ -152,5 +154,22 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settingsBack").performClick()
         compose.onNodeWithTag("menu:GALLERY").performClick()
         compose.onAllNodesWithText("Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.").assertCountEquals(1)
+    }
+
+    @Test
+    fun choosing_a_swipe_delete_mode_updates_the_form() {
+        var state by mutableStateOf(SettingsUiState(loaded = true, form = complete))
+        compose.setContent {
+            SettingsScreen(
+                state = state,
+                onEdit = { t -> state = state.copy(form = t(state.form), dirty = true) },
+                onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {}, onConfirmHostKey = {}, onDismissTestResult = {},
+                initialPage = SettingsPage.GALLERY,
+            )
+        }
+        compose.onNodeWithTag("deleteMode:PHONE_ONLY").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(PhoneDeleteMode.PHONE_ONLY, state.form.phoneSwipeDelete)
+        compose.onNodeWithTag("save").performScrollTo().assertIsEnabled()
     }
 }
