@@ -7,13 +7,13 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 ## Uitgangspunten backup
 - **Eén richting:** telefoon → NAS. Geen synchronisatie terug.
 - **Verwijderen op de telefoon verwijdert niets op de NAS.**
-- **De app wijzigt of verwijdert niets op de NAS**, behalve wanneer de gebruiker dat expliciet vanuit de galerij doet.
+- **De app wijzigt of verwijdert niets op de NAS**, behalve wanneer de gebruiker dat expliciet vanuit de galerij doet. Uitzondering: na een wijziging van de indeling (map per app aan/uit) verplaatst de app eigen back-ups binnen de fotomap naar de nieuwe indeling, zonder iets te overschrijven, en ruimt de lege oude mappen op.
 - **Eén kopie per bestand, geen versiegeschiedenis.**
   - Foto's/video's: zelfde naam met andere inhoud = andere foto → beide bewaren (`naam (1).jpg`).
   - Gekozen mappen: zelfde pad met nieuwe inhoud = nieuwere versie → vervangt de kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen).
 - **Geen cloud:** alle gegevens gaan rechtstreeks van telefoon naar NAS. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
 - **Indeling op de NAS:**
-  - Foto's/video's: `<doelmap>/jaar/maand/bestand`.
+  - Foto's/video's: `<doelmap>/<app>/jaar/maand/bestand` (map per app, bijv. `Camera`, `WhatsApp`, `Screenshots`; uit te zetten → `<doelmap>/jaar/maand/bestand`).
   - Gekozen mappen: `<doelmap>/<mapnaam>/<zelfde structuur als op de telefoon>`.
 
 ## Fase 0 – Fundament ✅
@@ -38,6 +38,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Room-database met back-upstatus per bestand (incl. SHA-256 en pad op de NAS)
 - [x] `BackupWorker` (WorkManager): periodiek + direct, voorwaarden (alleen wifi / alleen laden), voortgangsnotificatie
 - [x] Statusoverzicht: wachtend / bezig / klaar / mislukt, handmatig opnieuw proberen
+- [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
+- [x] "NAS controleren": bestanden die van de NAS verwijderd zijn opnieuw back-uppen
 - [ ] Test op echte telefoon met een Synology NAS
 
 ## Fase 3 – Galerij
