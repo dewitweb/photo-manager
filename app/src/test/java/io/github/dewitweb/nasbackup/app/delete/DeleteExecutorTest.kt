@@ -144,6 +144,32 @@ class DeleteExecutorTest {
     }
 
     @Test
+    fun `the NAS copy is kept when the backup status changed before the delete ran`() = runTest {
+        db.files().upsert(listOf(row(1)))
+        val plan = planFor(DeleteTarget.Phone(target(1)))
+        assertEquals(path, plan.nasPath)
+        db.files().upsert(listOf(row(1, status = BackupStatus.PENDING)))
+
+        val outcome = executor().execute(plan)
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), outcome)
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `the NAS copy is kept when the phone file now points at another NAS file`() = runTest {
+        db.files().upsert(listOf(row(1)))
+        val plan = planFor(DeleteTarget.Nas(path, PhoneCopyChoice.DELETE_FROM_PHONE))
+        db.files().upsert(listOf(row(1, remotePath = "/photo/Camera/2026/12/b.jpg")))
+
+        val outcome = executor().execute(plan)
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), outcome)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
     fun `locks are checked again right before deleting`() = runTest {
         db.files().upsert(listOf(row(1)))
         val nasPlan = planFor(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_EXCLUDED))
