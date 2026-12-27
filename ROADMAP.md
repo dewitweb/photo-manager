@@ -93,7 +93,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Inloggen per dienst via OAuth in de browser; tokens versleuteld opgeslagen via de Android Keystore
 
 ## Fase 9 – Publiceren via F-Droid (als de app stabiel is, na fase 3 en 4)
-- [ ] Open-source-licentie kiezen (bijv. GPL-3.0 of Apache-2.0) en `LICENSE` toevoegen
+- [x] Open-source-licentie kiezen: GPL-3.0-or-later (`LICENSE` toegevoegd, copyright-kopteksten in de broncode)
 - [ ] Git-geschiedenis controleren op geheimen en persoonlijke gegevens; repository openbaar maken
 - [ ] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
 - [ ] Release-build ondertekenen; bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)

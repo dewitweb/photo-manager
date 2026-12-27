@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package io.github.dewitweb.nasbackup.app.gallery
 
 /** Multi-select in a gallery grid: [active] while the user picks items, [keys] the picked ones. */

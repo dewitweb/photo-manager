@@ -30,3 +30,7 @@ Start een lokale test-NAS (SFTP op poort 2222, gebruiker `nas`, wachtwoord `secr
 ```
 
 In de Android-emulator is die bereikbaar als `10.0.2.2:2222`. Bij de eerste verbinding toont de app de vingerafdruk; vergelijk die met de uitvoer van het commando. Bestanden komen in `backup-core/build/test-nas/root`.
+
+## Licentie
+
+Copyright (C) 2026 Wouter de Wit. Dit programma is vrije software: je mag het verspreiden en/of wijzigen onder de voorwaarden van de GNU General Public License, versie 3 of (naar keuze) een latere versie. Zie [LICENSE](LICENSE).

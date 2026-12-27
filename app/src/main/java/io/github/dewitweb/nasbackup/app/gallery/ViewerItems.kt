@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package io.github.dewitweb.nasbackup.app.gallery
 
 import io.github.dewitweb.nasbackup.app.data.LockScope

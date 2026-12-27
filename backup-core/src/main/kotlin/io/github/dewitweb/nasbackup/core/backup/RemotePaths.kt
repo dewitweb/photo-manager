@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package io.github.dewitweb.nasbackup.core.backup
 
 /** Path helpers for the NAS: safe names, normalized base directories and conflict-free names. */

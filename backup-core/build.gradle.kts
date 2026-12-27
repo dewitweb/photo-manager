@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
