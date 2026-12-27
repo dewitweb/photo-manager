@@ -11,6 +11,7 @@ import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
+import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -32,9 +33,15 @@ class DeleteExecutorTest {
     private var confirmTrash = true
     private var mode = PhoneDeleteMode.PHONE_AND_NAS
 
+    private var afterNasDelete: () -> Unit = {}
+
     private fun executor() = DeleteExecutor(
         db,
-        deleteOnNas = { p -> nas.connect().use { NasDeleter().delete(it, p) } },
+        deleteOnNas = { p ->
+            nas.connect().use { NasDeleter().delete(it, p) }
+            afterNasDelete()
+        },
+        existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
         trashPhone = { uris -> trashed += uris; confirmTrash },
         phoneMode = { mode },
     )
@@ -172,5 +179,19 @@ class DeleteExecutorTest {
         assertTrue(outcome is DeleteOutcome.Failed)
         assertTrue(path in nas.files)
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - rows are updated when the NAS delete fails after the file itself was removed`() = runTest {
+        db.files().upsert(listOf(row(1), row(2)))
+        db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
+        afterNasDelete = { throw RemoteFsException("connection dropped") }
+
+        val outcome = executor().execute(planFor(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_BACK_UP_AGAIN)))
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), outcome)
+        assertTrue(db.files().byRemotePath(path).isEmpty())
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+        assertNull(db.contentIndex().find("sha1"))
     }
 }

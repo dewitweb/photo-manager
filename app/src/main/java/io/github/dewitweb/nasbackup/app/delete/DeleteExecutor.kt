@@ -20,6 +20,8 @@ sealed interface DeleteTarget {
 class DeleteExecutor(
     private val db: BackupDatabase,
     private val deleteOnNas: suspend (path: String) -> Unit,
+    /** Checks after a failed delete whether the NAS file is gone anyway, so its rows can be updated. */
+    private val existsOnNas: suspend (path: String) -> Boolean,
     private val trashPhone: suspend (uris: List<String>) -> Boolean,
     private val phoneMode: suspend () -> PhoneDeleteMode,
 ) {
@@ -78,7 +80,14 @@ class DeleteExecutor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return DeleteOutcome.Failed(phoneTrashed = keys.isNotEmpty(), cause = e)
+                val gone = try {
+                    !existsOnNas(nasPath)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                    false
+                }
+                if (!gone) return DeleteOutcome.Failed(phoneTrashed = keys.isNotEmpty(), cause = e)
             }
             forgetNasCopy(nasPath, keys, plan.afterNas)
         }
