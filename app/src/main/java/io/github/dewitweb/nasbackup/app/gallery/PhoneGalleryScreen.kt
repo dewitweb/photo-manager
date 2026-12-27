@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
@@ -176,6 +177,7 @@ private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
         BackupStatus.DONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
         BackupStatus.FAILED -> Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, R.string.status_failed)
         BackupStatus.PENDING, null -> Triple(Icons.Default.CloudUpload, Color.Gray, R.string.status_pending)
+        BackupStatus.EXCLUDED -> Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_excluded)
     }
     Icon(
         icon,

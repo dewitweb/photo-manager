@@ -5,7 +5,8 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-enum class BackupStatus { PENDING, DONE, FAILED }
+/** EXCLUDED: the file stays on the phone, but the user chose not to back it up again after deleting its NAS copy. */
+enum class BackupStatus { PENDING, DONE, FAILED, EXCLUDED }
 
 /**
  * Backup state of one local file. [key] is `<source>:<localId>`, e.g. `media:1234` or `folder:<treeId>:<docId>`.

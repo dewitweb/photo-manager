@@ -106,6 +106,40 @@ class BackupDatabaseTest {
     }
 
     @Test
+    fun `excluded file is not pending and stays excluded after it changed`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.markDone("media:1", "abc", "/p", at = 9)
+        dao.markExcluded("media:1")
+        assertEquals(listOf("media:2"), dao.pending().map { it.key })
+
+        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000), scanned(2))))
+        val entity = dao.get("media:1")!!
+        assertEquals(BackupStatus.EXCLUDED, entity.status)
+        assertEquals(200, entity.size)
+        assertNull(entity.remotePath)
+        assertEquals(listOf("media:2"), dao.pending().map { it.key })
+    }
+
+    @Test
+    fun `by remote path finds all files sharing a nas file`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.markDone("media:1", "abc", "/p/a.jpg", at = 9)
+        dao.markDone("media:2", "abc", "/p/a.jpg", at = 9)
+        dao.markDone("media:3", "def", "/p/b.jpg", at = 9)
+        assertEquals(setOf("media:1", "media:2"), dao.byRemotePath("/p/a.jpg").map { it.key }.toSet())
+    }
+
+    @Test
+    fun `content index entry can be deleted by path`() {
+        val index = RoomUploadIndex(db.contentIndex())
+        index.record("abc", "/p/a.jpg", 10)
+        index.record("def", "/p/b.jpg", 10)
+        db.contentIndex().deleteByPath("/p/a.jpg")
+        assertNull(index.findPath("abc"))
+        assertEquals("/p/b.jpg", index.findPath("def"))
+    }
+
+    @Test
     fun `room upload index stores and finds content`() {
         val index = RoomUploadIndex(db.contentIndex())
         assertNull(index.findPath("abc"))

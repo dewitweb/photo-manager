@@ -28,7 +28,7 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE source = :source")
     suspend fun bySource(source: String): List<BackupFileEntity>
 
-    @Query("SELECT * FROM backup_files WHERE status != 'DONE' ORDER BY captured_at DESC")
+    @Query("SELECT * FROM backup_files WHERE status IN ('PENDING', 'FAILED') ORDER BY captured_at DESC")
     suspend fun pending(): List<BackupFileEntity>
 
     @Query("SELECT status, COUNT(*) AS count FROM backup_files GROUP BY status")
@@ -63,6 +63,9 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status = 'DONE' AND remote_path IS NOT NULL")
     suspend fun allDone(): List<BackupFileEntity>
 
+    @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
+    suspend fun byRemotePath(remotePath: String): List<BackupFileEntity>
+
     @Query("UPDATE backup_files SET remote_path = :remotePath WHERE `key` = :key")
     suspend fun updateRemotePath(key: String, remotePath: String)
 
@@ -70,10 +73,15 @@ interface BackupFileDao {
     @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` = :key")
     suspend fun markPending(key: String)
 
+    /** The user deleted the NAS copy and keeps the file on the phone only: do not back it up again. */
+    @Query("UPDATE backup_files SET status = 'EXCLUDED', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` = :key")
+    suspend fun markExcluded(key: String)
+
     /**
      * Reconciles a full scan of [source] with the database:
      * new files and files whose size or modification time changed become PENDING; files no longer present
-     * locally are forgotten (their NAS copy is kept — this is a backup). Unchanged files keep their state.
+     * locally are forgotten (their NAS copy is kept — this is a backup). Unchanged files keep their state,
+     * and EXCLUDED files stay EXCLUDED even when they changed.
      * Returns the number of files that need a backup after the scan.
      */
     @Transaction
@@ -84,7 +92,11 @@ interface BackupFileDao {
             when {
                 old == null -> file.toEntity()
                 old.size != file.size || old.modifiedAt != file.modifiedAt ->
-                    file.toEntity()
+                    if (old.status == BackupStatus.EXCLUDED) {
+                        old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, size = file.size, modifiedAt = file.modifiedAt, capturedAt = file.capturedAt)
+                    } else {
+                        file.toEntity()
+                    }
                 old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt || old.uri != file.uri ->
                     old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
                 else -> null
@@ -96,7 +108,7 @@ interface BackupFileDao {
         return countNotDone(source)
     }
 
-    @Query("SELECT COUNT(*) FROM backup_files WHERE source = :source AND status != 'DONE'")
+    @Query("SELECT COUNT(*) FROM backup_files WHERE source = :source AND status IN ('PENDING', 'FAILED')")
     suspend fun countNotDone(source: String): Int
 }
 
@@ -114,6 +126,9 @@ interface ContentIndexDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun put(entry: ContentIndexEntity)
+
+    @Query("DELETE FROM content_index WHERE remote_path = :remotePath")
+    fun deleteByPath(remotePath: String)
 }
 
 @Dao
