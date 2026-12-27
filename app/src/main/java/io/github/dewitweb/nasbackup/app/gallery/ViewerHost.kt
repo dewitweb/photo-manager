@@ -1,35 +1,129 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
+import android.os.Build
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
+import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
+import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.DeleteTarget
+import io.github.dewitweb.nasbackup.app.delete.DeletionController
+import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
+import io.github.dewitweb.nasbackup.app.delete.NotOnNasDialog
+import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
+import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import kotlinx.coroutines.launch
 
-/** Full-screen viewer for a phone or NAS item, wired to the locks of the tab it was opened from. */
+/** What the deletion dialogs in the viewer are waiting for. */
+private sealed interface DeleteDialog {
+    data object NotOnNas : DeleteDialog
+    data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean) : DeleteDialog
+    data class ManageMedia(val plan: DeletePlan) : DeleteDialog
+}
+
+/** Full-screen viewer for a phone or NAS item, wired to the locks and deletions of the tab it was opened from. */
 @Composable
 fun ViewerHost(
     request: ViewerRequest,
     phone: PhoneGalleryViewModel,
     nas: NasGalleryViewModel,
     nasImages: NasImageStore,
+    deletions: DeletionController,
+    deleter: DeleteExecutor,
+    phoneTrash: PhoneTrash,
+    snackbar: SnackbarHostState,
     onClose: () -> Unit,
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
     val nasState by nas.state.collectAsStateWithLifecycle()
+    val hidden by deletions.hidden.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lockedText = stringResource(R.string.gallery_locked)
+    var dialog by remember { mutableStateOf<DeleteDialog?>(null) }
+    val locked = when (request.lockScope) {
+        LockScope.PHONE -> phoneState.lockedKeys
+        LockScope.NAS -> nasState.locked
+    }
+
+    fun schedule(plan: DeletePlan) {
+        if (plan.phone.isNotEmpty() && phoneTrash.shouldAskManageMedia()) dialog = DeleteDialog.ManageMedia(plan) else deletions.schedule(plan)
+    }
+
+    fun decide(target: DeleteTarget) = scope.launch {
+        when (val decision = deleter.decide(target)) {
+            DeleteDecision.Locked -> snackbar.showSnackbar(lockedText)
+            DeleteDecision.NotOnNas -> dialog = DeleteDialog.NotOnNas
+            is DeleteDecision.AskPhoneCopies -> dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone)
+            is DeleteDecision.Delete -> schedule(decision.plan)
+        }
+    }
+
     MediaViewer(
         request,
         onClose = onClose,
         lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { nasImages.takenAt(it) } },
-        locked = when (request.lockScope) {
-            LockScope.PHONE -> phoneState.lockedKeys
-            LockScope.NAS -> nasState.locked
-        },
+        locked = locked,
         onToggleLock = { item ->
             when (request.lockScope) {
                 LockScope.PHONE -> phone.toggleLock(item.id)
                 LockScope.NAS -> nas.toggleLock(item.id)
             }
         },
+        hidden = hidden,
+        onDelete = { item ->
+            decide(
+                when (request.lockScope) {
+                    LockScope.PHONE -> DeleteTarget.Phone(PhoneTarget(item.id, item.image.toString()))
+                    LockScope.NAS -> DeleteTarget.Nas(item.id)
+                },
+            )
+        },
+        onLock = { item ->
+            if (item.id !in locked) {
+                when (request.lockScope) {
+                    LockScope.PHONE -> phone.toggleLock(item.id)
+                    LockScope.NAS -> nas.toggleLock(item.id)
+                }
+            }
+        },
+        snackbar = snackbar,
     )
+
+    when (val d = dialog) {
+        null -> {}
+        DeleteDialog.NotOnNas -> NotOnNasDialog(onDismiss = { dialog = null })
+        is DeleteDialog.PhoneCopies -> PhoneCopiesDialog(
+            canDeleteFromPhone = d.canDeleteFromPhone,
+            onChoose = { choice ->
+                dialog = null
+                decide(DeleteTarget.Nas(d.path, choice))
+            },
+            onDismiss = { dialog = null },
+        )
+        is DeleteDialog.ManageMedia -> ManageMediaDialog(
+            onOpenSettings = {
+                dialog = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.startActivity(phoneTrash.manageMediaSettings())
+            },
+            onContinue = {
+                dialog = null
+                phoneTrash.continueWithConfirmation()
+                deletions.schedule(d.plan)
+            },
+            onDismiss = { dialog = null },
+        )
+    }
 }

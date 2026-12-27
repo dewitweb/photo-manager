@@ -46,7 +46,12 @@ class PhoneGalleryViewModelTest {
         setLocked = { key, locked -> locks.value = if (locked) locks.value + key else locks.value - key },
         byFolder = byFolder,
         setByFolder = { byFolder.value = it },
+        hidden = hidden,
+        trashed = trashed,
     )
+
+    private val hidden = MutableStateFlow(setOf<String>())
+    private val trashed = kotlinx.coroutines.flow.MutableSharedFlow<Set<String>>(extraBufferCapacity = 1)
 
     private val byFolder = MutableStateFlow(false)
 
@@ -128,5 +133,21 @@ class PhoneGalleryViewModelTest {
         vm.closeFolder()
         assertEquals(null, vm.state.value.openFolder)
         assertEquals(4, vm.state.value.shownItems.size)
+    }
+
+    @Test
+    fun `items being deleted are hidden at once and trashed items stay out until the next scan`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.jpg", "2026-11-04T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        hidden.value = setOf("media:1")
+        assertEquals(listOf("media:2"), vm.state.value.items.map { it.key })
+        hidden.value = emptySet()
+        assertEquals(2, vm.state.value.items.size)
+
+        files = files.drop(1)
+        trashed.emit(setOf("media:1"))
+        assertEquals(listOf("media:2"), vm.state.value.items.map { it.key })
     }
 }

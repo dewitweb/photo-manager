@@ -24,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(Tab.STATUS) }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+        val snackbar = remember { SnackbarHostState() }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
         val nasVm = viewModel { container.nasGalleryViewModel() }
@@ -86,8 +90,14 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             container.phoneTrash.requests.collect { trashLauncher.launch(IntentSenderRequest.Builder(it).build()) }
         }
+        LaunchedEffect(Unit) {
+            showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
+        }
 
-        Scaffold(bottomBar = { MainNavigationBar(tab, onSelect = { tab = it }) }) { padding ->
+        Scaffold(
+            bottomBar = { MainNavigationBar(tab, onSelect = { tab = it }) },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
             val modifier = Modifier.padding(padding)
             when (tab) {
                 Tab.PHONE -> PhoneGalleryScreen(
@@ -136,7 +146,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        viewer?.let { request -> ViewerHost(request, phoneVm, nasVm, container.nasImages, onClose = { viewer = null }) }
+        viewer?.let { request ->
+            ViewerHost(
+                request, phoneVm, nasVm, container.nasImages,
+                deletions = container.deletions,
+                deleter = container.deleteExecutor,
+                phoneTrash = container.phoneTrash,
+                snackbar = snackbar,
+                onClose = { viewer = null },
+            )
+        }
     }
 
     @Composable

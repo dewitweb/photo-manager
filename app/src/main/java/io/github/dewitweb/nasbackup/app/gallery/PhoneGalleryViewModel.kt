@@ -13,8 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.YearMonth
@@ -79,8 +81,16 @@ class PhoneGalleryViewModel(
     private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
     byFolder: Flow<Boolean> = flowOf(false),
     private val setByFolder: suspend (Boolean) -> Unit = {},
+    /** Keys left out at once, e.g. while their deletion can still be undone. */
+    hidden: Flow<Set<String>> = flowOf(emptySet()),
+    /** Keys moved to the Android trash; they stay out until the next scan no longer finds them. */
+    trashed: Flow<Set<String>> = emptyFlow(),
 ) : ViewModel() {
-    private val files = MutableStateFlow<Scan?>(null)
+    private val scanned = MutableStateFlow<Scan?>(null)
+    private val removed = MutableStateFlow(emptySet<String>())
+    private val files = combine(scanned, hidden, removed) { scan, h, r ->
+        if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
+    }
     private val openFolder = MutableStateFlow<String?>(null)
 
     val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, byFolder, openFolder) { scanned, keyStatuses, locked, folders, open ->
@@ -98,15 +108,23 @@ class PhoneGalleryViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            trashed.collect { keys ->
+                removed.update { it + keys }
+                refresh()
+            }
+        }
     }
 
     fun refresh() {
         viewModelScope.launch {
-            files.value = try {
+            val trashedBefore = removed.value
+            scanned.value = try {
                 Scan.Files(scan())
             } catch (_: SecurityException) {
                 Scan.NoPermission
             }
+            removed.update { it - trashedBefore }
         }
     }
 

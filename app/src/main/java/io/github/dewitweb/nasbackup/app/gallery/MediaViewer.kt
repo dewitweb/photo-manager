@@ -1,7 +1,14 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,29 +17,49 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
@@ -56,7 +83,11 @@ data class ViewerItem(
 /** [lockScope] tells which locks apply: phone photos and NAS files are locked separately. */
 data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val lockScope: LockScope = LockScope.PHONE)
 
-/** Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. */
+/**
+ * Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. Swipe left (or the red
+ * button) deletes, swipe right (or the green button) locks; locked items cannot be deleted. [hidden] items are left
+ * out at once, e.g. while their deletion can still be undone.
+ */
 @Composable
 fun MediaViewer(
     request: ViewerRequest,
@@ -65,32 +96,126 @@ fun MediaViewer(
     lookupTakenAt: suspend (ViewerItem) -> LocalDateTime? = { null },
     locked: Set<String> = emptySet(),
     onToggleLock: (ViewerItem) -> Unit = {},
+    hidden: Set<String> = emptySet(),
+    onDelete: (ViewerItem) -> Unit = {},
+    onLock: (ViewerItem) -> Unit = {},
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     BackHandler(onBack = onClose)
-    val pager = rememberPagerState(initialPage = request.startIndex.coerceIn(0, (request.items.size - 1).coerceAtLeast(0))) {
-        request.items.size
+    val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
+    if (items.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
     }
-    VerticalPager(state = pager, modifier = modifier.fillMaxSize().background(Color.Black).testTag("viewer"), key = { request.items[it].id }) { page ->
-        val item = request.items[page]
-        LockMenuBox(
-            locked = item.id in locked,
-            onToggleLock = { onToggleLock(item) },
-            modifier = Modifier.fillMaxSize().testTag("viewerPage:${item.id}"),
-        ) {
-            AsyncImage(
-                model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
-                placeholder = null,
-                contentDescription = item.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (item.kind == MediaKind.VIDEO) {
-                Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
+    val start = request.items.getOrNull(request.startIndex)?.let { opened -> items.indexOfFirst { it.id == opened.id } } ?: 0
+    val pager = rememberPagerState(initialPage = start.coerceIn(0, items.size - 1)) { items.size }
+    val scope = rememberCoroutineScope()
+    val lockedText = stringResource(R.string.gallery_locked)
+    val showLocked: () -> Unit = {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(lockedText)
+        }
+    }
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("viewer"), key = { items[it].id }) { page ->
+            val item = items[page]
+            val isLocked = item.id in locked
+            Box(Modifier.fillMaxSize()) {
+                LockMenuBox(
+                    locked = isLocked,
+                    onToggleLock = { onToggleLock(item) },
+                    modifier = Modifier.fillMaxSize()
+                        .swipeToAct(
+                            onSwipeLeft = { if (isLocked) showLocked() else onDelete(item) },
+                            onSwipeRight = { if (!isLocked) onLock(item) },
+                        )
+                        .testTag("viewerPage:${item.id}"),
+                ) {
+                    AsyncImage(
+                        model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
+                        placeholder = null,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (item.kind == MediaKind.VIDEO) {
+                        Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
+                    }
+                    InfoHeader(item, lookupTakenAt, isLocked)
+                }
+                ActionBar(
+                    id = item.id,
+                    locked = isLocked,
+                    onDelete = { onDelete(item) },
+                    onLock = { onLock(item) },
+                    onLockedTap = showLocked,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
-            InfoHeader(item, lookupTakenAt, item.id in locked)
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+    }
+}
+
+/** Horizontal drag that follows the finger and springs back; past [SWIPE_FRACTION] of the width it acts. */
+@Composable
+private fun Modifier.swipeToAct(onSwipeLeft: () -> Unit, onSwipeRight: () -> Unit): Modifier {
+    var offset by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val left by rememberUpdatedState(onSwipeLeft)
+    val right by rememberUpdatedState(onSwipeRight)
+    return onSizeChanged { width = it.width }
+        .draggable(
+            orientation = Orientation.Horizontal,
+            state = rememberDraggableState { offset += it },
+            onDragStopped = {
+                val threshold = width * SWIPE_FRACTION
+                when {
+                    offset <= -threshold -> left()
+                    offset >= threshold -> right()
+                }
+                animate(offset, 0f, animationSpec = spring()) { value, _ -> offset = value }
+            },
+        )
+        .graphicsLayer { translationX = offset }
+}
+
+@Composable
+private fun ActionBar(id: String, locked: Boolean, onDelete: () -> Unit, onLock: () -> Unit, onLockedTap: () -> Unit, modifier: Modifier) {
+    Row(
+        modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (locked) {
+            Button(onClick = onLockedTap, colors = ButtonDefaults.buttonColors(containerColor = Color.Gray), modifier = Modifier.testTag("viewerDeleteLocked:$id")) {
+                Icon(Icons.Default.Lock, stringResource(R.string.gallery_locked))
+            }
+            Row(
+                Modifier.testTag("viewerLocked:$id").padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Default.Lock, null, tint = LOCK_GREEN)
+                Text(stringResource(R.string.gallery_locked), color = Color.White)
+            }
+        } else {
+            Button(onClick = onDelete, colors = ButtonDefaults.buttonColors(containerColor = DELETE_RED), modifier = Modifier.testTag("viewerDelete:$id")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                Icon(Icons.Default.Delete, stringResource(R.string.gallery_delete))
+            }
+            Button(onClick = onLock, colors = ButtonDefaults.buttonColors(containerColor = LOCK_GREEN), modifier = Modifier.testTag("viewerLock:$id")) {
+                Icon(Icons.Default.Lock, stringResource(R.string.gallery_lock))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null)
+            }
         }
     }
 }
+
+private const val SWIPE_FRACTION = 0.3f
+private val DELETE_RED = Color(0xFFC62828)
+private val LOCK_GREEN = Color(0xFF2E7D32)
 
 @Composable
 private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?, locked: Boolean) {

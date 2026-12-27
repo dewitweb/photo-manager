@@ -19,7 +19,9 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
@@ -110,6 +112,8 @@ class AppContainer(private val context: Context) {
         setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
         byFolder = settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
         setByFolder = { v -> settings.update { it.copy(phoneByFolder = v) } },
+        hidden = deletions.hidden,
+        trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
     )
 
     fun nasGalleryViewModel() = NasGalleryViewModel(
@@ -120,6 +124,8 @@ class AppContainer(private val context: Context) {
         locks = database.locks().locked(LockScope.NAS),
         setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
         setContinuous = { v -> settings.update { it.copy(nasContinuous = v) } },
+        hidden = deletions.hidden,
+        deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
     )
 
     fun settingsViewModel(onSaved: (NasSettings) -> Unit) =

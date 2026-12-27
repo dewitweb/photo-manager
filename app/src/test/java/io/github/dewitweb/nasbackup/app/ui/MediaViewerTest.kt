@@ -3,10 +3,14 @@ package io.github.dewitweb.nasbackup.app.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
@@ -57,5 +61,76 @@ class MediaViewerTest {
         compose.onNodeWithText("Camera / 2026 / 12").assertIsDisplayed()
         compose.onNodeWithText("IMG_9.jpg").assertIsDisplayed()
         compose.onNodeWithText(formatTakenAt(java.time.LocalDateTime.of(2026, 12, 24, 14, 32))).assertIsDisplayed()
+    }
+
+    private val deleted = mutableListOf<String>()
+    private val lockedNow = mutableListOf<String>()
+
+    private fun showViewer(locked: Set<String> = emptySet(), hidden: Set<String> = emptySet()) = compose.setContent {
+        MediaViewer(
+            ViewerRequest(items, startIndex = 1), onClose = { closed++ }, locked = locked, hidden = hidden,
+            onDelete = { deleted += it.id }, onLock = { lockedNow += it.id },
+        )
+    }
+
+    @Test
+    fun buttons_delete_and_lock_the_shown_item() {
+        showViewer()
+        compose.onNodeWithTag("viewerDelete:id2").performClick()
+        compose.onNodeWithTag("viewerLock:id2").performClick()
+        assertEquals(listOf("id2"), deleted)
+        assertEquals(listOf("id2"), lockedNow)
+    }
+
+    @Test
+    fun swipe_left_deletes_and_swipe_right_locks() {
+        showViewer()
+        compose.onNodeWithTag("viewerPage:id2").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(listOf("id2"), deleted)
+        compose.onNodeWithTag("viewerPage:id2").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(listOf("id2"), lockedNow)
+        compose.onNodeWithTag("viewerPage:id2").assertIsDisplayed()
+    }
+
+    @Test
+    fun a_short_horizontal_drag_does_nothing() {
+        showViewer()
+        compose.onNodeWithTag("viewerPage:id2").performTouchInput { swipeLeft(startX = centerX, endX = centerX - width * 0.1f) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), deleted)
+    }
+
+    @Test
+    fun a_locked_item_cannot_be_deleted_or_locked_again() {
+        showViewer(locked = setOf("id2"))
+        compose.onNodeWithTag("viewerDelete:id2").assertDoesNotExist()
+        compose.onNodeWithTag("viewerLock:id2").assertDoesNotExist()
+        compose.onNodeWithTag("viewerLocked:id2").assertIsDisplayed()
+
+        compose.onNodeWithTag("viewerPage:id2").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("viewerPage:id2").performTouchInput { swipeRight() }
+        compose.onNodeWithTag("viewerDeleteLocked:id2").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), deleted)
+        assertEquals(emptyList<String>(), lockedNow)
+        compose.waitUntil { compose.onAllNodesWithText("Vergrendeld").fetchSemanticsNodes().size == 2 }
+    }
+
+    @Test
+    fun hidden_items_are_left_out() {
+        showViewer(hidden = setOf("id2"))
+        compose.onNodeWithTag("viewerPage:id2").assertDoesNotExist()
+        compose.onNodeWithTag("viewerPage:id1").assertIsDisplayed()
+    }
+
+    @Test
+    fun the_viewer_closes_when_all_items_are_hidden() {
+        compose.setContent {
+            MediaViewer(ViewerRequest(items, 0), onClose = { closed++ }, hidden = items.map { it.id }.toSet())
+        }
+        compose.waitForIdle()
+        assertEquals(1, closed)
     }
 }

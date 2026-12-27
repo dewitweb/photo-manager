@@ -12,9 +12,12 @@ import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -46,6 +49,16 @@ data class NasGalleryState(
     /** Header of a section in the continuous list, e.g. `Camera / 2026 / 12`. */
     fun sectionTitle(section: NasFolder): String = relative(section.path).replace("/", " / ")
 
+    /** This state without the media at [paths]; folders left empty by it are dropped from the continuous list. */
+    fun without(paths: Set<String>): NasGalleryState {
+        if (paths.isEmpty()) return this
+        fun NasFolder.filtered() = copy(media = media.filter { it.path !in paths })
+        return copy(
+            folder = folder?.filtered(),
+            sections = sections.map { it.filtered() }.filterIndexed { i, s -> s.media.isNotEmpty() || sections[i].media.isEmpty() },
+        )
+    }
+
     private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
@@ -58,14 +71,20 @@ class NasGalleryViewModel(
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (path: String, locked: Boolean) -> Unit = { _, _ -> },
     private val setContinuous: suspend (Boolean) -> Unit = {},
+    /** NAS paths left out at once, e.g. while their deletion can still be undone. */
+    hidden: Flow<Set<String>> = flowOf(emptySet()),
+    /** NAS paths that were deleted. */
+    deleted: Flow<String> = emptyFlow(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
-    val state: StateFlow<NasGalleryState> = _state.asStateFlow()
+    val state: StateFlow<NasGalleryState> = combine(_state, hidden) { s, h -> s.without(h) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
     private var walker: NasTreeWalker? = null
 
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
+        viewModelScope.launch { deleted.collect { path -> _state.update { it.without(setOf(path)) } } }
         reload()
     }
 

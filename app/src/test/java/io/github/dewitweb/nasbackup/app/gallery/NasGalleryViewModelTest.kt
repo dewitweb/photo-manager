@@ -39,7 +39,12 @@ class NasGalleryViewModelTest {
         locks = locks,
         setLocked = { path, locked -> locks.value = if (locked) locks.value + path else locks.value - path },
         setContinuous = { continuous = it },
+        hidden = hidden,
+        deleted = deleted,
     )
+
+    private val hidden = kotlinx.coroutines.flow.MutableStateFlow(setOf<String>())
+    private val deleted = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     private val locks = kotlinx.coroutines.flow.MutableStateFlow(listOf<String>())
 
@@ -134,5 +139,23 @@ class NasGalleryViewModelTest {
         assertTrue(continuous)
         assertTrue(vm.state.value.continuous)
         assertEquals(listOf("a.jpg"), vm.state.value.media.map { it.name })
+    }
+
+    @Test
+    fun `items being deleted are hidden and deleted files are removed from the gallery`() = runTest {
+        continuous = true
+        nas.put("/photo/Phone/Camera/2026/12/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/Camera/2026/12/b.jpg", byteArrayOf(1))
+        val vm = vm()
+
+        hidden.value = setOf("/photo/Phone/Camera/2026/12/a.jpg")
+        assertEquals(listOf("b.jpg"), vm.state.value.media.map { it.name })
+        hidden.value = emptySet()
+        assertEquals(setOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name }.toSet())
+
+        deleted.emit("/photo/Phone/Camera/2026/12/a.jpg")
+        assertEquals(listOf("b.jpg"), vm.state.value.media.map { it.name })
+        deleted.emit("/photo/Phone/Camera/2026/12/b.jpg")
+        assertTrue(vm.state.value.sections.isEmpty())
     }
 }
