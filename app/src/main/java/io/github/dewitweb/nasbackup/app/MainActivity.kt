@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,6 +55,8 @@ import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
+import io.github.dewitweb.nasbackup.app.share.ShareEvent
+import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
@@ -105,6 +108,19 @@ class MainActivity : ComponentActivity() {
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
         val manageMediaDeclined by container.settings.manageMediaDeclined.collectAsStateWithLifecycle(initialValue = true)
         val snackbar = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val shareFailedText = stringResource(R.string.share_failed)
+        val share = container.shares
+        LaunchedEffect(Unit) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                share.events.collect { event ->
+                    when (event) {
+                        is ShareEvent.Ready -> startActivity(event.chooser)
+                        ShareEvent.Failed -> scope.launch { snackbar.showSnackbar(shareFailedText) }
+                    }
+                }
+            }
+        }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
         val nasVm = viewModel { container.nasGalleryViewModel() }
@@ -168,6 +184,13 @@ class MainActivity : ComponentActivity() {
                     onToggleSort = phoneVm::toggleFolderSort,
                     onOpenFolder = phoneVm::openFolder,
                     onCloseFolder = phoneVm::closeFolder,
+                    onStartSelection = { phoneVm.startSelection(it.key) },
+                    onToggleSelected = { phoneVm.toggleSelected(it.key) },
+                    onShareSelected = {
+                        share.sharePhone(phoneVm.state.value.selectedItems)
+                        phoneVm.clearSelection()
+                    },
+                    onCancelSelection = phoneVm::clearSelection,
                     modifier = modifier,
                 )
                 Tab.NAS -> NasGalleryScreen(
@@ -182,6 +205,13 @@ class MainActivity : ComponentActivity() {
                     onToggleLock = { nasVm.toggleLock(it.path) },
                     onViewChange = nasVm::showContinuous,
                     onToggleSort = nasVm::toggleFolderSort,
+                    onStartSelection = { nasVm.startSelection(it.path) },
+                    onToggleSelected = { nasVm.toggleSelected(it.path) },
+                    onShareSelected = {
+                        share.shareNas(nasVm.state.value.selectedMedia)
+                        nasVm.clearSelection()
+                    },
+                    onCancelSelection = nasVm::clearSelection,
                 )
                 Tab.RESTORE -> RestoreScreen(
                     browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,
@@ -229,9 +259,11 @@ class MainActivity : ComponentActivity() {
                 manageMediaDeclined = manageMediaDeclined,
                 onSetManageMediaDeclined = { container.settings.setManageMediaDeclined(it) },
                 snackbar = snackbar,
+                share = share,
                 onClose = { viewer = null },
             )
         }
+        ShareProgressDialog(share)
     }
 
     @Composable

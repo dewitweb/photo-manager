@@ -190,4 +190,12 @@ class MediaViewerTest {
         compose.waitForIdle()
         assertEquals(listOf("v1"), deleted)
     }
+
+    @Test
+    fun the_share_button_in_the_header_shares_the_shown_item() {
+        val shared = mutableListOf<String>()
+        compose.setContent { MediaViewer(ViewerRequest(items, startIndex = 1), onClose = {}, onShare = { shared += it.id }) }
+        compose.onNodeWithTag("viewerShare:id2").performClick()
+        assertEquals(listOf("id2"), shared)
+    }
 }

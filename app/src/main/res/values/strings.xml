@@ -29,6 +29,13 @@
     <string name="gallery_unlock">Ontgrendelen</string>
     <string name="gallery_locked">Vergrendeld</string>
     <string name="gallery_delete">Verwijderen</string>
+    <string name="gallery_select">Selecteren</string>
+    <string name="gallery_selected">Geselecteerd</string>
+    <string name="gallery_selected_count">%1$d geselecteerd</string>
+    <string name="gallery_share">Delen</string>
+    <string name="share_downloading">Bestanden ophalen van de NAS</string>
+    <string name="share_progress">%1$s van %2$s</string>
+    <string name="share_failed">Delen is mislukt. Controleer de verbinding met de NAS.</string>
     <string name="delete_undo">Ongedaan maken</string>
     <string name="delete_scheduled_phone">Van telefoon verwijderd</string>
     <string name="delete_scheduled_phone_and_nas">Van telefoon en NAS verwijderd</string>

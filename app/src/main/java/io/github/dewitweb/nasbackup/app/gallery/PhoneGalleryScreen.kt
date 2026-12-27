@@ -59,21 +59,43 @@ fun PhoneGalleryScreen(
     onToggleSort: () -> Unit = {},
     onOpenFolder: (String) -> Unit = {},
     onCloseFolder: () -> Unit = {},
+    onStartSelection: (PhoneItem) -> Unit = {},
+    onToggleSelected: (PhoneItem) -> Unit = {},
+    onShareSelected: () -> Unit = {},
+    onCancelSelection: () -> Unit = {},
 ) {
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
+    BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
+    val tiles = TileActions(
+        selection = state.selection,
+        onOpen = { item -> if (state.selection.active) onToggleSelected(item) else onOpen(item) },
+        onToggleLock = onToggleLock,
+        onSelect = onStartSelection,
+    )
     Column(modifier.fillMaxSize()) {
-        ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
-        PhoneContent(state, hasMediaPermission, onRequestPermission, onOpen, onToggleLock, onOpenFolder, onCloseFolder, Modifier.weight(1f))
+        if (state.selection.active) {
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection)
+        } else {
+            ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
+        }
+        PhoneContent(state, hasMediaPermission, onRequestPermission, tiles, onOpenFolder, onCloseFolder, Modifier.weight(1f))
     }
 }
+
+/** What a tile does on tap and in its long-press menu; a tap toggles the item while selecting. */
+private class TileActions(
+    val selection: Selection,
+    val onOpen: (PhoneItem) -> Unit,
+    val onToggleLock: (PhoneItem) -> Unit,
+    val onSelect: (PhoneItem) -> Unit,
+)
 
 @Composable
 private fun PhoneContent(
     state: PhoneGalleryState,
     hasMediaPermission: Boolean,
     onRequestPermission: () -> Unit,
-    onOpen: (PhoneItem) -> Unit,
-    onToggleLock: (PhoneItem) -> Unit,
+    tiles: TileActions,
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
     modifier: Modifier,
@@ -102,7 +124,7 @@ private fun PhoneContent(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(state.shownItems, key = { it.key }) { item -> Tile(item, onOpen, onToggleLock) }
+                items(state.shownItems, key = { it.key }) { item -> Tile(item, tiles) }
             }
         }
         else -> LazyVerticalGrid(
@@ -119,18 +141,19 @@ private fun PhoneContent(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }
-                items(group.items, key = { it.key }) { item -> Tile(item, onOpen, onToggleLock) }
+                items(group.items, key = { it.key }) { item -> Tile(item, tiles) }
             }
         }
     }
 }
 
 @Composable
-private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (PhoneItem) -> Unit) {
+private fun Tile(item: PhoneItem, tiles: TileActions) {
     LockMenuBox(
         locked = item.locked,
-        onToggleLock = { onToggleLock(item) },
-        onClick = { onOpen(item) },
+        onToggleLock = { tiles.onToggleLock(item) },
+        onClick = { tiles.onOpen(item) },
+        onSelect = { tiles.onSelect(item) },
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("tile:${item.key}"),
     ) {
         AsyncImage(
@@ -144,6 +167,7 @@ private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (Ph
         }
         StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+        if (tiles.selection.active) SelectionMark(item.key in tiles.selection.keys)
     }
 }
 

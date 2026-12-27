@@ -23,12 +23,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -107,6 +109,7 @@ fun MediaViewer(
     onLock: (ViewerItem) -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     videoPlayer: VideoPlayerContent = { _, _ -> },
+    onShare: (ViewerItem) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
@@ -162,7 +165,7 @@ fun MediaViewer(
                             tint = Color.White,
                         )
                     }
-                    InfoHeader(item, lookupTakenAt, isLocked)
+                    InfoHeader(item, lookupTakenAt, isLocked, onShare = { onShare(item) })
                 }
                 ActionBar(
                     id = item.id,
@@ -239,21 +242,27 @@ private val DELETE_RED = Color(0xFFC62828)
 private val LOCK_GREEN = Color(0xFF2E7D32)
 
 @Composable
-private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?, locked: Boolean) {
+private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?, locked: Boolean, onShare: () -> Unit) {
     val takenAt by produceState(item.takenAt, item.id) {
         if (value == null) value = runCatching { lookupTakenAt(item) }.getOrNull()
     }
     val date = takenAt?.let(::formatTakenAt) ?: item.fallbackMonth?.let { monthTitle(it) }
-    Column(
-        Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+    Row(
+        Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
             .testTag("viewerHeader"),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (item.folder.isNotEmpty()) Text(item.folder, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (locked) LockBadge()
+        Column(Modifier.weight(1f)) {
+            if (item.folder.isNotEmpty()) Text(item.folder, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (locked) LockBadge()
+            }
+            date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
         }
-        date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+        IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {
+            Icon(Icons.Default.Share, stringResource(R.string.gallery_share), tint = Color.White)
+        }
     }
 }
 

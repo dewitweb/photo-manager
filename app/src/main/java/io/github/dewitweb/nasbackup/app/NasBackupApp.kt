@@ -17,6 +17,7 @@ class NasBackupApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         CryptoProviders.install()
         container = AppContainer(this)
+        container.cleanupShares()
         BackupNotifications.createChannels(this)
     }
 

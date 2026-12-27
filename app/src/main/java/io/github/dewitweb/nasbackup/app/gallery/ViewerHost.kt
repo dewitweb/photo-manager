@@ -25,6 +25,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
+import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.launch
 
@@ -50,6 +51,7 @@ fun ViewerHost(
     manageMediaDeclined: Boolean,
     onSetManageMediaDeclined: suspend (Boolean) -> Unit,
     snackbar: SnackbarHostState,
+    share: ShareController,
     onClose: () -> Unit,
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
@@ -115,6 +117,12 @@ fun ViewerHost(
         },
         snackbar = snackbar,
         videoPlayer = { source, modifier -> ExoVideoPlayer(source, openNasVideo, modifier) },
+        onShare = { item ->
+            when (request.lockScope) {
+                LockScope.PHONE -> share.sharePhone(phoneState.items.filter { it.key == item.id })
+                LockScope.NAS -> share.shareNas(nasState.media.filter { it.path == item.id })
+            }
+        },
     )
 
     when (val d = dialog) {

@@ -29,11 +29,16 @@ class NasImageStore(private val session: NasSessionProvider, private val cache: 
     private val downloads = ConcurrentHashMap<String, Mutex>()
 
     suspend fun file(image: NasImage): File {
-        val key = NasThumbnail(image.path, image.size, image.modifiedAtMillis, MediaKind.IMAGE)
+        val key = key(image)
         return downloads.getOrPut(image.path) { Mutex() }.withLock {
             cache.get(key) ?: cache.put(key, session.use { remote -> remote.openRead(image.path).use { it.readBytes() } })
         }
     }
+
+    /** The photo when it is already on the phone, without downloading it. */
+    fun cached(image: NasImage): File? = cache.get(key(image))
+
+    private fun key(image: NasImage) = NasThumbnail(image.path, image.size, image.modifiedAtMillis, MediaKind.IMAGE)
 
     /** Capture time from the photo's EXIF data, or null when it has none. */
     suspend fun takenAt(image: NasImage): LocalDateTime? {
