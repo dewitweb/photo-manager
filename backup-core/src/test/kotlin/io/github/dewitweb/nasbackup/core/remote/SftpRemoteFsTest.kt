@@ -1,0 +1,184 @@
+package io.github.dewitweb.nasbackup.core.remote
+
+import io.github.dewitweb.nasbackup.core.testing.TestSftpServer
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
+import kotlin.random.Random
+
+class SftpRemoteFsTest {
+    @TempDir
+    lateinit var tmp: Path
+
+    private lateinit var root: Path
+    private lateinit var server: TestSftpServer
+    private lateinit var fs: SftpRemoteFs
+
+    @BeforeEach
+    fun setUp() {
+        root = tmp.resolve("nas").createDirectories()
+        server = TestSftpServer(root, tmp)
+        fs = SftpRemoteFs.connect(server.config())
+    }
+
+    @AfterEach
+    fun tearDown() {
+        fs.close()
+        server.close()
+    }
+
+    private fun write(path: String, data: ByteArray, offset: Long = 0) =
+        fs.openWrite(path, offset).use { it.write(data) }
+
+    private fun read(path: String, offset: Long = 0) = fs.openRead(path, offset).use { it.readBytes() }
+
+    // --- connection & host key ---
+
+    @Test
+    fun `unknown host key is reported with its fingerprint`() {
+        val e = assertThrows<UnknownHostKeyException> { SftpRemoteFs.connect(server.config(fingerprint = null)) }
+        assertEquals(server.fingerprint, e.fingerprint)
+    }
+
+    @Test
+    fun `regression - mismatching host key is refused`() {
+        val wrong = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        val e = assertThrows<HostKeyMismatchException> { SftpRemoteFs.connect(server.config(fingerprint = wrong)) }
+        assertEquals(wrong, e.expected)
+        assertEquals(server.fingerprint, e.actual)
+    }
+
+    @Test
+    fun `wrong password gives authentication error`() {
+        assertThrows<AuthenticationFailedException> { SftpRemoteFs.connect(server.config(password = "wrong")) }
+    }
+
+    @Test
+    fun `unreachable server gives generic remote error`() {
+        val config = server.config()
+        server.stop()
+        val e = assertThrows<RemoteFsException> { SftpRemoteFs.connect(config) }
+        assertFalse(e is UnknownHostKeyException || e is HostKeyMismatchException)
+    }
+
+    // --- file operations ---
+
+    @Test
+    fun `stat returns null for missing path and entry for existing file`() {
+        assertNull(fs.stat("/missing.jpg"))
+        Files.write(root.resolve("a.jpg"), byteArrayOf(1, 2, 3))
+        val entry = fs.stat("/a.jpg")
+        assertNotNull(entry)
+        entry!!
+        assertEquals("a.jpg", entry.name)
+        assertEquals(3, entry.size)
+        assertFalse(entry.isDirectory)
+        assertNotNull(entry.modifiedAt)
+    }
+
+    @Test
+    fun `mkdirs creates nested directories and is idempotent`() {
+        fs.mkdirs("/photo/2026/03")
+        fs.mkdirs("/photo/2026/03")
+        assertTrue(fs.stat("/photo/2026/03")!!.isDirectory)
+    }
+
+    @Test
+    fun `list returns children without dot entries`() {
+        fs.mkdirs("/d/sub")
+        write("/d/x.jpg", byteArrayOf(1))
+        val names = fs.list("/d").map { it.name }.sorted()
+        assertEquals(listOf("sub", "x.jpg"), names)
+        assertTrue(fs.list("/d").first { it.name == "sub" }.isDirectory)
+    }
+
+    @Test
+    fun `regression - a single large write does not stall the channel`() {
+        // One 3 MB write() call used to be sent as one SFTP packet and time out on window expansion.
+        val data = Random(42).nextBytes(3 * 1024 * 1024 + 17)
+        write("/big.mp4", data)
+        assertArrayEquals(data, root.resolve("big.mp4").readBytes())
+        assertArrayEquals(data, read("/big.mp4"))
+    }
+
+    @Test
+    fun `regression - stream errors after a dropped connection are RemoteFsException`() {
+        val out = fs.openWrite("/drop.mp4")
+        server.stop()
+        assertThrows<RemoteFsException> {
+            out.use { it.write(ByteArray(256 * 1024)) }
+        }
+    }
+
+    @Test
+    fun `regression - writing at offset resumes a partial file`() {
+        write("/v.mp4.part", "hello".toByteArray())
+        write("/v.mp4.part", " world".toByteArray(), offset = 5)
+        assertEquals("hello world", String(read("/v.mp4.part")))
+    }
+
+    @Test
+    fun `writing at offset zero truncates existing content`() {
+        root.resolve("t.jpg").writeBytes(ByteArray(100) { 7 })
+        write("/t.jpg", byteArrayOf(1, 2))
+        assertArrayEquals(byteArrayOf(1, 2), root.resolve("t.jpg").readBytes())
+    }
+
+    @Test
+    fun `read at offset skips leading bytes`() {
+        write("/r.txt", "hello world".toByteArray())
+        assertEquals("world", String(read("/r.txt", offset = 6)))
+    }
+
+    @Test
+    fun `rename moves file`() {
+        write("/a.part", byteArrayOf(9))
+        fs.rename("/a.part", "/a.jpg")
+        assertNull(fs.stat("/a.part"))
+        assertEquals(1, fs.stat("/a.jpg")!!.size)
+    }
+
+    @Test
+    fun `regression - rename never overwrites an existing file`() {
+        write("/a.part", byteArrayOf(1))
+        write("/a.jpg", byteArrayOf(2, 2))
+        assertThrows<RemoteFsException> { fs.rename("/a.part", "/a.jpg") }
+        assertArrayEquals(byteArrayOf(2, 2), root.resolve("a.jpg").readBytes())
+    }
+
+    @Test
+    fun `delete removes files and empty directories and ignores missing paths`() {
+        write("/del.jpg", byteArrayOf(1))
+        fs.mkdirs("/emptydir")
+        fs.delete("/del.jpg")
+        fs.delete("/emptydir")
+        fs.delete("/does-not-exist")
+        assertFalse(root.resolve("del.jpg").exists())
+        assertFalse(root.resolve("emptydir").exists())
+    }
+
+    @Test
+    fun `reading a missing file raises RemoteFsException`() {
+        assertThrows<RemoteFsException> { fs.openRead("/nope.jpg") }
+    }
+
+    @Test
+    fun `operations fail cleanly after the connection drops`() {
+        server.stop()
+        assertThrows<RemoteFsException> { fs.list("/") }
+    }
+}

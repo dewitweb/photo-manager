@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nas-sync"
-include(":sync-core")
+rootProject.name = "nas-backup"
+include(":backup-core")

@@ -1,0 +1,57 @@
+package io.github.dewitweb.nasbackup.core.remote
+
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.time.Instant
+
+/** Metadata of a file or directory on the NAS. */
+data class RemoteEntry(
+    val path: String,
+    val name: String,
+    val size: Long,
+    val isDirectory: Boolean,
+    val modifiedAt: Instant?,
+)
+
+/**
+ * Minimal remote file system used by the sync engine. Implementations are blocking;
+ * callers run them on an I/O dispatcher. Paths are absolute, '/'-separated.
+ */
+interface RemoteFs : AutoCloseable {
+    /** Returns the entry at [path], or null if it does not exist. */
+    fun stat(path: String): RemoteEntry?
+
+    /** Lists the direct children of directory [path] (without `.` and `..`). */
+    fun list(path: String): List<RemoteEntry>
+
+    /** Creates [path] and all missing parent directories. */
+    fun mkdirs(path: String)
+
+    /**
+     * Opens [path] for writing starting at [offset]. Offset 0 creates or truncates the file;
+     * a positive offset appends to an existing partial file (used to resume uploads).
+     */
+    fun openWrite(path: String, offset: Long = 0): OutputStream
+
+    /** Opens [path] for reading starting at [offset]. */
+    fun openRead(path: String, offset: Long = 0): InputStream
+
+    /** Renames [from] to [to]. Fails if [to] already exists. */
+    fun rename(from: String, to: String)
+
+    /** Deletes a file or an empty directory. Does nothing if [path] does not exist. */
+    fun delete(path: String)
+}
+
+open class RemoteFsException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+class AuthenticationFailedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
+
+/** The NAS presented a host key that has not been confirmed yet (first connection). */
+class UnknownHostKeyException(val fingerprint: String) :
+    RemoteFsException("Unknown host key $fingerprint; confirm it before connecting")
+
+/** The NAS presented a different host key than the pinned one (possible man-in-the-middle). */
+class HostKeyMismatchException(val expected: String, val actual: String) :
+    RemoteFsException("Host key mismatch: expected $expected but got $actual")
