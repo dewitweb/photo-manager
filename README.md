@@ -20,3 +20,13 @@ export JAVA_HOME=/snap/android-studio/current/jbr   # of een andere JDK
 ./gradlew test                 # volledige regressiesuite (kern + app)
 ./gradlew :app:assembleDebug   # debug-APK
 ```
+
+## Handmatig testen zonder echte NAS
+
+Start een lokale test-NAS (SFTP op poort 2222, gebruiker `nas`, wachtwoord `secret`):
+
+```sh
+./gradlew :backup-core:runTestNas
+```
+
+In de Android-emulator is die bereikbaar als `10.0.2.2:2222`. Bij de eerste verbinding toont de app de vingerafdruk; vergelijk die met de uitvoer van het commando. Bestanden komen in `backup-core/build/test-nas/root`.

@@ -12,9 +12,14 @@ import java.time.Duration
 import java.security.PublicKey
 
 /** Embedded SFTP server rooted at [root], standing in for the NAS in tests. */
-class TestSftpServer(val root: Path, keyDir: Path, idleTimeout: Duration? = null) : AutoCloseable {
+class TestSftpServer(
+    val root: Path,
+    keyDir: Path,
+    idleTimeout: Duration? = null,
+    port: Int = 0,
+) : AutoCloseable {
     private val server: SshServer = SshServer.setUpDefaultServer().apply {
-        port = 0
+        this.port = port
         keyPairProvider = SimpleGeneratorHostKeyProvider(keyDir.resolve("hostkey.ser"))
         setPasswordAuthenticator { user, pass, _ -> user == USER && pass == PASSWORD }
         subsystemFactories = listOf(SftpSubsystemFactory())

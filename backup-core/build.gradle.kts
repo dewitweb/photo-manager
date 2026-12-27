@@ -39,3 +39,13 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("org.slf4j.simpleLogger.defaultLogLevel", "warn")
 }
+
+// Manual testing: a local SFTP "NAS" on port 2222 (reachable from the Android emulator as 10.0.2.2:2222).
+tasks.register<JavaExec>("runTestNas") {
+    group = "verification"
+    description = "Runs an embedded SFTP server for manual testing of the app."
+    classpath = sourceSets["testFixtures"].runtimeClasspath
+    mainClass.set("io.github.dewitweb.nasbackup.core.testing.TestNasMainKt")
+    workingDir = layout.buildDirectory.dir("test-nas").get().asFile.also { it.mkdirs() }
+    args = listOf("root", "2222")
+}
