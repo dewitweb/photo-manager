@@ -21,6 +21,8 @@ import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -142,17 +144,25 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             return request.id
         }
 
+        /** Makes saving plus queuing a new list atomic with respect to [resumeAll], so no list is queued twice. */
+        private val queueLock = Mutex()
+
+        /** Saves [paths] as a new list in [queue] and queues its restore. Blocking I/O; call on an I/O dispatcher. */
+        suspend fun start(workManager: WorkManager, queue: RestoreQueue, paths: List<String>): UUID =
+            queueLock.withLock { enqueue(workManager, queue.add(paths)) }
+
         /**
          * Queues every list left in [queue] that has no unfinished work, e.g. one that gave up because it could not start
-         * in the background. Called when the app opens; running and waiting restores are left alone. Blocking.
+         * in the background. Called when the app opens; running and waiting restores are left alone.
+         * Blocking I/O; call on an I/O dispatcher.
          */
-        fun resumeAll(workManager: WorkManager, queue: RestoreQueue): List<UUID> {
+        suspend fun resumeAll(workManager: WorkManager, queue: RestoreQueue): List<UUID> = queueLock.withLock {
             val active = workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get()
                 .filterNot { it.state.isFinished }
                 .flatMap { it.tags }
                 .filter { it.startsWith(REQUEST_TAG_PREFIX) }
                 .mapTo(HashSet()) { it.removePrefix(REQUEST_TAG_PREFIX) }
-            return queue.ids().filterNot(active::contains).map { enqueue(workManager, it) }
+            queue.ids().filterNot(active::contains).map { enqueue(workManager, it) }
         }
 
         /** Unreachable NAS: retry the files left a few times; otherwise done (problems are in the summary notification). */

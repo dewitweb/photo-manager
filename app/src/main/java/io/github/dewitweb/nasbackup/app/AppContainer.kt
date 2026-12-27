@@ -134,10 +134,7 @@ class AppContainer(private val context: Context) {
         val workManager = WorkManager.getInstance(context)
         return RestoreViewModel(
             walk = { walker -> nasSessions.use { walker.next(it, minMedia = 500) } },
-            startRestore = { paths ->
-                val id = withContext(Dispatchers.IO) { restoreQueue.add(paths) }
-                RestoreWorker.enqueue(workManager, id)
-            },
+            startRestore = { paths -> withContext(Dispatchers.IO) { RestoreWorker.start(workManager, restoreQueue, paths) } },
             resumeKept = { withContext(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(workManager, restoreQueue) } } },
             running = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG).map { infos ->
                 infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->

@@ -16,6 +16,7 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -124,7 +125,7 @@ class RestoreWorkerTest {
         assertEquals(WorkInfo.State.ENQUEUED, waiting.state)
         assertEquals(listOf(request), queue.ids())
         assertTrue(phone.pendingItems.isEmpty() && phone.files.isEmpty())
-        assertTrue(RestoreWorker.resumeAll(workManager, queue).isEmpty())
+        assertTrue(runBlocking { RestoreWorker.resumeAll(workManager, queue) }.isEmpty())
     }
 
     @Test
@@ -157,6 +158,21 @@ class RestoreWorkerTest {
         assertTrue(runBlocking { worker.setRunAttemptCount(10).build().doWork() } is Result.Success)
         assertEquals(listOf(request), queue.ids())
         assertTrue(phone.pendingItems.isEmpty() && phone.files.isEmpty())
+    }
+
+    @Test
+    fun `regression - starting restores while the app resumes kept lists queues each list once`() = runBlocking {
+        repeat(20) { i ->
+            val starting = async(Dispatchers.IO) { RestoreWorker.start(workManager, queue, listOf("/photo/$i.jpg")) }
+            val resuming = async(Dispatchers.IO) { RestoreWorker.resumeAll(workManager, queue) }
+            starting.await()
+            resuming.await()
+        }
+        val perList = workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get()
+            .flatMap { info -> info.tags.filter { it.startsWith("restore-request:") } }
+            .groupingBy { it }.eachCount()
+        assertEquals(20, perList.size)
+        assertTrue(perList.toString(), perList.values.all { it == 1 })
     }
 
     @Test
