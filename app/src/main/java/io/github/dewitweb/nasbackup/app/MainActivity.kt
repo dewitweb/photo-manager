@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity() {
         viewer?.let { request ->
             ViewerHost(
                 request, phoneVm, nasVm, container.nasImages,
+                openNasVideo = container::nasVideoConnection,
                 deletions = container.deletions,
                 deleter = container.deleteExecutor,
                 phoneTrash = container.phoneTrash,

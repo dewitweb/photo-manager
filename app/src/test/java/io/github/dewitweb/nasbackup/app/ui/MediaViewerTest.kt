@@ -1,6 +1,8 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,8 +14,11 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
+import io.github.dewitweb.nasbackup.app.gallery.NasVideo
+import io.github.dewitweb.nasbackup.app.gallery.VideoSource
 import io.github.dewitweb.nasbackup.app.gallery.ViewerItem
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.formatTakenAt
@@ -132,5 +137,57 @@ class MediaViewerTest {
         }
         compose.waitForIdle()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun tapping_play_plays_the_video_inline_and_swiping_away_stops_it() {
+        val video = ViewerItem("v1", "VID_1.mp4", MediaKind.VIDEO, image = "x", preview = "x", video = NasVideo("/p/VID_1.mp4", 10))
+        val played = mutableListOf<VideoSource>()
+        compose.setContent {
+            MediaViewer(ViewerRequest(listOf(video) + items, 0), onClose = {}, videoPlayer = { source, modifier ->
+                played += source
+                Text("playing", modifier.testTag("fakePlayer"))
+            })
+        }
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("viewerPlay").performClick()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(NasVideo("/p/VID_1.mp4", 10), played.first())
+
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("viewerPage:id1").assertIsDisplayed()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("viewer").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("viewerPlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun regression_stopping_the_app_stops_the_video() {
+        val video = ViewerItem("v1", "VID_1.mp4", MediaKind.VIDEO, image = "x", preview = "x", video = NasVideo("/p/VID_1.mp4", 10))
+        compose.setContent {
+            MediaViewer(ViewerRequest(listOf(video), 0), onClose = {}, videoPlayer = { _, modifier -> Text("playing", modifier.testTag("fakePlayer")) })
+        }
+        compose.onNodeWithTag("viewerPlay").performClick()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertExists()
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.waitForIdle()
+        compose.onNodeWithTag("fakePlayer", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun swipe_left_on_a_playing_video_still_deletes_it() {
+        val video = ViewerItem("v1", "VID_1.mp4", MediaKind.VIDEO, image = "x", preview = "x", video = NasVideo("/p/VID_1.mp4", 10))
+        compose.setContent {
+            MediaViewer(
+                ViewerRequest(listOf(video), 0), onClose = {}, onDelete = { deleted += it.id },
+                videoPlayer = { _, modifier -> Text("playing", modifier.testTag("fakePlayer")) },
+            )
+        }
+        compose.onNodeWithTag("viewerPlay").performClick()
+        compose.onNodeWithTag("viewerPage:v1").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(listOf("v1"), deleted)
     }
 }

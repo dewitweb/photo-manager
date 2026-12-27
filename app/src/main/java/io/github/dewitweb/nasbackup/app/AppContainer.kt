@@ -29,7 +29,9 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.gallery.NasImageStore
+import io.github.dewitweb.nasbackup.app.gallery.NasNotConfiguredException
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
+import io.github.dewitweb.nasbackup.app.gallery.NasVideoConnection
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
@@ -43,6 +45,7 @@ import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
@@ -97,6 +100,13 @@ class AppContainer(private val context: Context) {
 
     /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
     val deletions: DeletionController by lazy { DeletionController(appScope, deleteExecutor::execute) }
+
+    /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
+    fun nasVideoConnection() = NasVideoConnection {
+        val current = runBlocking { settings.current() }
+        if (!current.canConnect) throw NasNotConfiguredException()
+        FallbackConnector(current.sftpConfigs()).connect()
+    }
 
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 

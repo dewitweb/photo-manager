@@ -40,6 +40,7 @@ fun ViewerHost(
     phone: PhoneGalleryViewModel,
     nas: NasGalleryViewModel,
     nasImages: NasImageStore,
+    openNasVideo: () -> NasVideoConnection,
     deletions: DeletionController,
     deleter: DeleteExecutor,
     phoneTrash: PhoneTrash,
@@ -100,6 +101,7 @@ fun ViewerHost(
             }
         },
         snackbar = snackbar,
+        videoPlayer = { source, modifier -> ExoVideoPlayer(source, openNasVideo, modifier) },
     )
 
     when (val d = dialog) {

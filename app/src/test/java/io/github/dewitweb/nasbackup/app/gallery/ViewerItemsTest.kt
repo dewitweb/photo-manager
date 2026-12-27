@@ -23,6 +23,9 @@ class ViewerItemsTest {
         assertEquals(listOf("media:1", "media:2", "media:3"), request.items.map { it.id })
         assertEquals(2, request.startIndex)
         assertEquals("content://3", request.items[2].image)
+        val video = PhoneItem("media:4", "content://4", "4.mp4", MediaKind.VIDEO, BackupStatus.DONE)
+        val videoState = PhoneGalleryState(loading = false, months = listOf(MonthGroup(YearMonth.of(2026, 12), listOf(video))))
+        assertEquals(LocalVideo("content://4"), videoState.viewerRequest(video).items.single().video)
     }
 
     @Test
@@ -34,6 +37,8 @@ class ViewerItemsTest {
         assertEquals(1, request.startIndex)
         assertEquals(NasImage("/p/a.jpg", 10, 5), request.items[0].image)
         assertEquals(NasThumbnail("/p/b.mp4", 20, 6, MediaKind.VIDEO), request.items[1].preview)
+        assertEquals(null, request.items[0].video)
+        assertEquals(NasVideo("/p/b.mp4", 20), request.items[1].video)
     }
 
     @Test
@@ -78,5 +83,12 @@ class ViewerItemsTest {
             "do 24 december 2026, 14:32",
             formatTakenAt(java.time.LocalDateTime.of(2026, 12, 24, 14, 32), java.util.Locale.forLanguageTag("nl")),
         )
+    }
+
+    @Test
+    fun `video time is shown as minutes and seconds, with hours from one hour`() {
+        assertEquals("0:00", formatDuration(-1))
+        assertEquals("1:05", formatDuration(65_400))
+        assertEquals("1:02:03", formatDuration(3_723_000))
     }
 }

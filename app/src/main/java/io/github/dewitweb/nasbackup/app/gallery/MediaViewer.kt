@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +54,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.LockScope
@@ -78,6 +81,8 @@ data class ViewerItem(
     val takenAt: LocalDateTime? = null,
     /** Shown when no capture time is known, e.g. the month of a NAS `yyyy/MM` folder. */
     val fallbackMonth: YearMonth? = null,
+    /** Where to play a video from; null for photos. */
+    val video: VideoSource? = null,
 )
 
 /** [lockScope] tells which locks apply: phone photos and NAS files are locked separately. */
@@ -86,7 +91,8 @@ data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val l
 /**
  * Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. Swipe left (or the red
  * button) deletes, swipe right (or the green button) locks; locked items cannot be deleted. [hidden] items are left
- * out at once, e.g. while their deletion can still be undone.
+ * out at once, e.g. while their deletion can still be undone. A video plays inline after tapping its play button, in
+ * [videoPlayer]; it is stopped when another page is shown, the viewer closes or the app is stopped.
  */
 @Composable
 fun MediaViewer(
@@ -100,6 +106,7 @@ fun MediaViewer(
     onDelete: (ViewerItem) -> Unit = {},
     onLock: (ViewerItem) -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    videoPlayer: VideoPlayerContent = { _, _ -> },
 ) {
     BackHandler(onBack = onClose)
     val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
@@ -111,6 +118,10 @@ fun MediaViewer(
     val pager = rememberPagerState(initialPage = start.coerceIn(0, items.size - 1)) { items.size }
     val scope = rememberCoroutineScope()
     val lockedText = stringResource(R.string.gallery_locked)
+    var playing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pager.currentPage) { playing = null }
+    // Leaving the app (Home, screen lock) stops the video and releases its NAS connection.
+    LifecycleStartEffect(Unit) { onStopOrDispose { playing = null } }
     val showLocked: () -> Unit = {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
@@ -139,8 +150,17 @@ fun MediaViewer(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (item.kind == MediaKind.VIDEO) {
-                        Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
+                    val video = item.video
+                    if (video != null && playing == item.id) {
+                        // Keep the player controls clear of the action bar.
+                        videoPlayer(video, Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
+                    } else if (item.kind == MediaKind.VIDEO) {
+                        Icon(
+                            Icons.Default.PlayCircle,
+                            null,
+                            Modifier.align(Alignment.Center).size(72.dp).clickable(enabled = video != null) { playing = item.id }.testTag("viewerPlay"),
+                            tint = Color.White,
+                        )
                     }
                     InfoHeader(item, lookupTakenAt, isLocked)
                 }
@@ -154,7 +174,7 @@ fun MediaViewer(
                 )
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
     }
 }
 
@@ -214,6 +234,7 @@ private fun ActionBar(id: String, locked: Boolean, onDelete: () -> Unit, onLock:
 }
 
 private const val SWIPE_FRACTION = 0.3f
+private val ACTION_BAR_SPACE = 72.dp
 private val DELETE_RED = Color(0xFFC62828)
 private val LOCK_GREEN = Color(0xFF2E7D32)
 
