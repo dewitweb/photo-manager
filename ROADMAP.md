@@ -10,7 +10,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 1 – Sync-kern (`sync-core`)
 - [x] `PathPlanner`: doelmap `jaar/maand`, veilige bestandsnamen, naamconflicten (`naam (1).jpg`)
-- [ ] `RemoteFs`-interface + `SftpRemoteFs` (sshj), host-key pinning (SHA256-vingerafdruk, trust-on-first-use)
+- [x] `RemoteFs`-interface + `SftpRemoteFs` (sshj), host-key pinning (SHA256-vingerafdruk, trust-on-first-use)
 - [ ] `UploadEngine`: upload naar `.part`, hervatten na onderbreking, prefix-controle bij hervatten, grootte-controle, atomaire rename, SHA-256 van de inhoud
 - [ ] `BackupRunner`: wachtrij verwerken, per-bestand foutisolatie, automatisch opnieuw verbinden met backoff
 - [ ] Integratietests tegen een embedded SFTP-server (Apache MINA SSHD)
