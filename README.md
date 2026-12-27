@@ -1,4 +1,4 @@
-# nas-backup
+# Photo Manager
 
 Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DSM 7): foto's, video's en zelfgekozen mappen. Eén richting (telefoon → NAS); de app verwijdert nooit automatisch iets op de NAS.
 
