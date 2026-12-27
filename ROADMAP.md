@@ -26,9 +26,9 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Doelpad-strategieën: datum (foto/video) en gespiegelde mapstructuur (gekozen mappen)
 - [x] `UploadEngine`: upload naar `.part`, hervatten na onderbreking, prefix-controle bij hervatten, grootte- en SHA-256-controle, atomaire rename; overslaan als identieke inhoud al op de NAS staat; veilig vervangen bij gewijzigde bestanden in gekozen mappen
 - [x] `BackupRunner`: wachtrij verwerken, per-bestand foutisolatie, automatisch opnieuw verbinden met backoff, stoppen bij fatale fouten (wachtwoord, host key)
-- [ ] `RestoreEngine`: bestand van de NAS terugzetten met hervatten en SHA-256-controle
-- [ ] Integratietests tegen een embedded SFTP-server (Apache MINA SSHD)
-- [ ] Regressietests: verbroken verbinding, corrupte `.part`, naamconflict, verkeerde host key
+- [x] `RestoreEngine`: bestand van de NAS terugzetten met hervatten en SHA-256-controle
+- [x] Integratietests tegen een embedded SFTP-server (Apache MINA SSHD)
+- [x] Regressietests: verbroken verbinding, corrupte `.part`, naamconflict, verkeerde host key
 
 ## Fase 2 – Android-basis (`app`)
 - [ ] Projectopzet (Compose, minSdk 30), BouncyCastle-provider correct registreren
