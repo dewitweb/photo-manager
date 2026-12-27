@@ -40,7 +40,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Statusoverzicht: wachtend / bezig / klaar / mislukt, handmatig opnieuw proberen
 - [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
 - [x] "NAS controleren": bestanden die van de NAS verwijderd zijn opnieuw back-uppen
-- [ ] Test op echte telefoon met een Synology NAS
+- [x] Test op echte telefoon met een Synology NAS (Fairphone 5: eerste back-up, geen dubbele upload, map per app, NAS controleren, wifi-onderbreking)
 
 ## Fase 3 – Galerij
 - [ ] Tijdlijn van lokale media met back-upstatus per item
