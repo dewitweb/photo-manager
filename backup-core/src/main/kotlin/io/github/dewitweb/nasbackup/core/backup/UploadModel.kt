@@ -1,0 +1,57 @@
+package io.github.dewitweb.nasbackup.core.backup
+
+import java.io.IOException
+import java.io.InputStream
+import java.time.Instant
+
+/** A local file to back up (photo, video or file from a chosen folder). [open] must return a fresh stream from the start each call. */
+interface LocalFile {
+    /** Stable identifier (e.g. MediaStore id or file path), used for bookkeeping by callers. */
+    val id: String
+    val name: String
+    val size: Long
+    /** Capture date for photos/videos, last-modified time for other files. */
+    val capturedAt: Instant
+
+    /** Path relative to the source folder ('/'-separated); for photos/videos usually just [name]. */
+    val relativePath: String get() = name
+
+    fun open(): InputStream
+}
+
+/** Remembers which content (by SHA-256) is already on the NAS, so moved/renamed files are not uploaded twice. */
+interface UploadIndex {
+    fun findPath(sha256: String): String?
+    fun record(sha256: String, remotePath: String, size: Long)
+}
+
+class InMemoryUploadIndex : UploadIndex {
+    private val entries = mutableMapOf<String, String>()
+
+    @Synchronized
+    override fun findPath(sha256: String): String? = entries[sha256]
+
+    @Synchronized
+    override fun record(sha256: String, remotePath: String, size: Long) {
+        entries[sha256] = remotePath
+    }
+}
+
+sealed interface UploadResult {
+    val remotePath: String
+    val sha256: String
+
+    /** The file was transferred; [resumedFrom] > 0 when an earlier partial upload was continued. */
+    data class Uploaded(
+        override val remotePath: String,
+        override val sha256: String,
+        val bytesSent: Long,
+        val resumedFrom: Long,
+    ) : UploadResult
+
+    /** Identical content already exists on the NAS; nothing was transferred. */
+    data class AlreadyPresent(override val remotePath: String, override val sha256: String) : UploadResult
+}
+
+/** The local file could not be read or changed while uploading. Retrying immediately will not help. */
+class LocalFileException(message: String, cause: Throwable? = null) : IOException(message, cause)

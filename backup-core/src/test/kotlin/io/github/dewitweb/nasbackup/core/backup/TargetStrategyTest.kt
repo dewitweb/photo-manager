@@ -1,0 +1,61 @@
+package io.github.dewitweb.nasbackup.core.backup
+
+import io.github.dewitweb.nasbackup.core.testing.TestFile
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Instant
+import java.time.ZoneId
+
+class TargetStrategyTest {
+    private val amsterdam = ZoneId.of("Europe/Amsterdam")
+
+    @Test
+    fun `date strategy places photo in year and month folder and keeps both on conflict`() {
+        val plan = DateTargetStrategy("/photo/Telefoon", amsterdam)
+            .plan(TestFile("IMG_0001.jpg", ByteArray(0), Instant.parse("2026-03-15T10:00:00Z")))
+        assertEquals("/photo/Telefoon/2026/03/IMG_0001.jpg", plan.path)
+        assertEquals(ConflictPolicy.KEEP_BOTH, plan.conflictPolicy)
+        assertTrue(plan.dedupeByContent)
+    }
+
+    @Test
+    fun `date strategy uses configured time zone at year boundary`() {
+        // 23:30 UTC on 31 Dec is already 1 Jan in Amsterdam.
+        val plan = DateTargetStrategy("/photo", amsterdam)
+            .plan(TestFile("a.jpg", ByteArray(0), Instant.parse("2026-12-31T23:30:00Z")))
+        assertEquals("/photo/2027/01/a.jpg", plan.path)
+    }
+
+    @Test
+    fun `date strategy sanitizes the file name`() {
+        val plan = DateTargetStrategy("/photo", amsterdam)
+            .plan(TestFile("a:b.jpg", ByteArray(0), Instant.parse("2026-03-15T10:00:00Z")))
+        assertEquals("/photo/2026/03/a_b.jpg", plan.path)
+    }
+
+    @Test
+    fun `mirror strategy keeps relative folder structure and replaces on conflict`() {
+        val plan = MirrorTargetStrategy("/backup/Telefoon", "WhatsApp")
+            .plan(TestFile("doc.pdf", ByteArray(0), relativePath = "Media/WhatsApp Documents/doc.pdf"))
+        assertEquals("/backup/Telefoon/WhatsApp/Media/WhatsApp Documents/doc.pdf", plan.path)
+        assertEquals(ConflictPolicy.REPLACE, plan.conflictPolicy)
+        assertFalse(plan.dedupeByContent)
+    }
+
+    @Test
+    fun `mirror strategy sanitizes every segment`() {
+        val plan = MirrorTargetStrategy("/backup", "Down:loads")
+            .plan(TestFile("x", ByteArray(0), relativePath = "a?/b*.txt"))
+        assertEquals("/backup/Down_loads/a_/b_.txt", plan.path)
+    }
+
+    @Test
+    fun `regression - mirror strategy rejects path traversal`() {
+        val strategy = MirrorTargetStrategy("/backup", "Docs")
+        assertThrows<IllegalArgumentException> { strategy.plan(TestFile("x", ByteArray(0), relativePath = "../../etc/passwd")) }
+        assertThrows<IllegalArgumentException> { strategy.plan(TestFile("x", ByteArray(0), relativePath = "")) }
+    }
+}

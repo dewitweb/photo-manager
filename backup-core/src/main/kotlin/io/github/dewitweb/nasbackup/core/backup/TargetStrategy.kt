@@ -1,0 +1,55 @@
+package io.github.dewitweb.nasbackup.core.backup
+
+import java.time.ZoneId
+
+/** What to do when the target path already holds different content. */
+enum class ConflictPolicy {
+    /** Different content means a different file (photos): keep both, add ` (1)` to the new one. */
+    KEEP_BOTH,
+
+    /** Different content means a newer version (chosen folders): safely replace the NAS copy. */
+    REPLACE,
+}
+
+/**
+ * Where and how a local file is stored on the NAS.
+ * [dedupeByContent] allows skipping the upload when identical content is known elsewhere on the NAS.
+ */
+data class TargetPlan(
+    val path: String,
+    val conflictPolicy: ConflictPolicy,
+    val dedupeByContent: Boolean,
+)
+
+fun interface TargetStrategy {
+    fun plan(file: LocalFile): TargetPlan
+}
+
+/** Photos and videos: `<baseDir>/yyyy/MM/<name>` by capture date in [zone]. */
+class DateTargetStrategy(baseDir: String, private val zone: ZoneId = ZoneId.systemDefault()) : TargetStrategy {
+    private val baseDir = RemotePaths.normalizeBaseDir(baseDir)
+
+    override fun plan(file: LocalFile): TargetPlan {
+        val date = file.capturedAt.atZone(zone)
+        val path = RemotePaths.join(
+            baseDir,
+            date.year.toString().padStart(4, '0'),
+            date.monthValue.toString().padStart(2, '0'),
+            RemotePaths.sanitizeSegment(file.name),
+        )
+        return TargetPlan(path, ConflictPolicy.KEEP_BOTH, dedupeByContent = true)
+    }
+}
+
+/** Chosen folders: `<baseDir>/<folderName>/<relative path on the phone>`, newer versions replace older ones. */
+class MirrorTargetStrategy(baseDir: String, folderName: String) : TargetStrategy {
+    private val root = RemotePaths.join(RemotePaths.normalizeBaseDir(baseDir), RemotePaths.sanitizeSegment(folderName))
+
+    override fun plan(file: LocalFile): TargetPlan {
+        val segments = file.relativePath.split('/').filter { it.isNotEmpty() }
+        require(segments.isNotEmpty()) { "relativePath must not be empty" }
+        require(segments.none { it == "." || it == ".." }) { "relativePath must not contain '.' or '..'" }
+        val path = RemotePaths.join(root, *segments.map(RemotePaths::sanitizeSegment).toTypedArray())
+        return TargetPlan(path, ConflictPolicy.REPLACE, dedupeByContent = false)
+    }
+}
