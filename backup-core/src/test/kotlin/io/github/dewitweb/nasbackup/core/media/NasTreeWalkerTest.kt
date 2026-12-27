@@ -44,4 +44,14 @@ class NasTreeWalkerTest {
         val folders = nas.connect().use { walker.next(it, minMedia = Int.MAX_VALUE) }
         assertEquals(4, folders.size)
     }
+
+    @Test
+    fun `regression - an unreadable folder is skipped instead of blocking the rest of the walk`() {
+        nas.unreadable += "/p/Camera/2026"
+        val walker = NasTreeWalker("/p")
+        val folders = nas.connect().use { walker.next(it, minMedia = Int.MAX_VALUE) }
+        assertEquals(listOf("/p", "/p/Camera/2025/09", "/p/WhatsApp/2026/01"), folders.map { it.path })
+        assertEquals(listOf("/p/Camera/2026"), walker.skipped)
+        assertTrue(walker.isDone)
+    }
 }

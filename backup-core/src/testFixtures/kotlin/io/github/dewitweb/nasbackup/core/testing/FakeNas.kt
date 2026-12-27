@@ -20,6 +20,9 @@ class FakeNas {
     /** When set, the next writes fail once this many bytes were written in total, then the value is cleared. */
     var dropAfterBytes: Long? = null
 
+    /** Folders that cannot be listed (e.g. no read permission for the backup account). */
+    val unreadable = mutableSetOf<String>()
+
     /** When > 0, the next connection attempts fail. */
     var failConnects = 0
 
@@ -66,6 +69,7 @@ class FakeNas {
 
         override fun list(path: String): List<RemoteEntry> {
             check()
+            if (path in unreadable) throw RemoteFsException("permission denied: $path")
             val prefix = path.trimEnd('/') + "/"
             val children = (files.keys + dirs).filter { it.startsWith(prefix) && it != prefix && !it.removePrefix(prefix).contains('/') }
             return children.mapNotNull { stat(it) }
