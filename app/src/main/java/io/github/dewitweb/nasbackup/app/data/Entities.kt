@@ -18,6 +18,8 @@ enum class BackupStatus { PENDING, DONE, FAILED }
 data class BackupFileEntity(
     @PrimaryKey val key: String,
     val source: String,
+    /** Content URI to read the local file (MediaStore or SAF document). */
+    val uri: String,
     val name: String,
     @ColumnInfo(name = "relative_path") val relativePath: String,
     val size: Long,

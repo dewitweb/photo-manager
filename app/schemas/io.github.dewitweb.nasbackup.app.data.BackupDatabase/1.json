@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "e8d0532d95cdb9c4761ba14aaf8de8fb",
+    "identityHash": "0f4958cd1c39a7d4f4513f370e65ba10",
     "entities": [
       {
         "tableName": "backup_files",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `source` TEXT NOT NULL, `name` TEXT NOT NULL, `relative_path` TEXT NOT NULL, `size` INTEGER NOT NULL, `modified_at` INTEGER NOT NULL, `captured_at` INTEGER NOT NULL, `status` TEXT NOT NULL, `sha256` TEXT, `remote_path` TEXT, `attempts` INTEGER NOT NULL, `last_error` TEXT, `backed_up_at` INTEGER, PRIMARY KEY(`key`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `source` TEXT NOT NULL, `uri` TEXT NOT NULL, `name` TEXT NOT NULL, `relative_path` TEXT NOT NULL, `size` INTEGER NOT NULL, `modified_at` INTEGER NOT NULL, `captured_at` INTEGER NOT NULL, `status` TEXT NOT NULL, `sha256` TEXT, `remote_path` TEXT, `attempts` INTEGER NOT NULL, `last_error` TEXT, `backed_up_at` INTEGER, PRIMARY KEY(`key`))",
         "fields": [
           {
             "fieldPath": "key",
@@ -17,6 +17,12 @@
           {
             "fieldPath": "source",
             "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uri",
+            "columnName": "uri",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -143,7 +149,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e8d0532d95cdb9c4761ba14aaf8de8fb')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0f4958cd1c39a7d4f4513f370e65ba10')"
     ]
   }
 }

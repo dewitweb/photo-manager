@@ -28,7 +28,7 @@ class BackupDatabaseTest {
     fun tearDown() = db.close()
 
     private fun scanned(id: Int, size: Long = 100, modified: Long = 1_000, name: String = "IMG_$id.jpg") =
-        ScannedFile("media:$id", "media", name, name, size, modified, capturedAt = 5_000L + id)
+        ScannedFile("media:$id", "media", "content://media/external/file/$id", name, name, size, modified, capturedAt = 5_000L + id)
 
     @Test
     fun `new files become pending`() = runTest {
@@ -69,7 +69,7 @@ class BackupDatabaseTest {
     @Test
     fun `files deleted locally are forgotten only for the scanned source`() = runTest {
         dao.applyScan("media", listOf(scanned(1), scanned(2)))
-        dao.upsert(listOf(BackupFileEntity("folder:x:1", "folder:x", "a.pdf", "a.pdf", 1, 1, 1)))
+        dao.upsert(listOf(BackupFileEntity("folder:x:1", "folder:x", "content://docs/1", "a.pdf", "a.pdf", 1, 1, 1)))
         dao.applyScan("media", listOf(scanned(2)))
         assertNull(dao.get("media:1"))
         assertEquals("a.pdf", dao.get("folder:x:1")!!.name)

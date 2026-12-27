@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 data class ScannedFile(
     val key: String,
     val source: String,
+    val uri: String,
     val name: String,
     val relativePath: String,
     val size: Long,
@@ -66,8 +67,8 @@ interface BackupFileDao {
                 old == null -> file.toEntity()
                 old.size != file.size || old.modifiedAt != file.modifiedAt ->
                     file.toEntity()
-                old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt ->
-                    old.copy(name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
+                old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt || old.uri != file.uri ->
+                    old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
                 else -> null
             }
         }
@@ -84,7 +85,7 @@ interface BackupFileDao {
 private const val MAX_SQL_ARGS = 500
 
 private fun ScannedFile.toEntity() = BackupFileEntity(
-    key = key, source = source, name = name, relativePath = relativePath,
+    key = key, source = source, uri = uri, name = name, relativePath = relativePath,
     size = size, modifiedAt = modifiedAt, capturedAt = capturedAt,
 )
 
