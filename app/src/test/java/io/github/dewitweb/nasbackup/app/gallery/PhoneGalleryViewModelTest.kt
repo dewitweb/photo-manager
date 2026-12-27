@@ -126,7 +126,7 @@ class PhoneGalleryViewModelTest {
         assertTrue(byFolder.value)
         val folders = vm.state.value.folders
         assertEquals(listOf("Camera", "WhatsApp", ""), folders.map { it.name })
-        assertEquals("media:3", folders[0].cover.key)
+        assertEquals(listOf("media:3", "media:1"), folders[0].items.map { it.key })
 
         vm.openFolder("Camera")
         assertEquals(listOf("media:3", "media:1"), vm.state.value.shownItems.map { it.key })

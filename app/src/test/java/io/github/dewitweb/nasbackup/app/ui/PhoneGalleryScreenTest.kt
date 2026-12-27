@@ -1,6 +1,7 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -91,6 +92,7 @@ class PhoneGalleryScreenTest {
         )
         show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), byFolder = true))
         compose.onNodeWithText("Screenshots").assertIsDisplayed()
+        compose.onNodeWithTag("phoneFolder:Camera").assertTextContains("Camera").assertTextContains("1")
         compose.onNodeWithTag("phoneFolder:Camera").performClick()
         compose.onNodeWithTag("viewTimeline").performClick()
         assertEquals(listOf("folder:Camera", "byFolder:false"), opened)

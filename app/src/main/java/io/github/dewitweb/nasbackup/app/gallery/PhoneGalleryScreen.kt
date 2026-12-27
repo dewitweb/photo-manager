@@ -2,7 +2,6 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -147,23 +148,14 @@ private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (Ph
 
 @Composable
 private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit, modifier: Modifier) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        modifier = modifier.fillMaxSize().padding(horizontal = 8.dp).testTag("phoneFolders"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    LazyColumn(modifier.fillMaxSize().testTag("phoneFolders")) {
         items(folders, key = { "folder:${it.name}" }) { folder ->
-            Column(Modifier.clickable { onOpenFolder(folder.name) }.testTag("phoneFolder:${folder.name}")) {
-                AsyncImage(
-                    model = LocalThumbnail(folder.cover.uri),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
-                )
-                Text(folderName(folder.name), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-                Text(folder.items.size.toString(), style = MaterialTheme.typography.bodySmall)
-            }
+            NasFolderRow(
+                name = folderName(folder.name),
+                modifier = Modifier.testTag("phoneFolder:${folder.name}"),
+                count = folder.items.size,
+                onClick = { onOpenFolder(folder.name) },
+            )
         }
     }
 }

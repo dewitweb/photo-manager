@@ -38,10 +38,8 @@ data class PhoneItem(
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
-/** An app folder on the phone (Camera, WhatsApp, …) with its newest item as cover. */
-data class PhoneFolder(val name: String, val items: List<PhoneItem>) {
-    val cover: PhoneItem get() = items.first()
-}
+/** An app folder on the phone (Camera, WhatsApp, …) with its items, newest first. */
+data class PhoneFolder(val name: String, val items: List<PhoneItem>)
 
 data class PhoneGalleryState(
     val loading: Boolean = true,

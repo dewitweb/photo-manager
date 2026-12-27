@@ -158,14 +158,15 @@ internal fun BoxScope.NasMediaThumbnail(media: NasMedia) {
 }
 
 @Composable
-internal fun NasFolderRow(name: String, onClick: () -> Unit) {
+internal fun NasFolderRow(name: String, modifier: Modifier = Modifier, count: Int? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Icon(Icons.Default.Folder, null)
-        Text(name)
+        Text(name, Modifier.weight(1f))
+        count?.let { Text(it.toString()) }
     }
 }
 
