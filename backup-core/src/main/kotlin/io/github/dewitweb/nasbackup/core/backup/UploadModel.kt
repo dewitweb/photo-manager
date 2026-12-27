@@ -41,12 +41,16 @@ sealed interface UploadResult {
     val remotePath: String
     val sha256: String
 
-    /** The file was transferred; [resumedFrom] > 0 when an earlier partial upload was continued. */
+    /**
+     * The file was transferred; [resumedFrom] > 0 when an earlier partial upload was continued and
+     * [replacedPrevious] is true when an older version at the same path was replaced.
+     */
     data class Uploaded(
         override val remotePath: String,
         override val sha256: String,
         val bytesSent: Long,
         val resumedFrom: Long,
+        val replacedPrevious: Boolean = false,
     ) : UploadResult
 
     /** Identical content already exists on the NAS; nothing was transferred. */
