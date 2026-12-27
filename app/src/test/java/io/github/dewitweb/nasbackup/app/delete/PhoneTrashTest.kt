@@ -127,4 +127,27 @@ class PhoneTrashTest {
         trash.onResult(request.id, true)
         assertTrue(deleting.await())
     }
+
+    @Test
+    fun `regression - an activity destroyed to be recreated keeps the shown request for its result`() = runTest {
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val request = trash.requests.first()
+        assertTrue(trash.launching(request))
+
+        trash.onActivityDestroyed(finishing = false)
+        runCurrent()
+        assertFalse(deleting.isCompleted)
+        trash.onResult(request.id, true)
+        assertTrue(deleting.await())
+    }
+
+    @Test
+    fun `a finishing activity cancels the shown request`() = runTest {
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        assertTrue(trash.launching(trash.requests.first()))
+        trash.onActivityDestroyed(finishing = true)
+        assertFalse(deleting.await())
+    }
 }

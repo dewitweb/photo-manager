@@ -90,6 +90,14 @@ class PhoneTrash(
         }
     }
 
+    /**
+     * Only an activity that is [finishing] closed for good. One destroyed by the system (memory, "Don't keep
+     * activities") is recreated and still gets the dialog result, so its request keeps waiting.
+     */
+    fun onActivityDestroyed(finishing: Boolean) {
+        if (finishing) abandonShown()
+    }
+
     /** The activity closed for good while its dialog was shown: no answer will come, so the delete is cancelled. */
     fun abandonShown() {
         synchronized(lock) {

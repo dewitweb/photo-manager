@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!isChangingConfigurations) container.phoneTrash.abandonShown()
+        container.phoneTrash.onActivityDestroyed(finishing = isFinishing && !isChangingConfigurations)
         super.onDestroy()
     }
 
