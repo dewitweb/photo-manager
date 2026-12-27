@@ -48,7 +48,6 @@ class PhoneTrash(
     val requests: Flow<TrashRequest> = _requests.receiveAsFlow()
     private var lastId = 0L
     private var launched: TrashRequest? = null
-    @Volatile private var continueWithConfirmation = false
 
     suspend fun trash(uris: List<String>): Boolean = mutex.withLock {
         val request = TrashRequest(synchronized(lock) { ++lastId }, createRequest(uris))
@@ -106,14 +105,8 @@ class PhoneTrash(
         }
     }
 
-    /** True before the first phone delete while the app lacks "Media beheren" access and the user was not asked yet. */
-    fun shouldAskManageMedia(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !continueWithConfirmation && !MediaStore.canManageMedia(context)
-
-    /** The user chose to keep confirming each delete in Android's own dialog. */
-    fun continueWithConfirmation() {
-        continueWithConfirmation = true
-    }
+    /** Whether the app has "Media beheren" access; always true before Android 12, where that access does not exist. */
+    fun manageMediaGranted(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || MediaStore.canManageMedia(context)
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun manageMediaSettings(): Intent =
@@ -122,4 +115,12 @@ class PhoneTrash(
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
     }
+}
+
+/** Decides when to ask for "Media beheren" before a phone delete, and when a remembered decline is stale. */
+object ManageMediaPrompt {
+    fun shouldAsk(declined: Boolean, granted: Boolean): Boolean = !declined && !granted
+
+    /** A grant clears the remembered decline, so that a later revoke asks again. */
+    fun declinedAfter(declined: Boolean, granted: Boolean): Boolean = declined && !granted
 }

@@ -6,6 +6,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.KeyStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
+import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import kotlinx.coroutines.flow.Flow
@@ -38,10 +39,8 @@ data class PhoneItem(
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
-/** An app folder on the phone (Camera, WhatsApp, …) with its newest item as cover. */
-data class PhoneFolder(val name: String, val items: List<PhoneItem>) {
-    val cover: PhoneItem get() = items.first()
-}
+/** An app folder on the phone (Camera, WhatsApp, …) with its items, newest first. */
+data class PhoneFolder(val name: String, val items: List<PhoneItem>)
 
 data class PhoneGalleryState(
     val loading: Boolean = true,
@@ -50,6 +49,8 @@ data class PhoneGalleryState(
     val noPermission: Boolean = false,
     /** Show app folders instead of the timeline. */
     val byFolder: Boolean = false,
+    /** Folders listed Z-A instead of 0-9, a-z. */
+    val folderSortDescending: Boolean = false,
     /** The folder opened in folder view, or null for the folder list. */
     val openFolder: String? = null,
 ) {
@@ -58,11 +59,11 @@ data class PhoneGalleryState(
 
     val lockedKeys: Set<String> get() = items.filter { it.locked }.mapTo(HashSet()) { it.key }
 
-    /** App folders by name; items without a folder are under [OTHER_FOLDER]. */
+    /** App folders by name, [OTHER_FOLDER] last; items without a folder are under [OTHER_FOLDER]. */
     val folders: List<PhoneFolder>
         get() = items.groupBy { MediaCategory.of("${it.folder}/${it.name}") ?: OTHER_FOLDER }
             .map { (name, inFolder) -> PhoneFolder(name, inFolder) }
-            .sortedWith(compareBy<PhoneFolder> { it.name == OTHER_FOLDER }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedWith(compareBy<PhoneFolder> { it.name == OTHER_FOLDER }.thenBy(FolderOrder.comparator(folderSortDescending)) { it.name })
 
     /** What the viewer swipes through: the open folder, or everything. */
     val shownItems: List<PhoneItem> get() = openFolder?.let { open -> folders.firstOrNull { it.name == open }?.items.orEmpty() } ?: items
@@ -81,6 +82,8 @@ class PhoneGalleryViewModel(
     private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
     byFolder: Flow<Boolean> = flowOf(false),
     private val setByFolder: suspend (Boolean) -> Unit = {},
+    folderSortDescending: Flow<Boolean> = flowOf(false),
+    private val setFolderSortDescending: suspend (Boolean) -> Unit = {},
     /** Keys left out at once, e.g. while their deletion can still be undone. */
     hidden: Flow<Set<String>> = flowOf(emptySet()),
     /** Keys moved to the Android trash; they stay out until the next scan no longer finds them. */
@@ -92,15 +95,17 @@ class PhoneGalleryViewModel(
         if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
     }
     private val openFolder = MutableStateFlow<String?>(null)
+    private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, byFolder, openFolder) { scanned, keyStatuses, locked, folders, open ->
+    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { scanned, keyStatuses, locked, (folders, descending), open ->
         when (scanned) {
-            null -> PhoneGalleryState(loading = true, byFolder = folders)
-            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders)
+            null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending)
+            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending)
             is Scan.Files -> PhoneGalleryState(
                 loading = false,
                 months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
                 byFolder = folders,
+                folderSortDescending = descending,
                 openFolder = open.takeIf { folders },
             )
         }
@@ -132,6 +137,12 @@ class PhoneGalleryViewModel(
     fun showByFolder(byFolder: Boolean) {
         openFolder.value = null
         viewModelScope.launch { setByFolder(byFolder) }
+    }
+
+    /** Switches the folder order between 0-9, a-z and z-a; the choice is shared with the NAS tab. */
+    fun toggleFolderSort() {
+        val descending = !state.value.folderSortDescending
+        viewModelScope.launch { setFolderSortDescending(descending) }
     }
 
     fun openFolder(name: String) {

@@ -19,6 +19,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteTarget
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
+import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NotOnNasDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
@@ -44,6 +45,8 @@ fun ViewerHost(
     deletions: DeletionController,
     deleter: DeleteExecutor,
     phoneTrash: PhoneTrash,
+    manageMediaDeclined: Boolean,
+    onSetManageMediaDeclined: suspend (Boolean) -> Unit,
     snackbar: SnackbarHostState,
     onClose: () -> Unit,
 ) {
@@ -60,7 +63,14 @@ fun ViewerHost(
     }
 
     fun schedule(plan: DeletePlan) {
-        if (plan.phone.isNotEmpty() && phoneTrash.shouldAskManageMedia()) dialog = DeleteDialog.ManageMedia(plan) else deletions.schedule(plan)
+        val granted = phoneTrash.manageMediaGranted()
+        val declined = ManageMediaPrompt.declinedAfter(manageMediaDeclined, granted)
+        if (declined != manageMediaDeclined) scope.launch { onSetManageMediaDeclined(declined) }
+        if (plan.phone.isNotEmpty() && ManageMediaPrompt.shouldAsk(declined, granted)) {
+            dialog = DeleteDialog.ManageMedia(plan)
+        } else {
+            deletions.schedule(plan)
+        }
     }
 
     fun decide(target: DeleteTarget) = scope.launch {
@@ -122,7 +132,7 @@ fun ViewerHost(
             },
             onContinue = {
                 dialog = null
-                phoneTrash.continueWithConfirmation()
+                scope.launch { onSetManageMediaDeclined(true) }
                 deletions.schedule(d.plan)
             },
             onDismiss = { dialog = null },

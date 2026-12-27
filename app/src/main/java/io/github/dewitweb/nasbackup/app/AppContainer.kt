@@ -132,6 +132,8 @@ class AppContainer(private val context: Context) {
         setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
         byFolder = settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
         setByFolder = { v -> settings.update { it.copy(phoneByFolder = v) } },
+        folderSortDescending = settings.settings.map { it.folderSortDescending }.distinctUntilChanged(),
+        setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
     )
@@ -145,6 +147,8 @@ class AppContainer(private val context: Context) {
         locks = database.locks().locked(LockScope.NAS),
         setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
         setContinuous = { v -> if (!browseOnly) settings.update { it.copy(nasContinuous = v) } },
+        folderSortDescending = settings.settings.map { it.folderSortDescending }.distinctUntilChanged(),
+        setFolderSortDescending = { v -> if (!browseOnly) settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
     )

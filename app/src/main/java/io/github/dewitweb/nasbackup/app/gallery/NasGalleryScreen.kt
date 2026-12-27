@@ -54,10 +54,16 @@ fun NasGalleryScreen(
     onLoadMore: () -> Unit = {},
     onToggleLock: (NasMedia) -> Unit = {},
     onViewChange: (continuous: Boolean) -> Unit = {},
+    onToggleSort: () -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
-        ViewModeToggle(byFolder = !state.continuous, onChange = { byFolder -> onViewChange(!byFolder) })
+        ViewModeBar(
+            byFolder = !state.continuous,
+            onChange = { byFolder -> onViewChange(!byFolder) },
+            folderSortDescending = state.folderSortDescending,
+            onToggleSort = onToggleSort,
+        )
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.canGoUp) {
                 IconButton(onClick = onUp, modifier = Modifier.testTag("nasUp")) {
@@ -158,14 +164,15 @@ internal fun BoxScope.NasMediaThumbnail(media: NasMedia) {
 }
 
 @Composable
-internal fun NasFolderRow(name: String, onClick: () -> Unit) {
+internal fun NasFolderRow(name: String, modifier: Modifier = Modifier, count: Int? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Icon(Icons.Default.Folder, null)
-        Text(name)
+        Text(name, Modifier.weight(1f))
+        count?.let { Text(it.toString()) }
     }
 }
 

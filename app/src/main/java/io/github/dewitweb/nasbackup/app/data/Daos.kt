@@ -84,7 +84,7 @@ interface BackupFileDao {
     /**
      * Reconciles a full scan of [source] with the database:
      * new files and files whose size or modification time changed become PENDING; files no longer present
-     * locally are forgotten (their NAS copy is kept — this is a backup). Unchanged files keep their state,
+     * locally are forgotten (their NAS copy is kept, this is a backup). Unchanged files keep their state,
      * and EXCLUDED files stay EXCLUDED even when they changed.
      * Returns the number of files that need a backup after the scan.
      */

@@ -30,6 +30,7 @@ class NasGalleryViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private var continuous = false
+    private val folderSortDesc = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     private fun vm() = NasGalleryViewModel(
         rootDir = { root },
@@ -39,6 +40,8 @@ class NasGalleryViewModelTest {
         locks = locks,
         setLocked = { path, locked -> locks.value = if (locked) locks.value + path else locks.value - path },
         setContinuous = { continuous = it },
+        folderSortDescending = folderSortDesc,
+        setFolderSortDescending = { folderSortDesc.value = it },
         hidden = hidden,
         deleted = deleted,
     )
@@ -118,6 +121,17 @@ class NasGalleryViewModelTest {
         failure = null
         vm.retry()
         assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name })
+    }
+
+    @Test
+    fun `folders of the folder view are listed 0-9, a-z or z-a and the order toggles`() = runTest {
+        listOf("Camera", "whatsApp", "2026", "2024", "9").forEach { nas.put("/photo/Phone/$it/a.jpg", byteArrayOf(1)) }
+        val vm = vm()
+        assertEquals(listOf("9", "2024", "2026", "Camera", "whatsApp"), vm.state.value.folder!!.folders.map { it.name })
+
+        vm.toggleFolderSort()
+        assertTrue(folderSortDesc.value)
+        assertEquals(listOf("whatsApp", "Camera", "2026", "2024", "9"), vm.state.value.folder!!.folders.map { it.name })
     }
 
     @Test

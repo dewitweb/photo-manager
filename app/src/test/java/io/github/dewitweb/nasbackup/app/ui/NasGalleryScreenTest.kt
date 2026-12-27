@@ -34,6 +34,7 @@ class NasGalleryScreenTest {
             onRetry = { events += "retry" },
             onOpenSettings = { events += "settings" },
             onOpen = { events += "open:${it.name}" },
+            onToggleSort = { events += "sort" },
         )
     }
 
@@ -71,5 +72,12 @@ class NasGalleryScreenTest {
         compose.onNodeWithTag("nasTile:a.jpg").assertIsDisplayed()
         compose.waitForIdle()
         assertEquals(listOf("more"), events)
+    }
+
+    @Test
+    fun folder_sort_button_toggles_the_folder_order() {
+        show(NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), emptyList())))
+        compose.onNodeWithTag("folderSort").performClick()
+        assertEquals(listOf("sort"), events)
     }
 }

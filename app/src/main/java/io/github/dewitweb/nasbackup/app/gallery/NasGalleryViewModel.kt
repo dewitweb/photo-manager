@@ -3,11 +3,13 @@ package io.github.dewitweb.nasbackup.app.gallery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
+import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
+import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +39,8 @@ data class NasGalleryState(
     val endReached: Boolean = false,
     /** NAS paths locked against deleting. */
     val locked: Set<String> = emptySet(),
+    /** The folder list is shown Z-A instead of 0-9, a-z. */
+    val folderSortDescending: Boolean = false,
 ) {
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
@@ -59,6 +63,12 @@ data class NasGalleryState(
         )
     }
 
+    /** This state with the folders of the folder view in the given order. */
+    fun sortedFolders(descending: Boolean): NasGalleryState = copy(
+        folderSortDescending = descending,
+        folder = folder?.let { f -> f.copy(folders = f.folders.sortedWith(compareBy<RemoteEntry, String>(FolderOrder.comparator(descending)) { it.name })) },
+    )
+
     private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
@@ -71,13 +81,15 @@ class NasGalleryViewModel(
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (path: String, locked: Boolean) -> Unit = { _, _ -> },
     private val setContinuous: suspend (Boolean) -> Unit = {},
+    folderSortDescending: Flow<Boolean> = flowOf(false),
+    private val setFolderSortDescending: suspend (Boolean) -> Unit = {},
     /** NAS paths left out at once, e.g. while their deletion can still be undone. */
     hidden: Flow<Set<String>> = flowOf(emptySet()),
     /** NAS paths that were deleted. */
     deleted: Flow<String> = emptyFlow(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
-    val state: StateFlow<NasGalleryState> = combine(_state, hidden) { s, h -> s.without(h) }
+    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending) { s, h, descending -> s.without(h).sortedFolders(descending) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
     private var walker: NasTreeWalker? = null
@@ -100,6 +112,12 @@ class NasGalleryViewModel(
     fun toggleLock(path: String) {
         val locked = path in _state.value.locked
         viewModelScope.launch { setLocked(path, !locked) }
+    }
+
+    /** Switches the folder order between 0-9, a-z and z-a; the choice is shared with the Phone tab. */
+    fun toggleFolderSort() {
+        val descending = !state.value.folderSortDescending
+        viewModelScope.launch { setFolderSortDescending(descending) }
     }
 
     /** Starts again at the photo folder, e.g. after the settings changed. */
