@@ -2,7 +2,6 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.core.media.MediaKind
-import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import java.time.Instant
 import java.time.YearMonth
@@ -16,7 +15,7 @@ fun PhoneGalleryState.viewerRequest(opened: PhoneItem): ViewerRequest {
 fun NasGalleryState.viewerRequest(opened: NasMedia): ViewerRequest {
     val items = media
     return ViewerRequest(
-        items.map { it.toViewerItem(sectionTitle(NasFolder(it.path.substringBeforeLast('/'), emptyList(), emptyList()))) },
+        items.map { it.toViewerItem(folderTitle(it.path)) },
         items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0),
         LockScope.NAS,
     )

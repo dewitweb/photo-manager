@@ -229,6 +229,7 @@ class BackupCoordinatorTest {
         assertEquals(setOf("/photo/Phone/Camera/2026/03/IMG_1.jpg"), nas.files.keys)
         assertTrue("/photo/Phone/2026" !in nas.dirs)
         assertEquals("/photo/Phone/Camera/2026/03/IMG_1.jpg", db.files().get("media:1")!!.remotePath)
+        assertEquals(march, db.contentIndex().find(db.files().get("media:1")!!.sha256!!)!!.capturedAt)
         assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
     }
 

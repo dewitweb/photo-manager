@@ -118,6 +118,9 @@ interface BackupFileDao {
 
 private const val MAX_SQL_ARGS = 500
 
+/** [ContentIndexDao.datesFor] binds the paths twice; stay below SQLite's limit of 999 arguments. */
+private const val MAX_DATE_PATHS = 400
+
 private fun ScannedFile.toEntity() = BackupFileEntity(
     key = key, source = source, uri = uri, name = name, relativePath = relativePath,
     size = size, modifiedAt = modifiedAt, capturedAt = capturedAt,
@@ -128,8 +131,29 @@ interface ContentIndexDao {
     @Query("SELECT * FROM content_index WHERE sha256 = :sha256")
     fun find(sha256: String): ContentIndexEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun put(entry: ContentIndexEntity)
+    /** Upsert that never erases a known capture date: a null [capturedAt] keeps the stored one. */
+    @Query(
+        "INSERT INTO content_index (sha256, remote_path, size, captured_at) VALUES (:sha256, :remotePath, :size, :capturedAt) " +
+            "ON CONFLICT(sha256) DO UPDATE SET remote_path = excluded.remote_path, size = excluded.size, " +
+            "captured_at = COALESCE(excluded.captured_at, captured_at)",
+    )
+    fun put(sha256: String, remotePath: String, size: Long, capturedAt: Long?)
+
+    fun put(entry: ContentIndexEntity) = put(entry.sha256, entry.remotePath, entry.size, entry.capturedAt)
+
+    @Query(
+        "SELECT remote_path AS path, captured_at AS capturedAt, 0 AS priority FROM content_index " +
+            "WHERE remote_path IN (:paths) AND captured_at IS NOT NULL " +
+            "UNION ALL SELECT remote_path AS path, captured_at AS capturedAt, 1 AS priority FROM backup_files WHERE remote_path IN (:paths)",
+    )
+    suspend fun datesFor(paths: List<String>): List<PathDate>
+
+    /** Capture dates of the NAS files at [paths]: from the content index, else from the backed-up phone files. */
+    suspend fun capturedAt(paths: List<String>): Map<String, Long> =
+        paths.distinct().chunked(MAX_DATE_PATHS).flatMap { datesFor(it) }
+            .sortedBy { it.priority }
+            .distinctBy { it.path }
+            .associate { it.path to it.capturedAt }
 
     @Query("DELETE FROM content_index WHERE remote_path = :remotePath")
     fun deleteByPath(remotePath: String)

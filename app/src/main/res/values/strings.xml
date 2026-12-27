@@ -62,6 +62,7 @@
     <string name="manage_media_open_settings">Toegang geven</string>
     <string name="manage_media_continue">Doorgaan met bevestiging van Android</string>
     <string name="gallery_nas_empty">Deze map is leeg.</string>
+    <string name="gallery_nas_other">Overig</string>
     <string name="gallery_nas_unreachable">De NAS is niet bereikbaar.</string>
     <string name="gallery_nas_retry">Opnieuw proberen</string>
     <string name="gallery_nas_up">Terug</string>

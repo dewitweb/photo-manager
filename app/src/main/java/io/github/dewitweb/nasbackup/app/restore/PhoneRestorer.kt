@@ -39,7 +39,8 @@ class PhoneRestorer(
             runCatching { target.discard() }
             throw e
         }
-        index.record(result.sha256, path, entry.size)
+        // The NAS file has no known capture date here; null keeps the one recorded at backup time.
+        index.record(result.sha256, path, entry.size, null)
         return RestoreOutcome.RESTORED
     }
 

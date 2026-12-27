@@ -16,6 +16,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
+import java.time.YearMonth
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NasGalleryViewModelTest {
@@ -37,6 +39,8 @@ class NasGalleryViewModelTest {
         browse = { path -> failure?.let { throw it } ?: nas.connect().use { NasBrowser().list(it, path) } },
         continuous = { continuous },
         walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
+        capturedAt = { paths -> dates.filterKeys { it in paths } },
+        zone = java.time.ZoneId.of("UTC"),
         locks = locks,
         setLocked = { path, locked -> locks.value = if (locked) locks.value + path else locks.value - path },
         setContinuous = { continuous = it },
@@ -50,6 +54,7 @@ class NasGalleryViewModelTest {
     private val deleted = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     private val locks = kotlinx.coroutines.flow.MutableStateFlow(listOf<String>())
+    private val dates = mutableMapOf<String, Long>()
 
     @Test
     fun `starts in the photo folder and navigates into folders and back up`() = runTest {
@@ -93,18 +98,40 @@ class NasGalleryViewModelTest {
     }
 
     @Test
-    fun `continuous list shows all folders as sections and loads more while scrolling`() = runTest {
+    fun `timeline shows months newest first and loads more while scrolling`() = runTest {
         continuous = true
         nas.put("/photo/Phone/Camera/2026/12/a.jpg", byteArrayOf(1))
         nas.put("/photo/Phone/Camera/2026/11/b.jpg", byteArrayOf(1))
         val vm = vm()
-        assertEquals(listOf("Camera / 2026 / 12"), vm.state.value.sections.map(vm.state.value::sectionTitle))
+        assertEquals(listOf(YearMonth.of(2026, 12)), vm.state.value.sections.map { it.month })
+        assertEquals("Camera / 2026 / 12", vm.state.value.folderTitle("/photo/Phone/Camera/2026/12/a.jpg"))
         assertFalse(vm.state.value.canGoUp)
 
         vm.loadMore()
         assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name })
         vm.loadMore()
         assertTrue(vm.state.value.endReached)
+    }
+
+    @Test
+    fun `timeline merges all categories per month, ordered by capture date, with the viewer in display order`() = runTest {
+        continuous = true
+        nas.put("/photo/Phone/Camera/2026/12/old.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/WhatsApp/2026/12/IMG-20261220-WA0001.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/2026/12/just-deleted-on-phone.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/loose.jpg", byteArrayOf(1))
+        dates["/photo/Phone/Camera/2026/12/old.jpg"] = Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()
+        dates["/photo/Phone/2026/12/just-deleted-on-phone.jpg"] = Instant.parse("2026-12-27T21:00:00Z").toEpochMilli()
+        val vm = vm()
+        vm.loadMore()
+
+        val s = vm.state.value
+        assertEquals(listOf(YearMonth.of(2026, 12), null), s.sections.map { it.month })
+        val names = listOf("just-deleted-on-phone.jpg", "IMG-20261220-WA0001.jpg", "old.jpg", "loose.jpg")
+        assertEquals(names, s.media.map { it.name })
+        val viewer = s.viewerRequest(s.media[1])
+        assertEquals(names, viewer.items.map { it.name })
+        assertEquals(1, viewer.startIndex)
     }
 
     @Test

@@ -115,9 +115,9 @@ private fun ContinuousGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         state.sections.forEach { section ->
-            item(key = "header:${section.path}", span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "header:${section.month}", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    state.sectionTitle(section).ifEmpty { stringResource(R.string.tab_nas) },
+                    section.month?.let { monthTitle(it) } ?: stringResource(R.string.gallery_nas_other),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )

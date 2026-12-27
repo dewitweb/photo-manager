@@ -39,6 +39,29 @@ class MigrationTest {
     }
 
     @Test
+    fun `regression - upgrading from version 2 fills the capture dates of the content index`() = runTest {
+        helper.createDatabase(DB, 2).use { db ->
+            db.execSQL(
+                "INSERT INTO backup_files (`key`, source, uri, name, relative_path, size, modified_at, captured_at, status, sha256, remote_path, attempts) " +
+                    "VALUES ('media:1', 'media', 'content://1', 'a.jpg', 'DCIM/a.jpg', 1, 1, 1234, 'DONE', 'abc', '/p/a.jpg', 0)",
+            )
+            db.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('abc', '/p/a.jpg', 1)")
+            db.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('def', '/p/restored.jpg', 1)")
+        }
+        helper.runMigrationsAndValidate(DB, 3, true).close()
+
+        val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, DB)
+            .allowMainThreadQueries().build()
+        try {
+            assertEquals(1234L, db.contentIndex().find("abc")!!.capturedAt)
+            assertEquals(null, db.contentIndex().find("def")!!.capturedAt)
+            assertEquals("/p/a.jpg", db.files().get("media:1")!!.remotePath)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun `locks are kept per scope`() = runTest {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
             .allowMainThreadQueries().build()

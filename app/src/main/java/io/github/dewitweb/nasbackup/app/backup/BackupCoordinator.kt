@@ -185,7 +185,7 @@ class BackupCoordinator(
                     }
                     owners.forEach { dao.updateRemotePath(it.key, target) }
                     onMoved(from, target)
-                    owners.first().sha256?.let { index.record(it, target, owners.first().size) }
+                    owners.first().sha256?.let { index.record(it, target, owners.first().size, owners.first().capturedAt) }
                     emptied += RemotePaths.parent(from)
                     moved++
                 }

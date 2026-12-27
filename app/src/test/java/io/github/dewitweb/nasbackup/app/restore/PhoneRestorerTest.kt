@@ -46,6 +46,14 @@ class PhoneRestorerTest {
     }
 
     @Test
+    fun `regression - restoring keeps the capture date recorded at backup time`() = runTest {
+        nas.put(path, data)
+        index.record(Sha256.of(data), path, data.size.toLong(), 7_000)
+        assertEquals(RestoreOutcome.RESTORED, restore())
+        assertEquals(7_000L, index.capturedAt(Sha256.of(data)))
+    }
+
+    @Test
     fun `skips a file whose backed-up original is still on the phone, but not when that original is gone`() = runTest {
         nas.put(path, data)
         backedUp[path] = listOf("content://media/1")

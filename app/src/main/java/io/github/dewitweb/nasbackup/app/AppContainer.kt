@@ -147,6 +147,7 @@ class AppContainer(private val context: Context) {
         browse = { path -> nasSessions.use { NasBrowser().list(it, path) } },
         continuous = { !browseOnly && settings.current().nasContinuous },
         walk = { walker -> nasSessions.use { walker.next(it) } },
+        capturedAt = { paths -> database.contentIndex().capturedAt(paths) },
         locks = database.locks().locked(LockScope.NAS),
         setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
         setContinuous = { v -> if (!browseOnly) settings.update { it.copy(nasContinuous = v) } },

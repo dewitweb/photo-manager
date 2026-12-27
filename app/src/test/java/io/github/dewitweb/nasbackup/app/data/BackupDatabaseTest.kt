@@ -132,8 +132,8 @@ class BackupDatabaseTest {
     @Test
     fun `content index entry can be deleted by path`() {
         val index = RoomUploadIndex(db.contentIndex())
-        index.record("abc", "/p/a.jpg", 10)
-        index.record("def", "/p/b.jpg", 10)
+        index.record("abc", "/p/a.jpg", 10, null)
+        index.record("def", "/p/b.jpg", 10, null)
         db.contentIndex().deleteByPath("/p/a.jpg")
         assertNull(index.findPath("abc"))
         assertEquals("/p/b.jpg", index.findPath("def"))
@@ -143,8 +143,31 @@ class BackupDatabaseTest {
     fun `room upload index stores and finds content`() {
         val index = RoomUploadIndex(db.contentIndex())
         assertNull(index.findPath("abc"))
-        index.record("abc", "/photo/2026/03/a.jpg", 10)
-        index.record("abc", "/photo/2026/04/a.jpg", 10)
+        index.record("abc", "/photo/2026/03/a.jpg", 10, null)
+        index.record("abc", "/photo/2026/04/a.jpg", 10, null)
         assertEquals("/photo/2026/04/a.jpg", index.findPath("abc"))
+    }
+
+    @Test
+    fun `regression - recording content again without a date keeps the known capture date`() = runTest {
+        val index = RoomUploadIndex(db.contentIndex())
+        index.record("abc", "/photo/2026/03/a.jpg", 10, 7_000)
+        index.record("abc", "/photo/Camera/2026/03/a.jpg", 10, null)
+        assertEquals(7_000L, db.contentIndex().find("abc")!!.capturedAt)
+        assertEquals(mapOf("/photo/Camera/2026/03/a.jpg" to 7_000L), db.contentIndex().capturedAt(listOf("/photo/Camera/2026/03/a.jpg")))
+        index.record("abc", "/photo/Camera/2026/03/a.jpg", 10, 8_000)
+        assertEquals(8_000L, db.contentIndex().find("abc")!!.capturedAt)
+    }
+
+    @Test
+    fun `capture dates come from the content index, else from the backed-up phone files, for many paths`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.markDone("media:1", "abc", "/p/a.jpg", at = 9)
+        dao.markDone("media:2", "def", "/p/b.jpg", at = 9)
+        db.contentIndex().put("abc", "/p/a.jpg", 1, 42)
+        db.contentIndex().put("def", "/p/b.jpg", 1, null)
+        val paths = (1..1000).map { "/p/other/$it.jpg" } + listOf("/p/a.jpg", "/p/b.jpg", "/p/c.jpg")
+
+        assertEquals(mapOf("/p/a.jpg" to 42L, "/p/b.jpg" to 5_002L), db.contentIndex().capturedAt(paths))
     }
 }

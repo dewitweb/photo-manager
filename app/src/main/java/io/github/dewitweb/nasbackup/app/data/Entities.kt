@@ -14,7 +14,7 @@ enum class BackupStatus { PENDING, DONE, FAILED, EXCLUDED }
  */
 @Entity(
     tableName = "backup_files",
-    indices = [Index("status"), Index("source")],
+    indices = [Index("status"), Index("source"), Index("remote_path")],
 )
 data class BackupFileEntity(
     @PrimaryKey val key: String,
@@ -35,12 +35,17 @@ data class BackupFileEntity(
 )
 
 /** Content known to be on the NAS (photos/videos only), so moved or renamed files are not uploaded twice. */
-@Entity(tableName = "content_index")
+@Entity(tableName = "content_index", indices = [Index("remote_path")])
 data class ContentIndexEntity(
     @PrimaryKey val sha256: String,
     @ColumnInfo(name = "remote_path") val remotePath: String,
     val size: Long,
+    /** Capture date (epoch millis) of the photo/video, used to order the NAS timeline. */
+    @ColumnInfo(name = "captured_at") val capturedAt: Long? = null,
 )
+
+/** A capture date found for a NAS path; [priority] 0 comes from the content index, 1 from the backed-up phone files. */
+data class PathDate(val path: String, val capturedAt: Long, val priority: Int)
 
 data class StatusCount(val status: BackupStatus, val count: Int)
 

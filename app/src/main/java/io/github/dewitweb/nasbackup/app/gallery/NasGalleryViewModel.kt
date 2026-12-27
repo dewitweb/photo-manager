@@ -6,7 +6,9 @@ import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
-import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
+import io.github.dewitweb.nasbackup.core.media.NasMonth
+import io.github.dewitweb.nasbackup.core.media.NasMonthWalker
+import io.github.dewitweb.nasbackup.core.media.NasTimeline
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.time.ZoneId
 
 enum class NasError { NOT_CONFIGURED, UNREACHABLE, NEEDS_USER }
 
@@ -32,9 +35,9 @@ data class NasGalleryState(
     val loading: Boolean = true,
     val folder: NasFolder? = null,
     val error: NasError? = null,
-    /** One continuous list of all media under [root], with a header per folder. */
+    /** One timeline of all media under [root], newest month first, like the Phone tab. */
     val continuous: Boolean = false,
-    val sections: List<NasFolder> = emptyList(),
+    val sections: List<NasMonth> = emptyList(),
     val loadingMore: Boolean = false,
     val endReached: Boolean = false,
     /** NAS paths locked against deleting. */
@@ -50,16 +53,16 @@ data class NasGalleryState(
     /** All media currently shown, in display order (for the viewer). */
     val media: List<NasMedia> get() = if (continuous) sections.flatMap { it.media } else folder?.media.orEmpty()
 
-    /** Header of a section in the continuous list, e.g. `Camera / 2026 / 12`. */
-    fun sectionTitle(section: NasFolder): String = relative(section.path).replace("/", " / ")
+    /** Folder of the file at [path], e.g. `Camera / 2026 / 12`. */
+    fun folderTitle(path: String): String = relative(RemotePaths.parent(path)).replace("/", " / ")
 
-    /** This state without the media at [paths]; folders left empty by it are dropped from the continuous list. */
+    /** This state without the media at [paths]; months left empty by it are dropped from the timeline. */
     fun without(paths: Set<String>): NasGalleryState {
         if (paths.isEmpty()) return this
-        fun NasFolder.filtered() = copy(media = media.filter { it.path !in paths })
         return copy(
-            folder = folder?.filtered(),
-            sections = sections.map { it.filtered() }.filterIndexed { i, s -> s.media.isNotEmpty() || sections[i].media.isEmpty() },
+            folder = folder?.let { f -> f.copy(media = f.media.filter { it.path !in paths }) },
+            sections = sections.map { s -> s.copy(media = s.media.filter { it.path !in paths }) }
+                .filterIndexed { i, s -> s.media.isNotEmpty() || sections[i].media.isEmpty() },
         )
     }
 
@@ -72,12 +75,15 @@ data class NasGalleryState(
     private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
-/** Browses the photo folder on the NAS, one folder at a time or as one continuous list. */
+/** Browses the photo folder on the NAS, one folder at a time or as one timeline per month. */
 class NasGalleryViewModel(
     private val rootDir: suspend () -> String?,
     private val browse: suspend (String) -> NasFolder,
     private val continuous: suspend () -> Boolean = { false },
-    private val walk: suspend (NasTreeWalker) -> List<NasFolder> = { emptyList() },
+    private val walk: suspend (NasMonthWalker) -> List<NasMonth> = { emptyList() },
+    /** Known capture dates (epoch millis) by NAS path, to order the files inside a month. */
+    private val capturedAt: suspend (paths: List<String>) -> Map<String, Long> = { emptyMap() },
+    private val zone: ZoneId = ZoneId.systemDefault(),
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (path: String, locked: Boolean) -> Unit = { _, _ -> },
     private val setContinuous: suspend (Boolean) -> Unit = {},
@@ -92,7 +98,7 @@ class NasGalleryViewModel(
     val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending) { s, h, descending -> s.without(h).sortedFolders(descending) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
-    private var walker: NasTreeWalker? = null
+    private var walker: NasMonthWalker? = null
 
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
@@ -130,7 +136,7 @@ class NasGalleryViewModel(
                 return@launch
             }
             if (continuous()) {
-                walker = NasTreeWalker(root)
+                walker = NasMonthWalker(root)
                 _state.value = NasGalleryState(root = root, path = root, loading = true, continuous = true, locked = _state.value.locked)
                 loadNextSections()
             } else {
@@ -148,7 +154,7 @@ class NasGalleryViewModel(
         if (s.canGoUp) navigate(RemotePaths.parent(s.path!!))
     }
 
-    /** Continuous list: loads the next folders when the user scrolled near the end. */
+    /** Timeline: loads the next months when the user scrolled near the end. */
     fun loadMore() {
         val s = _state.value
         if (!s.continuous || s.loadingMore || s.loading || s.endReached || s.error != null) return
@@ -187,7 +193,7 @@ class NasGalleryViewModel(
         val w = walker ?: return
         _state.value = _state.value.copy(loadingMore = true, error = null)
         _state.value = try {
-            val more = walk(w)
+            val more = walk(w).map { month -> NasTimeline.order(month, capturedAt(month.media.map { it.path }), zone) }
             _state.value.copy(loading = false, loadingMore = false, sections = _state.value.sections + more, endReached = w.isDone)
         } catch (e: Exception) {
             _state.value.copy(loading = false, loadingMore = false, error = e.toNasError() ?: throw e)

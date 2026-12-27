@@ -9,14 +9,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.NasError
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryState
+import io.github.dewitweb.nasbackup.app.gallery.monthTitle
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
+import io.github.dewitweb.nasbackup.core.media.NasMonth
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.YearMonth
 
 @RunWith(AndroidJUnit4::class)
 class NasGalleryScreenTest {
@@ -65,11 +68,13 @@ class NasGalleryScreenTest {
     }
 
     @Test
-    fun continuous_list_shows_folder_headers_and_asks_for_more_at_the_end() {
-        val section = NasFolder("/p/Camera/2026/12", emptyList(), listOf(NasMedia(entry("/p/Camera/2026/12/a.jpg", false), MediaKind.IMAGE)))
-        show(NasGalleryState(root = "/p", path = "/p", loading = false, continuous = true, sections = listOf(section)))
-        compose.onNodeWithText("Camera / 2026 / 12").assertIsDisplayed()
+    fun timeline_shows_month_headers_and_asks_for_more_at_the_end() {
+        val december = NasMonth(YearMonth.of(2026, 12), listOf(NasMedia(entry("/p/Camera/2026/12/a.jpg", false), MediaKind.IMAGE)))
+        val other = NasMonth(null, listOf(NasMedia(entry("/p/loose.jpg", false), MediaKind.IMAGE)))
+        show(NasGalleryState(root = "/p", path = "/p", loading = false, continuous = true, sections = listOf(december, other)))
+        compose.onNodeWithText(monthTitle(YearMonth.of(2026, 12))).assertIsDisplayed()
         compose.onNodeWithTag("nasTile:a.jpg").assertIsDisplayed()
+        compose.onNodeWithText("Overig").assertIsDisplayed()
         compose.waitForIdle()
         assertEquals(listOf("more"), events)
     }
