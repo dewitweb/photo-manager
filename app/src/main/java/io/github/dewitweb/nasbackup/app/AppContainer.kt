@@ -1,0 +1,43 @@
+package io.github.dewitweb.nasbackup.app
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.datastore.preferences.preferencesDataStore
+import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
+import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
+import io.github.dewitweb.nasbackup.app.settings.SecretCipher
+import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
+import io.github.dewitweb.nasbackup.app.source.FolderScanner
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import io.github.dewitweb.nasbackup.app.source.SafDocNode
+import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
+
+private val Context.settingsStore by preferencesDataStore(name = "settings")
+
+/** Manual dependency container; one instance per process, created in [NasBackupApp]. */
+class AppContainer(private val context: Context) {
+    val database: BackupDatabase by lazy { BackupDatabase.create(context) }
+
+    val settings: SettingsRepository by lazy {
+        SettingsRepository(context.settingsStore, SecretCipher(AndroidKeystoreKeyProvider()))
+    }
+
+    fun backupCoordinator(): BackupCoordinator {
+        val resolver = context.contentResolver
+        val hasLocationAccess = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        return BackupCoordinator(
+            dao = database.files(),
+            index = RoomUploadIndex(database.contentIndex()),
+            scanMedia = { includeVideos -> MediaStoreScanner(resolver).scan(includeVideos) },
+            scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, Uri.parse(folder.treeUri))) },
+            openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
+            connector = { configs -> FallbackConnector(configs)::connect },
+        )
+    }
+}

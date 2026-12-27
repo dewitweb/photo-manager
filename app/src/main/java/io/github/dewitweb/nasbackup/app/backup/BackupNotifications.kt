@@ -1,0 +1,56 @@
+package io.github.dewitweb.nasbackup.app.backup
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import io.github.dewitweb.nasbackup.app.MainActivity
+import io.github.dewitweb.nasbackup.app.R
+
+/** Notification channels and builders for backup progress and problems that need the user. */
+object BackupNotifications {
+    const val CHANNEL_PROGRESS = "backup_progress"
+    const val CHANNEL_ATTENTION = "backup_attention"
+    const val ID_PROGRESS = 1
+    const val ID_ATTENTION = 2
+
+    fun createChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_PROGRESS, context.getString(R.string.channel_progress), NotificationManager.IMPORTANCE_LOW),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ATTENTION, context.getString(R.string.channel_attention), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+    }
+
+    fun progress(context: Context, done: Int, total: Int, currentName: String?) =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle(context.getString(R.string.backup_running))
+            .setContentText(currentName ?: context.getString(R.string.backup_progress_count, done, total))
+            .setProgress(total, done, total == 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp(context))
+            .build()
+
+    fun attention(context: Context, text: String) =
+        NotificationCompat.Builder(context, CHANNEL_ATTENTION)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle(context.getString(R.string.backup_needs_attention))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
+
+    private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+}

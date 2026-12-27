@@ -1,3 +1,16 @@
 <resources>
     <string name="app_name">NAS Backup</string>
+
+    <string name="channel_progress">Backup-voortgang</string>
+    <string name="channel_attention">Backup vraagt aandacht</string>
+    <string name="backup_running">Backup naar NAS bezig</string>
+    <string name="backup_progress_count">%1$d van %2$d bestanden</string>
+    <string name="backup_needs_attention">Backup vraagt aandacht</string>
+
+    <string name="attention_wrong_password">De NAS weigert de gebruikersnaam of het wachtwoord. Controleer de instellingen.</string>
+    <string name="attention_unknown_host_key">De NAS is nog niet bevestigd. Open de app en controleer de vingerafdruk van de NAS.</string>
+    <string name="attention_host_key_changed">De NAS heeft zich met een andere sleutel gemeld dan eerder. De backup is gestopt; controleer of dit klopt voordat je verdergaat.</string>
+    <string name="attention_no_media_permission">De app heeft geen toegang tot foto\'s en video\'s. Geef toestemming in de app.</string>
+    <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
+    <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
 </resources>
