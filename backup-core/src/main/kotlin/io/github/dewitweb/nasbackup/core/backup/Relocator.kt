@@ -22,15 +22,30 @@ class Relocator {
         return target
     }
 
-    /** Removes [dir] and its parents while they are empty, stopping at (and keeping) [stopAt]. */
+    /**
+     * Removes [dir] and its parents while they are empty, stopping at (and keeping) [stopAt].
+     * A folder holding only Synology's thumbnail folder `@eaDir` counts as empty; that `@eaDir` is removed with it.
+     */
     fun removeEmptyDirs(remote: RemoteFs, dir: String, stopAt: String) {
         val root = stopAt.trimEnd('/')
         var current = dir.trimEnd('/')
         while (current.startsWith("$root/") && current != root) {
             val entry = remote.stat(current) ?: break
-            if (!entry.isDirectory || remote.list(current).isNotEmpty()) break
+            if (!entry.isDirectory) break
+            val children = remote.list(current)
+            if (children.any { !(it.isDirectory && it.name == SYNOLOGY_THUMBNAILS) }) break
+            children.forEach { deleteTree(remote, it.path) }
             remote.delete(current)
             current = RemotePaths.parent(current)
         }
+    }
+
+    private fun deleteTree(remote: RemoteFs, path: String) {
+        remote.list(path).forEach { if (it.isDirectory) deleteTree(remote, it.path) else remote.delete(it.path) }
+        remote.delete(path)
+    }
+
+    private companion object {
+        const val SYNOLOGY_THUMBNAILS = "@eaDir"
     }
 }

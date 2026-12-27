@@ -60,6 +60,23 @@ class RelocatorTest {
     }
 
     @Test
+    fun `a folder with only Synology thumbnails counts as empty`() {
+        nas.put("/b/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(1))
+        nas.connect().use { relocator.removeEmptyDirs(it, "/b/2026/12", "/b") }
+        assertTrue(nas.files.isEmpty())
+        assertFalse("/b/2026" in nas.dirs)
+        assertTrue("/b" in nas.dirs)
+    }
+
+    @Test
+    fun `regression - a folder with real files next to thumbnails is kept`() {
+        nas.put("/b/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(1))
+        nas.put("/b/2026/12/b.jpg", byteArrayOf(2))
+        nas.connect().use { relocator.removeEmptyDirs(it, "/b/2026/12", "/b") }
+        assertEquals(2, nas.files.size)
+    }
+
+    @Test
     fun `does not remove folders outside the base`() {
         nas.connect().use { it.mkdirs("/other/empty") }
         nas.connect().use { relocator.removeEmptyDirs(it, "/other/empty", "/b") }
