@@ -1,5 +1,7 @@
 package io.github.dewitweb.nasbackup.core.media
 
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -34,5 +36,19 @@ class NasDeleterTest {
         nas.put("/p/2026/12/a.jpg", byteArrayOf(1))
         assertThrows(IllegalArgumentException::class.java) { nas.connect().use { NasDeleter().delete(it, "/p/2026/12") } }
         assertTrue("/p/2026/12/a.jpg" in nas.files)
+    }
+
+    @Test
+    fun `regression - a thumbnail folder that cannot be deleted does not fail the delete`() {
+        nas.put("/p/2026/12/a.jpg", byteArrayOf(1))
+        nas.put("/p/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
+        val deleted = nas.connect().use { base ->
+            val noEaDirAccess = object : RemoteFs by base {
+                override fun delete(path: String) = if ("@eaDir" in path) throw RemoteFsException("permission denied") else base.delete(path)
+            }
+            NasDeleter().delete(noEaDirAccess, "/p/2026/12/a.jpg")
+        }
+        assertTrue(deleted)
+        assertFalse("/p/2026/12/a.jpg" in nas.files)
     }
 }

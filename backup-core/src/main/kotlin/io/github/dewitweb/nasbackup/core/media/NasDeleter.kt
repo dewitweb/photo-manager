@@ -2,6 +2,7 @@ package io.github.dewitweb.nasbackup.core.media
 
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import java.io.IOException
 
 /**
  * Deletes one photo/video on the NAS at the user's explicit request, together with the thumbnails Synology Photos
@@ -14,7 +15,11 @@ class NasDeleter {
         require(entry == null || !entry.isDirectory) { "Not a file: $path" }
         if (entry != null) remote.delete(path)
         val thumbnails = RemotePaths.join(RemotePaths.parent(path), "@eaDir", path.substringAfterLast('/'))
-        if (remote.stat(thumbnails)?.isDirectory == true) deleteTree(remote, thumbnails)
+        // Best effort: `@eaDir` is owned by Synology and may not be writable; the file itself is already gone.
+        try {
+            if (remote.stat(thumbnails)?.isDirectory == true) deleteTree(remote, thumbnails)
+        } catch (_: IOException) {
+        }
         return entry != null
     }
 
