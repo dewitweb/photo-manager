@@ -55,15 +55,30 @@ fun NasGalleryScreen(
     onToggleLock: (NasMedia) -> Unit = {},
     onViewChange: (continuous: Boolean) -> Unit = {},
     onToggleSort: () -> Unit = {},
+    onStartSelection: (NasMedia) -> Unit = {},
+    onToggleSelected: (NasMedia) -> Unit = {},
+    onShareSelected: () -> Unit = {},
+    onCancelSelection: () -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
+    BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
+    val tiles = NasTileActions(
+        selection = state.selection,
+        onOpen = { media -> if (state.selection.active) onToggleSelected(media) else onOpen(media) },
+        onToggleLock = onToggleLock,
+        onSelect = onStartSelection,
+    )
     Column(modifier.fillMaxSize()) {
-        ViewModeBar(
-            byFolder = !state.continuous,
-            onChange = { byFolder -> onViewChange(!byFolder) },
-            folderSortDescending = state.folderSortDescending,
-            onToggleSort = onToggleSort,
-        )
+        if (state.selection.active) {
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection)
+        } else {
+            ViewModeBar(
+                byFolder = !state.continuous,
+                onChange = { byFolder -> onViewChange(!byFolder) },
+                folderSortDescending = state.folderSortDescending,
+                onToggleSort = onToggleSort,
+            )
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.canGoUp) {
                 IconButton(onClick = onUp, modifier = Modifier.testTag("nasUp")) {
@@ -79,7 +94,7 @@ fun NasGalleryScreen(
         }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, onOpen, onLoadMore, onRetry, onOpenSettings, onToggleLock)
+            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, tiles, onLoadMore, onRetry, onOpenSettings)
             state.error != null -> NasErrorMessage(state.error, onRetry, onOpenSettings)
             state.continuous -> Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
@@ -93,7 +108,7 @@ fun NasGalleryScreen(
                 items(state.folder.folders, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { folder ->
                     NasFolderRow(folder.name) { onOpenFolder(folder.path) }
                 }
-                items(state.folder.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
+                items(state.folder.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, tiles) }
             }
         }
     }
@@ -102,11 +117,10 @@ fun NasGalleryScreen(
 @Composable
 private fun ContinuousGrid(
     state: NasGalleryState,
-    onOpen: (NasMedia) -> Unit,
+    tiles: NasTileActions,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
-    onToggleLock: (NasMedia) -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(96.dp),
@@ -122,7 +136,7 @@ private fun ContinuousGrid(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             }
-            items(section.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
+            items(section.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, tiles) }
         }
         when {
             state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { NasErrorMessage(state.error, onRetry, onOpenSettings) }
@@ -137,17 +151,27 @@ private fun ContinuousGrid(
 }
 
 @Composable
-private fun MediaTile(media: NasMedia, locked: Boolean, onOpen: (NasMedia) -> Unit, onToggleLock: (NasMedia) -> Unit) {
+private fun MediaTile(media: NasMedia, locked: Boolean, tiles: NasTileActions) {
     LockMenuBox(
         locked = locked,
-        onToggleLock = { onToggleLock(media) },
-        onClick = { onOpen(media) },
+        onToggleLock = { tiles.onToggleLock(media) },
+        onClick = { tiles.onOpen(media) },
+        onSelect = { tiles.onSelect(media) },
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("nasTile:${media.name}"),
     ) {
         NasMediaThumbnail(media)
         if (locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+        if (tiles.selection.active) SelectionMark(media.path in tiles.selection.keys)
     }
 }
+
+/** What a tile does on tap and in its long-press menu; a tap toggles the item while selecting. */
+private class NasTileActions(
+    val selection: Selection,
+    val onOpen: (NasMedia) -> Unit,
+    val onToggleLock: (NasMedia) -> Unit,
+    val onSelect: (NasMedia) -> Unit,
+)
 
 /** Thumbnail of a NAS photo/video filling its parent, with a play icon on videos. */
 @Composable

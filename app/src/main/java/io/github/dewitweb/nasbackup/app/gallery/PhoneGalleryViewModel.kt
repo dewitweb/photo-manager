@@ -53,6 +53,8 @@ data class PhoneGalleryState(
     val folderSortDescending: Boolean = false,
     /** The folder opened in folder view, or null for the folder list. */
     val openFolder: String? = null,
+    /** Items picked for sharing, by key. */
+    val selection: Selection = Selection(),
 ) {
     /** All items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
@@ -67,6 +69,8 @@ data class PhoneGalleryState(
 
     /** What the viewer swipes through: the open folder, or everything. */
     val shownItems: List<PhoneItem> get() = openFolder?.let { open -> folders.firstOrNull { it.name == open }?.items.orEmpty() } ?: items
+
+    val selectedItems: List<PhoneItem> get() = items.filter { it.key in selection.keys }
 
     companion object {
         const val OTHER_FOLDER = ""
@@ -96,6 +100,7 @@ class PhoneGalleryViewModel(
     }
     private val openFolder = MutableStateFlow<String?>(null)
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
+    private val selection = MutableStateFlow(Selection())
 
     val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { scanned, keyStatuses, locked, (folders, descending), open ->
         when (scanned) {
@@ -109,7 +114,8 @@ class PhoneGalleryViewModel(
                 openFolder = open.takeIf { folders },
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
+    }.combine(selection) { s, picked -> s.copy(selection = picked.within(s.items.mapTo(HashSet()) { it.key })) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
     init {
         refresh()
@@ -136,6 +142,7 @@ class PhoneGalleryViewModel(
     /** Switches between timeline and folder view; the choice is remembered. */
     fun showByFolder(byFolder: Boolean) {
         openFolder.value = null
+        clearSelection()
         viewModelScope.launch { setByFolder(byFolder) }
     }
 
@@ -147,10 +154,26 @@ class PhoneGalleryViewModel(
 
     fun openFolder(name: String) {
         openFolder.value = name
+        clearSelection()
     }
 
     fun closeFolder() {
         openFolder.value = null
+        clearSelection()
+    }
+
+    /** Starts select mode with [key] picked. */
+    fun startSelection(key: String) {
+        selection.update { it.start(key) }
+    }
+
+    fun toggleSelected(key: String) {
+        selection.update { it.toggle(key) }
+    }
+
+    /** Leaves select mode. */
+    fun clearSelection() {
+        selection.value = Selection()
     }
 
     fun toggleLock(item: PhoneItem) {

@@ -172,4 +172,28 @@ class NasGalleryViewModelTest {
         deleted.emit("/photo/Phone/Camera/2026/12/b.jpg")
         assertTrue(vm.state.value.sections.isEmpty())
     }
+
+    @Test
+    fun `select mode picks NAS media and ends on cancel or navigation`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/b.mp4", byteArrayOf(1))
+        nas.put("/photo/Phone/Camera/c.jpg", byteArrayOf(1))
+        val vm = vm()
+
+        vm.startSelection("/photo/Phone/a.jpg")
+        vm.toggleSelected("/photo/Phone/b.mp4")
+        assertEquals(setOf("a.jpg", "b.mp4"), vm.state.value.selectedMedia.map { it.name }.toSet())
+        vm.toggleSelected("/photo/Phone/a.jpg")
+        assertEquals(listOf("b.mp4"), vm.state.value.selectedMedia.map { it.name })
+
+        hidden.value = setOf("/photo/Phone/b.mp4")
+        assertEquals(0, vm.state.value.selection.count)
+        hidden.value = emptySet()
+
+        vm.clearSelection()
+        assertFalse(vm.state.value.selection.active)
+        vm.startSelection("/photo/Phone/a.jpg")
+        vm.open("/photo/Phone/Camera")
+        assertFalse(vm.state.value.selection.active)
+    }
 }

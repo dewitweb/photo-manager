@@ -172,4 +172,29 @@ class PhoneGalleryViewModelTest {
         trashed.emit(setOf("media:1"))
         assertEquals(listOf("media:2"), vm.state.value.items.map { it.key })
     }
+
+    @Test
+    fun `select mode picks and unpicks items, drops deleted ones and ends on cancel or folder change`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.mp4", "2026-11-04T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        vm.toggleSelected("media:1")
+        assertEquals(false, vm.state.value.selection.active)
+        vm.startSelection("media:1")
+        vm.toggleSelected("media:2")
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.selectedItems.map { it.key })
+        vm.toggleSelected("media:1")
+        assertEquals(listOf("media:2"), vm.state.value.selectedItems.map { it.key })
+
+        hidden.value = setOf("media:2")
+        assertEquals(0, vm.state.value.selection.count)
+        assertTrue(vm.state.value.selection.active)
+
+        vm.clearSelection()
+        assertEquals(false, vm.state.value.selection.active)
+        vm.startSelection("media:1")
+        vm.openFolder("Camera")
+        assertEquals(false, vm.state.value.selection.active)
+    }
 }

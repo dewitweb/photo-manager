@@ -41,6 +41,8 @@ data class NasGalleryState(
     val locked: Set<String> = emptySet(),
     /** The folder list is shown Z-A instead of 0-9, a-z. */
     val folderSortDescending: Boolean = false,
+    /** Media picked for sharing, by path. */
+    val selection: Selection = Selection(),
 ) {
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
@@ -49,6 +51,8 @@ data class NasGalleryState(
 
     /** All media currently shown, in display order (for the viewer). */
     val media: List<NasMedia> get() = if (continuous) sections.flatMap { it.media } else folder?.media.orEmpty()
+
+    val selectedMedia: List<NasMedia> get() = media.filter { it.path in selection.keys }
 
     /** Header of a section in the continuous list, e.g. `Camera / 2026 / 12`. */
     fun sectionTitle(section: NasFolder): String = relative(section.path).replace("/", " / ")
@@ -89,7 +93,10 @@ class NasGalleryViewModel(
     deleted: Flow<String> = emptyFlow(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
-    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending) { s, h, descending -> s.without(h).sortedFolders(descending) }
+    private val selection = MutableStateFlow(Selection())
+    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection) { s, h, descending, picked ->
+        s.without(h).sortedFolders(descending).let { shown -> shown.copy(selection = picked.within(shown.media.mapTo(HashSet()) { it.path })) }
+    }
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
     private var walker: NasTreeWalker? = null
@@ -120,8 +127,23 @@ class NasGalleryViewModel(
         viewModelScope.launch { setFolderSortDescending(descending) }
     }
 
+    /** Starts select mode with [path] picked. */
+    fun startSelection(path: String) {
+        selection.update { it.start(path) }
+    }
+
+    fun toggleSelected(path: String) {
+        selection.update { it.toggle(path) }
+    }
+
+    /** Leaves select mode. */
+    fun clearSelection() {
+        selection.value = Selection()
+    }
+
     /** Starts again at the photo folder, e.g. after the settings changed. */
     fun reload() {
+        clearSelection()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val root = rootDir()?.takeIf { it.isNotBlank() }?.let(RemotePaths::normalizeBaseDir)
@@ -170,6 +192,7 @@ class NasGalleryViewModel(
 
     private fun navigate(path: String) {
         if (_state.value.root == null || _state.value.continuous) return
+        clearSelection()
         loadJob?.cancel()
         loadJob = viewModelScope.launch { load(_state.value.root!!, path) }
     }

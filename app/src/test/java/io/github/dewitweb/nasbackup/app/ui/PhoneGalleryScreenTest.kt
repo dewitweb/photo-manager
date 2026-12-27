@@ -15,6 +15,10 @@ import io.github.dewitweb.nasbackup.app.gallery.MonthGroup
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryState
 import io.github.dewitweb.nasbackup.app.gallery.PhoneItem
+import io.github.dewitweb.nasbackup.app.gallery.Selection
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.dewitweb.nasbackup.app.gallery.monthTitle
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import org.junit.Assert.assertEquals
@@ -106,5 +110,36 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithContentDescription("Mappen sorteren: 0-9, a-z").assertIsDisplayed()
         compose.onNodeWithTag("folderSort").performClick()
         assertEquals(listOf("sort"), opened)
+    }
+
+    @Test
+    fun select_from_the_long_press_menu_then_taps_toggle_and_the_bar_shares_or_cancels() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE),
+            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.DONE),
+        )
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+        compose.setContent {
+            PhoneGalleryScreen(
+                state, true, onRequestPermission = {}, onOpen = { opened += it.key },
+                onStartSelection = { state = state.copy(selection = state.selection.start(it.key)) },
+                onToggleSelected = { state = state.copy(selection = state.selection.toggle(it.key)) },
+                onShareSelected = { opened += "share:" + state.selectedItems.joinToString { it.key } },
+                onCancelSelection = { state = state.copy(selection = Selection()) },
+            )
+        }
+
+        compose.onNodeWithTag("tile:media:1").performTouchInput { longClick() }
+        compose.onNodeWithText("Selecteren").performClick()
+        compose.onNodeWithText("1 geselecteerd").assertIsDisplayed()
+        compose.onNodeWithTag("tile:media:2").performClick()
+        compose.onNodeWithText("2 geselecteerd").assertIsDisplayed()
+        compose.onNodeWithTag("selectionShare").performClick()
+        assertEquals(listOf("share:media:1, media:2"), opened)
+
+        compose.onNodeWithTag("selectionCancel").performClick()
+        compose.onNodeWithTag("selectionBar").assertDoesNotExist()
+        compose.onNodeWithTag("tile:media:2").performClick()
+        assertEquals(listOf("share:media:1, media:2", "media:2"), opened)
     }
 }
