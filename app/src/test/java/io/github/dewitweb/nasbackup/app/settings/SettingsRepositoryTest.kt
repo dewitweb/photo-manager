@@ -35,6 +35,7 @@ class SettingsRepositoryTest {
         password = "hunter2",
         hostKeyFingerprint = "SHA256:abc",
         photoBaseDir = "/photo/Telefoon",
+        photoFolderPerApp = false,
         folderBaseDir = "/homes/wouter/Telefoon",
         wifiOnly = false,
         chargingOnly = true,

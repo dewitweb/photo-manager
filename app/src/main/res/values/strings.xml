@@ -44,6 +44,7 @@
     <string name="settings_targets">Waar op de NAS</string>
     <string name="settings_photo_dir">Map voor foto\'s en video\'s</string>
     <string name="settings_photo_dir_help">Bijv. /photo/Telefoon. Bestanden komen in submappen jaar/maand.</string>
+    <string name="settings_photo_folder_per_app">Map per app (Camera, WhatsApp, …) vóór jaar/maand; al geüploade bestanden worden verplaatst</string>
     <string name="settings_folder_dir">Map voor gekozen mappen</string>
     <string name="settings_folder_dir_help">Bijv. /homes/jouwnaam/Telefoon. Elke gekozen map krijgt hier een eigen submap.</string>
     <string name="settings_folders">Extra mappen</string>

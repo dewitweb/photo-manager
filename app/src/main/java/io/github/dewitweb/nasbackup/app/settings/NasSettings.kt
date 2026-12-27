@@ -48,6 +48,8 @@ data class NasSettings(
     /** Pinned SSH host key fingerprint, confirmed by the user on first connection. */
     val hostKeyFingerprint: String? = null,
     val photoBaseDir: String = "",
+    /** Group photos/videos as `<photoBaseDir>/<app folder>/yyyy/MM` instead of `<photoBaseDir>/yyyy/MM`. */
+    val photoFolderPerApp: Boolean = true,
     val folderBaseDir: String = "",
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
@@ -83,7 +85,7 @@ data class NasSettings(
 
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
-            "photoBaseDir=$photoBaseDir, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
+            "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
             "includeVideos=$includeVideos, folders=$folders)"
 
     private companion object {

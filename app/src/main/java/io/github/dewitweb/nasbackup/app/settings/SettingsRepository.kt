@@ -29,6 +29,7 @@ class SettingsRepository(
             if (settings.password.isEmpty()) p.remove(PASSWORD) else p[PASSWORD] = cipher.encrypt(settings.password)
             settings.hostKeyFingerprint?.let { p[HOST_KEY] = it } ?: p.remove(HOST_KEY)
             p[PHOTO_DIR] = settings.photoBaseDir.trim()
+            p[PHOTO_FOLDER_PER_APP] = settings.photoFolderPerApp
             p[FOLDER_DIR] = settings.folderBaseDir.trim()
             p[WIFI_ONLY] = settings.wifiOnly
             p[CHARGING_ONLY] = settings.chargingOnly
@@ -47,6 +48,7 @@ class SettingsRepository(
             password = p[PASSWORD]?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty(),
             hostKeyFingerprint = p[HOST_KEY],
             photoBaseDir = p[PHOTO_DIR] ?: defaults.photoBaseDir,
+            photoFolderPerApp = p[PHOTO_FOLDER_PER_APP] ?: defaults.photoFolderPerApp,
             folderBaseDir = p[FOLDER_DIR] ?: defaults.folderBaseDir,
             wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
@@ -64,6 +66,7 @@ class SettingsRepository(
         val PASSWORD = stringPreferencesKey("password_encrypted")
         val HOST_KEY = stringPreferencesKey("host_key_fingerprint")
         val PHOTO_DIR = stringPreferencesKey("photo_base_dir")
+        val PHOTO_FOLDER_PER_APP = booleanPreferencesKey("photo_folder_per_app")
         val FOLDER_DIR = stringPreferencesKey("folder_base_dir")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only")

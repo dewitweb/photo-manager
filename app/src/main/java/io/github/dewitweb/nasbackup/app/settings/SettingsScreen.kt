@@ -95,6 +95,9 @@ fun SettingsScreen(
             enabled = state.loaded,
             modifier = Modifier.fillMaxWidth().testTag("photoDir"),
         )
+        Toggle(stringResource(R.string.settings_photo_folder_per_app), form.photoFolderPerApp) { v ->
+            onEdit { it.copy(photoFolderPerApp = v) }
+        }
         OutlinedTextField(
             value = form.folderBaseDir,
             onValueChange = { v -> onEdit { it.copy(folderBaseDir = v) } },
