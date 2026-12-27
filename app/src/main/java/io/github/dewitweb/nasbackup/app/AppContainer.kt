@@ -3,7 +3,7 @@ package io.github.dewitweb.nasbackup.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
@@ -35,7 +35,7 @@ class AppContainer(private val context: Context) {
             dao = database.files(),
             index = RoomUploadIndex(database.contentIndex()),
             scanMedia = { includeVideos -> MediaStoreScanner(resolver).scan(includeVideos) },
-            scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, Uri.parse(folder.treeUri))) },
+            scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, folder.treeUri.toUri())) },
             openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
             connector = { configs -> FallbackConnector(configs)::connect },
         )

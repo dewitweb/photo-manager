@@ -1,7 +1,7 @@
 package io.github.dewitweb.nasbackup.app.source
 
 import android.content.ContentResolver
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.MediaStore
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.core.backup.LocalFile
@@ -25,7 +25,7 @@ class ContentLocalFile(
     override val relativePath: String get() = entity.relativePath
 
     override fun open(): InputStream {
-        val uri = Uri.parse(entity.uri)
+        val uri = entity.uri.toUri()
         val target = if (requireOriginal && uri.authority == MediaStore.AUTHORITY) MediaStore.setRequireOriginal(uri) else uri
         return resolver.openInputStream(target) ?: throw FileNotFoundException("Cannot open ${entity.uri}")
     }
