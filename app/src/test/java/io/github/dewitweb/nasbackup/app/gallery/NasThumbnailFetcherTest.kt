@@ -39,4 +39,18 @@ class NasThumbnailFetcherTest {
         assertArrayEquals(byteArrayOf(9, 8), java.io.File(second.source.file().toString()).readBytes())
         assertEquals(1, nas.connects)
     }
+
+    @Test
+    fun `downloads a full NAS photo once for the viewer`() = runTest {
+        nas.put("/p/a.jpg", byteArrayOf(1, 2, 3))
+        val provider = NasSessionProvider({ settings }, backgroundScope, { { nas.connect() } }, StandardTestDispatcher(testScheduler))
+        val cache = ThumbnailCache(tmp.newFolder())
+        val image = NasImage("/p/a.jpg", 3, 0)
+
+        val first = NasImageFetcher(provider, cache, image).fetch() as SourceFetchResult
+        assertArrayEquals(byteArrayOf(1, 2, 3), java.io.File(first.source.file().toString()).readBytes())
+        nas.files.clear()
+        val second = NasImageFetcher(provider, cache, image).fetch() as SourceFetchResult
+        assertArrayEquals(byteArrayOf(1, 2, 3), java.io.File(second.source.file().toString()).readBytes())
+    }
 }

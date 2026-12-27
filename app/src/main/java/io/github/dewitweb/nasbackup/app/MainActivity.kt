@@ -39,10 +39,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
+import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
+import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
@@ -68,6 +71,7 @@ class MainActivity : ComponentActivity() {
         val scheduler = remember { BackupScheduler(this) }
         var tab by rememberSaveable { mutableIntStateOf(TAB_STATUS) }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
+        var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
         val phoneVm: PhoneGalleryViewModel = viewModel(
             factory = viewModelFactory {
                 initializer {
@@ -162,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     state = phoneVm.state.collectAsStateWithLifecycle().value,
                     hasMediaPermission = hasMediaPermission,
                     onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
-                    onOpen = {},
+                    onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
                     modifier = Modifier.padding(padding),
                 )
                 TAB_NAS -> NasGalleryScreen(
@@ -171,7 +175,7 @@ class MainActivity : ComponentActivity() {
                     onUp = nasVm::up,
                     onRetry = nasVm::retry,
                     onOpenSettings = { tab = TAB_SETTINGS },
-                    onOpen = {},
+                    onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
                     modifier = Modifier.padding(padding),
                 )
                 TAB_STATUS -> StatusScreen(
@@ -197,6 +201,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        viewer?.let { request -> MediaViewer(request, onClose = { viewer = null }) }
     }
 
     /** Keeps read access to the chosen folder across reboots and derives its name for the NAS. */

@@ -57,5 +57,8 @@ class AppContainer(private val context: Context) {
 
     val thumbnailCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-thumbnails")) }
 
+    /** Full-size NAS photos opened in the viewer. */
+    val imageCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024) }
+
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 }
