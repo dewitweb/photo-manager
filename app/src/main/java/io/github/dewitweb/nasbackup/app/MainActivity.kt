@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -38,6 +39,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
@@ -47,6 +50,7 @@ import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -74,6 +78,16 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+        val nasVm: NasGalleryViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer {
+                    NasGalleryViewModel(
+                        rootDir = { container.settings.current().photoBaseDir },
+                        browse = { path -> container.nasSessions.use { NasBrowser().list(it, path) } },
+                    )
+                }
+            },
+        )
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             hasMediaPermission = hasMediaPermission()
             if (hasMediaPermission) phoneVm.refresh()
@@ -85,7 +99,10 @@ class MainActivity : ComponentActivity() {
                     SettingsViewModel(
                         repository = container.settings,
                         testConnection = ConnectionTester()::test,
-                        onSaved = scheduler::schedulePeriodic,
+                        onSaved = { saved ->
+                            scheduler.schedulePeriodic(saved)
+                            nasVm.reload()
+                        },
                     )
                 }
             },
@@ -120,6 +137,12 @@ class MainActivity : ComponentActivity() {
                         label = { Text(stringResource(R.string.tab_phone)) },
                     )
                     NavigationBarItem(
+                        selected = tab == TAB_NAS,
+                        onClick = { tab = TAB_NAS },
+                        icon = { Icon(Icons.Default.Storage, null) },
+                        label = { Text(stringResource(R.string.tab_nas)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == TAB_STATUS,
                         onClick = { tab = TAB_STATUS },
                         icon = { Icon(Icons.Default.CloudUpload, null) },
@@ -139,6 +162,15 @@ class MainActivity : ComponentActivity() {
                     state = phoneVm.state.collectAsStateWithLifecycle().value,
                     hasMediaPermission = hasMediaPermission,
                     onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
+                    onOpen = {},
+                    modifier = Modifier.padding(padding),
+                )
+                TAB_NAS -> NasGalleryScreen(
+                    state = nasVm.state.collectAsStateWithLifecycle().value,
+                    onOpenFolder = nasVm::open,
+                    onUp = nasVm::up,
+                    onRetry = nasVm::retry,
+                    onOpenSettings = { tab = TAB_SETTINGS },
                     onOpen = {},
                     modifier = Modifier.padding(padding),
                 )
@@ -196,8 +228,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAB_PHONE = 0
-        private const val TAB_STATUS = 1
-        private const val TAB_SETTINGS = 2
+        private const val TAB_NAS = 1
+        private const val TAB_STATUS = 2
+        private const val TAB_SETTINGS = 3
 
         /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
         fun folderName(treeDocumentId: String): String =

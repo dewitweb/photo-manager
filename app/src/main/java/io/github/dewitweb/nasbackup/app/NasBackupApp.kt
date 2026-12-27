@@ -6,6 +6,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
 import io.github.dewitweb.nasbackup.app.gallery.LocalThumbnailFetcher
+import io.github.dewitweb.nasbackup.app.gallery.NasThumbnailFetcher
 
 class NasBackupApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
@@ -20,6 +21,9 @@ class NasBackupApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(LocalThumbnailFetcher.Factory(contentResolver)) }
+            .components {
+                add(LocalThumbnailFetcher.Factory(contentResolver))
+                add(NasThumbnailFetcher.Factory(container.nasSessions, container.thumbnailCache))
+            }
             .build()
 }

@@ -18,11 +18,17 @@
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
 
     <string name="tab_phone">Telefoon</string>
+    <string name="tab_nas">NAS</string>
     <string name="tab_status">Status</string>
     <string name="tab_settings">Instellingen</string>
 
     <!-- Status -->
     <string name="gallery_phone_empty">Geen foto\'s of video\'s gevonden op de telefoon.</string>
+    <string name="gallery_nas_empty">Deze map is leeg.</string>
+    <string name="gallery_nas_unreachable">De NAS is niet bereikbaar.</string>
+    <string name="gallery_nas_retry">Opnieuw proberen</string>
+    <string name="gallery_nas_up">Terug</string>
+    <string name="gallery_nas_refresh">Vernieuwen</string>
     <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>

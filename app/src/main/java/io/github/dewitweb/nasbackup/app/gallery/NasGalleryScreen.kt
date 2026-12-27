@@ -1,0 +1,128 @@
+package io.github.dewitweb.nasbackup.app.gallery
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.NasMedia
+
+@Composable
+fun NasGalleryScreen(
+    state: NasGalleryState,
+    onOpenFolder: (String) -> Unit,
+    onUp: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpen: (NasMedia) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(enabled = state.canGoUp, onBack = onUp)
+    Column(modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.canGoUp) {
+                IconButton(onClick = onUp, modifier = Modifier.testTag("nasUp")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.gallery_nas_up))
+                }
+            }
+            Text(
+                state.title.ifEmpty { stringResource(R.string.tab_nas) },
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp),
+            )
+            IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, stringResource(R.string.gallery_nas_refresh)) }
+        }
+        when {
+            state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            state.error != null -> ErrorMessage(state.error, onRetry, onOpenSettings)
+            state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
+                Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
+            state.folder != null -> LazyVerticalGrid(
+                columns = GridCells.Adaptive(96.dp),
+                modifier = Modifier.fillMaxSize().testTag("nasGrid"),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(state.folder.folders, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { folder ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpenFolder(folder.path) }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Icon(Icons.Default.Folder, null)
+                        Text(folder.name)
+                    }
+                }
+                items(state.folder.media, key = { it.path }) { media -> MediaTile(media, onOpen) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaTile(media: NasMedia, onOpen: (NasMedia) -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable { onOpen(media) }.testTag("nasTile:${media.name}")) {
+        AsyncImage(
+            model = NasThumbnail(media.path, media.entry.size, media.entry.modifiedAt?.toEpochMilli() ?: 0, media.kind),
+            contentDescription = media.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        if (media.kind == MediaKind.VIDEO) {
+            Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun ErrorMessage(error: NasError, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (error) {
+            NasError.NOT_CONFIGURED -> {
+                Text(stringResource(R.string.status_not_configured))
+                Button(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+            }
+            NasError.NEEDS_USER -> {
+                Text(stringResource(R.string.status_verify_needs_user))
+                Button(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+            }
+            NasError.UNREACHABLE -> {
+                Text(stringResource(R.string.gallery_nas_unreachable))
+                Button(onClick = onRetry, modifier = Modifier.testTag("nasRetry")) { Text(stringResource(R.string.gallery_nas_retry)) }
+            }
+        }
+    }
+}

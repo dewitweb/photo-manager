@@ -8,6 +8,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
+import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
@@ -17,6 +19,10 @@ import io.github.dewitweb.nasbackup.app.source.FolderScanner
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.SafDocNode
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import java.io.File
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
 
@@ -41,6 +47,15 @@ class AppContainer(private val context: Context) {
             connector = { configs -> FallbackConnector(configs)::connect },
         )
     }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Shared NAS connection for the gallery (browsing and thumbnails). */
+    val nasSessions: NasSessionProvider by lazy {
+        NasSessionProvider({ settings.current() }, appScope, connector = { configs -> FallbackConnector(configs)::connect })
+    }
+
+    val thumbnailCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-thumbnails")) }
 
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 }
