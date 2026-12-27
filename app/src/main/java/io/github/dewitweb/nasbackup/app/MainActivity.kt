@@ -55,7 +55,7 @@ import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
-import io.github.dewitweb.nasbackup.app.share.ShareController
+import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
@@ -110,13 +110,16 @@ class MainActivity : ComponentActivity() {
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val shareFailedText = stringResource(R.string.share_failed)
-        val share = remember {
-            ShareController(
-                container.sharer,
-                scope,
-                start = { startActivity(it) },
-                onFailed = { scope.launch { snackbar.showSnackbar(shareFailedText) } },
-            )
+        val share = container.shares
+        LaunchedEffect(Unit) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                share.events.collect { event ->
+                    when (event) {
+                        is ShareEvent.Ready -> startActivity(event.chooser)
+                        ShareEvent.Failed -> scope.launch { snackbar.showSnackbar(shareFailedText) }
+                    }
+                }
+            }
         }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }

@@ -52,6 +52,7 @@ import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.SafDocNode
 import io.github.dewitweb.nasbackup.app.share.NasShareDownloader
 import io.github.dewitweb.nasbackup.app.share.ShareCache
+import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -124,6 +125,9 @@ class AppContainer(private val context: Context) {
     val sharer: Sharer by lazy {
         Sharer(context, NasShareDownloader(shareCache, nasSessions, connectVideo = ::connectNas, cachedPhoto = nasImages::cached))
     }
+
+    /** Shares outlive the activity, so a NAS download is not lost when the screen rotates. */
+    val shares: ShareController by lazy { ShareController(sharer, appScope) }
 
     /** Removes shared copies older than a day. */
     fun cleanupShares() {

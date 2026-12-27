@@ -27,9 +27,12 @@ import io.github.dewitweb.nasbackup.core.media.NasMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /** Builds share intents: phone items by their MediaStore URI, NAS files as temporary copies behind the FileProvider. */
@@ -50,22 +53,32 @@ class Sharer(private val context: Context, private val downloader: NasShareDownl
     }
 }
 
+/** What the activity must do for a share: open the share sheet with [Ready.chooser], or report a failed download. */
+sealed interface ShareEvent {
+    data class Ready(val chooser: Intent) : ShareEvent
+    data object Failed : ShareEvent
+}
+
 /**
- * Starts shares from the gallery and the viewer. NAS files are downloaded first; [progress] is set meanwhile and
- * [cancel] stops the download. [start] opens the share sheet, [onFailed] reports a failed download.
+ * Starts shares from the gallery and the viewer. It lives in the app [scope], so a NAS download continues when the
+ * activity is recreated (rotation, dark mode). [progress] is set while downloading and [cancel] stops it. Each
+ * [events] item is delivered once, to the activity that collects it while started.
  */
 class ShareController(
-    private val sharer: Sharer,
+    private val phoneIntent: (List<PhoneItem>) -> Intent,
+    private val nasIntent: suspend (List<NasMedia>, (ShareProgress) -> Unit) -> Intent,
     private val scope: CoroutineScope,
-    private val start: (Intent) -> Unit,
-    private val onFailed: () -> Unit,
 ) {
+    constructor(sharer: Sharer, scope: CoroutineScope) : this(sharer::phone, sharer::nas, scope)
+
     private val _progress = MutableStateFlow<ShareProgress?>(null)
     val progress: StateFlow<ShareProgress?> = _progress.asStateFlow()
+    private val _events = Channel<ShareEvent>(Channel.UNLIMITED)
+    val events: Flow<ShareEvent> = _events.receiveAsFlow()
     private var job: Job? = null
 
     fun sharePhone(items: List<PhoneItem>) {
-        if (items.isNotEmpty()) start(ShareIntents.chooser(sharer.phone(items)))
+        if (items.isNotEmpty()) _events.trySend(ShareEvent.Ready(ShareIntents.chooser(phoneIntent(items))))
     }
 
     fun shareNas(media: List<NasMedia>) {
@@ -73,12 +86,12 @@ class ShareController(
         _progress.value = ShareProgress(0, media.sumOf { it.entry.size })
         job = scope.launch {
             try {
-                val intent = sharer.nas(media) { _progress.value = it }
-                start(ShareIntents.chooser(intent))
+                val intent = nasIntent(media) { _progress.value = it }
+                _events.trySend(ShareEvent.Ready(ShareIntents.chooser(intent)))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                onFailed()
+                _events.trySend(ShareEvent.Failed)
             } finally {
                 _progress.value = null
             }
