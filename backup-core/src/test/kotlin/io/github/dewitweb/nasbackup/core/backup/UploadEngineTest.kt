@@ -112,6 +112,16 @@ class UploadEngineTest {
         }
 
         @Test
+        fun `regression - an already present photo keeps the capture date the index knows`() {
+            val known = TestFile("b.jpg", bytes(5000, seed = 3), capturedAt = Instant.parse("2027-01-05T10:00:00Z"))
+            nas.put("/photo/Phone/2020/01/b.jpg", known.data.copyOf())
+            index.record(Sha256.of(known.data), "/photo/Phone/2020/01/b.jpg", 5000, 7_000)
+
+            assertTrue(uploadPhoto(known) is UploadResult.AlreadyPresent)
+            assertEquals(7_000L, index.capturedAt(Sha256.of(known.data)))
+        }
+
+        @Test
         fun `regression - indexed path with different content of the same size is not trusted`() {
             val file = TestFile("a.jpg", bytes(5000, seed = 1))
             nas.put("/photo/Phone/2020/01/other.jpg", bytes(5000, seed = 2))

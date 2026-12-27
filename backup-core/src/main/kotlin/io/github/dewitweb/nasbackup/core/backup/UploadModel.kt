@@ -29,7 +29,7 @@ interface LocalFile {
 interface UploadIndex {
     fun findPath(sha256: String): String?
 
-    /** [capturedAt] (epoch millis) null keeps a capture date recorded earlier for the same content. */
+    /** [capturedAt] (epoch millis) is only used when no capture date is known yet for the same content; a known one is kept. */
     fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?)
 }
 
@@ -44,7 +44,7 @@ class InMemoryUploadIndex : UploadIndex {
 
     @Synchronized
     override fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?) {
-        entries[sha256] = remotePath to (capturedAt ?: entries[sha256]?.second)
+        entries[sha256] = remotePath to (entries[sha256]?.second ?: capturedAt)
     }
 }
 
