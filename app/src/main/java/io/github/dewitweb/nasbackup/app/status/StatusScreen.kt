@@ -1,0 +1,108 @@
+package io.github.dewitweb.nasbackup.app.status
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.dewitweb.nasbackup.app.R
+
+@Composable
+fun StatusScreen(
+    state: StatusUiState,
+    hasMediaPermission: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onBackupNow: () -> Unit,
+    onRetryFailed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!hasMediaPermission) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.status_permission_needed))
+                        Button(onClick = onRequestPermission, modifier = Modifier.testTag("grantPermission")) {
+                            Text(stringResource(R.string.status_grant_permission))
+                        }
+                    }
+                }
+            }
+        }
+        if (!state.configured) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.status_not_configured))
+                        Button(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+                    }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Count(stringResource(R.string.status_done), state.done, "countDone")
+                    Count(stringResource(R.string.status_pending), state.pending, "countPending")
+                    Count(stringResource(R.string.status_failed), state.failed, "countFailed")
+                }
+            }
+        }
+        state.running?.let { (done, total) ->
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.status_running, done, total), Modifier.testTag("running"))
+                    LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+        if (state.waiting) {
+            item { Text(stringResource(R.string.status_waiting), Modifier.testTag("waiting")) }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onBackupNow,
+                    enabled = state.configured && hasMediaPermission && state.running == null,
+                    modifier = Modifier.testTag("backupNow"),
+                ) { Text(stringResource(R.string.status_backup_now)) }
+                if (state.failed > 0) {
+                    OutlinedButton(onClick = onRetryFailed, enabled = state.configured, modifier = Modifier.testTag("retryFailed")) {
+                        Text(stringResource(R.string.status_retry_failed))
+                    }
+                }
+            }
+        }
+        if (state.failedFiles.isNotEmpty()) {
+            item { Text(stringResource(R.string.status_failed_files), style = MaterialTheme.typography.titleMedium) }
+            items(state.failedFiles, key = { it.key }) { file ->
+                Column {
+                    Text(file.relativePath)
+                    file.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Count(label: String, value: Int, tag: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.weight(1f))
+        Text(value.toString(), Modifier.testTag(tag), style = MaterialTheme.typography.titleMedium)
+    }
+}

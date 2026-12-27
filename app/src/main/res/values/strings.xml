@@ -1,10 +1,13 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="nl">
     <string name="app_name">NAS Backup</string>
 
     <string name="channel_progress">Backup-voortgang</string>
     <string name="channel_attention">Backup vraagt aandacht</string>
     <string name="backup_running">Backup naar NAS bezig</string>
-    <string name="backup_progress_count">%1$d van %2$d bestanden</string>
+    <plurals name="backup_progress_count">
+        <item quantity="one">%1$d van %2$d bestand</item>
+        <item quantity="other">%1$d van %2$d bestanden</item>
+    </plurals>
     <string name="backup_needs_attention">Backup vraagt aandacht</string>
 
     <string name="attention_wrong_password">De NAS weigert de gebruikersnaam of het wachtwoord. Controleer de instellingen.</string>
@@ -13,4 +16,63 @@
     <string name="attention_no_media_permission">De app heeft geen toegang tot foto\'s en video\'s. Geef toestemming in de app.</string>
     <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
+
+    <string name="tab_status">Status</string>
+    <string name="tab_settings">Instellingen</string>
+
+    <!-- Status -->
+    <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
+    <string name="status_go_to_settings">Naar instellingen</string>
+    <string name="status_done">Veilig op de NAS</string>
+    <string name="status_pending">Nog te back-uppen</string>
+    <string name="status_failed">Mislukt</string>
+    <string name="status_running">Bezig: %1$d van %2$d</string>
+    <string name="status_waiting">Wacht op wifi of opladen…</string>
+    <string name="status_backup_now">Nu back-uppen</string>
+    <string name="status_retry_failed">Mislukte opnieuw proberen</string>
+    <string name="status_failed_files">Mislukte bestanden</string>
+    <string name="status_permission_needed">Geef de app toegang tot je foto\'s en video\'s om ze te kunnen back-uppen.</string>
+    <string name="status_grant_permission">Toegang geven</string>
+
+    <!-- Settings -->
+    <string name="settings_connection">Verbinding</string>
+    <string name="settings_addresses">NAS-adressen</string>
+    <string name="settings_addresses_help">Eén per regel, in volgorde van proberen. Bijv. 192.168.1.10 en daarna je externe adres of VPN-adres (eventueel met :poort).</string>
+    <string name="settings_invalid_addresses">Ongeldig adres: %1$s</string>
+    <string name="settings_username">Gebruikersnaam</string>
+    <string name="settings_password">Wachtwoord</string>
+    <string name="settings_targets">Waar op de NAS</string>
+    <string name="settings_photo_dir">Map voor foto\'s en video\'s</string>
+    <string name="settings_photo_dir_help">Bijv. /photo/Telefoon. Bestanden komen in submappen jaar/maand.</string>
+    <string name="settings_folder_dir">Map voor gekozen mappen</string>
+    <string name="settings_folder_dir_help">Bijv. /homes/jouwnaam/Telefoon. Elke gekozen map krijgt hier een eigen submap.</string>
+    <string name="settings_folders">Extra mappen</string>
+    <string name="settings_add_folder">Map toevoegen</string>
+    <string name="settings_remove_folder">Verwijderen</string>
+    <string name="settings_when">Wanneer</string>
+    <string name="settings_wifi_only">Alleen via wifi</string>
+    <string name="settings_charging_only">Alleen tijdens opladen</string>
+    <string name="settings_include_videos">Video\'s meenemen</string>
+    <string name="settings_save">Opslaan</string>
+    <string name="settings_test">Verbinding testen</string>
+    <string name="settings_testing">Bezig met testen…</string>
+    <string name="settings_host_key">NAS-vingerafdruk: %1$s</string>
+
+    <string name="problem_no_address">Vul minstens één NAS-adres in.</string>
+    <string name="problem_no_username">Vul een gebruikersnaam in.</string>
+    <string name="problem_no_password">Vul een wachtwoord in.</string>
+    <string name="problem_invalid_photo_dir">Kies een geldige map voor foto\'s (begint met /).</string>
+    <string name="problem_invalid_folder_dir">Kies een geldige map voor de extra mappen (begint met /).</string>
+    <string name="problem_duplicate_folder_name">Twee extra mappen hebben dezelfde naam.</string>
+
+    <string name="test_ok">Verbonden via %1$s.</string>
+    <string name="test_unwritable">Kan niet schrijven in: %1$s. Controleer de rechten in DSM.</string>
+    <string name="test_wrong_password">Gebruikersnaam of wachtwoord klopt niet.</string>
+    <string name="test_unreachable">NAS niet bereikbaar:</string>
+    <string name="test_unknown_host_key_title">NAS bevestigen</string>
+    <string name="test_unknown_host_key">Eerste verbinding met %1$s. Controleer dat deze vingerafdruk overeenkomt met je NAS (DSM: Configuratiescherm → Terminal &amp; SNMP, of `ssh-keygen -lf` op de NAS):\n\n%2$s</string>
+    <string name="test_host_key_changed_title">Let op: andere NAS-sleutel</string>
+    <string name="test_host_key_changed">%1$s meldt zich met een andere sleutel dan eerder.\n\nEerder: %2$s\nNu: %3$s\n\nDit gebeurt na het opnieuw installeren van DSM, maar kan ook betekenen dat iemand het verkeer onderschept. Accepteer alleen als je zeker weet dat dit je eigen NAS is.</string>
+    <string name="test_accept_key">Dit is mijn NAS</string>
+    <string name="cancel">Annuleren</string>
 </resources>

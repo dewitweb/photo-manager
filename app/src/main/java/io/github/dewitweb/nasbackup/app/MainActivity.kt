@@ -1,30 +1,173 @@
 package io.github.dewitweb.nasbackup.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.work.WorkManager
+import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
+import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
+import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.status.StatusScreen
+import io.github.dewitweb.nasbackup.app.status.StatusViewModel
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as NasBackupApp).container
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            MaterialTheme {
-                Scaffold { padding ->
-                    Box(Modifier.fillMaxSize().padding(padding)) {
-                        Text(stringResource(R.string.app_name))
-                    }
+        setContent { MaterialTheme { App() } }
+    }
+
+    @Composable
+    private fun App() {
+        val scheduler = remember { BackupScheduler(this) }
+        var tab by rememberSaveable { mutableIntStateOf(TAB_STATUS) }
+        var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            hasMediaPermission = hasMediaPermission()
+        }
+
+        val settingsVm: SettingsViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer {
+                    SettingsViewModel(
+                        repository = container.settings,
+                        testConnection = ConnectionTester()::test,
+                        onSaved = scheduler::schedulePeriodic,
+                    )
                 }
+            },
+        )
+        val statusVm: StatusViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer {
+                    val dao = container.database.files()
+                    StatusViewModel(
+                        settings = container.settings.settings,
+                        counts = dao.statusCounts(),
+                        failedFiles = dao.failed(),
+                        workInfos = WorkManager.getInstance(this@MainActivity).getWorkInfosByTagFlow(BackupScheduler.TAG),
+                        startBackup = scheduler::runNow,
+                        retryFailed = dao::retryFailed,
+                    )
+                }
+            },
+        )
+        val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let { settingsVm.addFolder(takeFolder(it)) }
+        }
+
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = tab == TAB_STATUS,
+                        onClick = { tab = TAB_STATUS },
+                        icon = { Icon(Icons.Default.CloudUpload, null) },
+                        label = { Text(stringResource(R.string.tab_status)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == TAB_SETTINGS,
+                        onClick = { tab = TAB_SETTINGS },
+                        icon = { Icon(Icons.Default.Settings, null) },
+                        label = { Text(stringResource(R.string.tab_settings)) },
+                    )
+                }
+            },
+        ) { padding ->
+            when (tab) {
+                TAB_STATUS -> StatusScreen(
+                    state = statusVm.state.collectAsStateWithLifecycle().value,
+                    hasMediaPermission = hasMediaPermission,
+                    onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
+                    onOpenSettings = { tab = TAB_SETTINGS },
+                    onBackupNow = statusVm::backupNow,
+                    onRetryFailed = statusVm::retryFailedFiles,
+                    modifier = Modifier.padding(padding),
+                )
+                else -> SettingsScreen(
+                    state = settingsVm.state.collectAsStateWithLifecycle().value,
+                    onEdit = settingsVm::edit,
+                    onAddFolder = { folderPicker.launch(null) },
+                    onRemoveFolder = settingsVm::removeFolder,
+                    onSave = settingsVm::save,
+                    onTest = settingsVm::test,
+                    onConfirmHostKey = settingsVm::confirmHostKey,
+                    onDismissTestResult = settingsVm::dismissTestResult,
+                    modifier = Modifier.padding(padding),
+                )
             }
         }
+    }
+
+    /** Keeps read access to the chosen folder across reboots and derives its name for the NAS. */
+    private fun takeFolder(uri: Uri): BackupFolder {
+        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return BackupFolder(uri.toString(), folderName(DocumentsContract.getTreeDocumentId(uri)))
+    }
+
+    private fun requestedPermissions(): Array<String> = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.READ_MEDIA_IMAGES)
+            add(Manifest.permission.READ_MEDIA_VIDEO)
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        add(Manifest.permission.ACCESS_MEDIA_LOCATION)
+    }.toTypedArray()
+
+    /** Full access is required; "selected photos only" access would silently skip most of the gallery. */
+    private fun hasMediaPermission(): Boolean {
+        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return checkSelfPermission(required) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        private const val TAB_STATUS = 0
+        private const val TAB_SETTINGS = 1
+
+        /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
+        fun folderName(treeDocumentId: String): String =
+            treeDocumentId.substringAfterLast(':').trimEnd('/').substringAfterLast('/').ifBlank { "Telefoon" }
     }
 }

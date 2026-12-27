@@ -30,7 +30,7 @@ object BackupNotifications {
         NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle(context.getString(R.string.backup_running))
-            .setContentText(currentName ?: context.getString(R.string.backup_progress_count, done, total))
+            .setContentText(currentName ?: context.resources.getQuantityString(R.plurals.backup_progress_count, total, done, total))
             .setProgress(total, done, total == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

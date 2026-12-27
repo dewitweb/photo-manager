@@ -1,0 +1,134 @@
+package io.github.dewitweb.nasbackup.app.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.MainActivity
+import io.github.dewitweb.nasbackup.app.settings.ConnectionTestResult
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.SettingsForm
+import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
+import io.github.dewitweb.nasbackup.app.settings.SettingsUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SettingsScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val confirmed = mutableListOf<String>()
+    private var dismissed = 0
+    private var saved = 0
+    private var tested = 0
+
+    private val complete = SettingsForm(addresses = "192.168.1.10", username = "w", password = "p", photoBaseDir = "/photo/Phone")
+
+    private fun show(initial: SettingsUiState) {
+        var state by mutableStateOf(initial)
+        compose.setContent {
+            SettingsScreen(
+                state = state,
+                onEdit = { t -> state = state.copy(form = t(state.form), dirty = true) },
+                onAddFolder = {},
+                onRemoveFolder = {},
+                onSave = { saved++ },
+                onTest = { tested++ },
+                onConfirmHostKey = { confirmed += it },
+                onDismissTestResult = { dismissed++ },
+            )
+        }
+    }
+
+    @Test
+    fun typing_updates_the_form_and_enables_save() {
+        show(SettingsUiState(loaded = true, form = complete))
+        compose.onNodeWithTag("save").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("username").performScrollTo().performTextInput("x")
+        compose.onNodeWithTag("save").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("test").performScrollTo().performClick()
+        assertEquals(1, saved)
+        assertEquals(1, tested)
+    }
+
+    @Test
+    fun invalid_address_is_shown_and_blocks_testing() {
+        show(SettingsUiState(loaded = true, form = complete.copy(addresses = "192.168.1.10\nnot valid")))
+        compose.onNodeWithText("Ongeldig adres: not valid").assertIsDisplayed()
+        compose.onNodeWithTag("test").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun typing_a_password_updates_the_form() {
+        var latest: SettingsForm? = null
+        var state by mutableStateOf(SettingsUiState(loaded = true, form = complete.copy(password = "")))
+        compose.setContent {
+            SettingsScreen(
+                state = state,
+                onEdit = { t -> state = state.copy(form = t(state.form), dirty = true); latest = state.form },
+                onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {}, onConfirmHostKey = {}, onDismissTestResult = {},
+            )
+        }
+        compose.onNodeWithTag("password").performScrollTo().performTextInput("geheim")
+        compose.waitForIdle()
+        assertEquals("geheim", latest?.password)
+    }
+
+    @Test
+    fun fields_are_disabled_until_settings_are_loaded() {
+        show(SettingsUiState(loaded = false))
+        compose.onNodeWithTag("username").assertIsNotEnabled()
+    }
+
+    @Test
+    fun missing_fields_are_explained() {
+        show(SettingsUiState(loaded = true))
+        compose.onNodeWithText("Vul minstens één NAS-adres in.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun unknown_host_key_shows_fingerprint_and_can_be_confirmed() {
+        val result = ConnectionTestResult.UnknownHostKey(NasAddress("192.168.1.10"), "SHA256:abcdef")
+        show(SettingsUiState(loaded = true, form = complete, testResult = result))
+        compose.onNodeWithText("SHA256:abcdef", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Dit is mijn NAS").performClick()
+        assertEquals(listOf("SHA256:abcdef"), confirmed)
+    }
+
+    @Test
+    fun changed_host_key_defaults_to_cancelling() {
+        val result = ConnectionTestResult.HostKeyChanged(NasAddress("192.168.1.10"), "SHA256:old", "SHA256:new")
+        show(SettingsUiState(loaded = true, form = complete, testResult = result))
+        compose.onNodeWithText("Let op: andere NAS-sleutel").assertIsDisplayed()
+        compose.onNodeWithText("Annuleren").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(emptyList<String>(), confirmed)
+    }
+
+    @Test
+    fun ok_result_lists_unwritable_folders() {
+        val result = ConnectionTestResult.Ok(NasAddress("192.168.1.10"), listOf("/photo/Phone"))
+        show(SettingsUiState(loaded = true, form = complete, testResult = result))
+        compose.onNodeWithText("Verbonden via 192.168.1.10.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Kan niet schrijven in: /photo/Phone", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun folder_name_is_derived_from_the_tree_id() {
+        assertEquals("Download", MainActivity.folderName("primary:Download"))
+        assertEquals("WhatsApp", MainActivity.folderName("primary:Android/media/com.whatsapp/WhatsApp/"))
+        assertEquals("Telefoon", MainActivity.folderName("primary:"))
+    }
+}
