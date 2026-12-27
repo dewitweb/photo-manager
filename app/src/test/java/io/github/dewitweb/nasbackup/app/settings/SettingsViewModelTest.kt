@@ -95,6 +95,19 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `regression - saving the form keeps the gallery views chosen in the tabs`() = scope.runTest {
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.fillComplete()
+        repository.update { it.copy(nasContinuous = true, phoneByFolder = true) }
+        vm.save()
+        vm.awaitSaved()
+
+        assertTrue(repository.current().nasContinuous)
+        assertTrue(repository.current().phoneByFolder)
+    }
+
+    @Test
     fun `saving complete settings persists them and schedules backups`() = scope.runTest {
         val vm = viewModel()
         vm.state.first { it.loaded }

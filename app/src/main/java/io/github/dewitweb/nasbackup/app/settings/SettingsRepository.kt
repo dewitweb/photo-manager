@@ -35,6 +35,7 @@ class SettingsRepository(
             p[CHARGING_ONLY] = settings.chargingOnly
             p[INCLUDE_VIDEOS] = settings.includeVideos
             p[NAS_CONTINUOUS] = settings.nasContinuous
+            p[PHONE_BY_FOLDER] = settings.phoneByFolder
             p[FOLDERS] = settings.folders.joinToString("\n") { "${it.name.replace('\t', ' ').replace('\n', ' ')}\t${it.treeUri}" }
         }
     }
@@ -55,6 +56,7 @@ class SettingsRepository(
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
             includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
             nasContinuous = p[NAS_CONTINUOUS] ?: defaults.nasContinuous,
+            phoneByFolder = p[PHONE_BY_FOLDER] ?: defaults.phoneByFolder,
             folders = p[FOLDERS].orEmpty().lines().mapNotNull { line ->
                 val tab = line.indexOf('\t')
                 if (tab <= 0 || tab == line.lastIndex) null else BackupFolder(treeUri = line.substring(tab + 1), name = line.substring(0, tab))
@@ -74,6 +76,7 @@ class SettingsRepository(
         val CHARGING_ONLY = booleanPreferencesKey("charging_only")
         val INCLUDE_VIDEOS = booleanPreferencesKey("include_videos")
         val NAS_CONTINUOUS = booleanPreferencesKey("nas_continuous")
+        val PHONE_BY_FOLDER = booleanPreferencesKey("phone_by_folder")
         val FOLDERS = stringPreferencesKey("folders")
     }
 }

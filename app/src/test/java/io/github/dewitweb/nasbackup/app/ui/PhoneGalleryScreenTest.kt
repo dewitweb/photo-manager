@@ -37,6 +37,8 @@ class PhoneGalleryScreenTest {
             onRequestPermission = { opened += "permission" },
             onOpen = { opened += it.key },
             onToggleLock = { opened += "lock:${it.key}" },
+            onViewChange = { opened += "byFolder:$it" },
+            onOpenFolder = { opened += "folder:$it" },
         )
     }
 
@@ -79,5 +81,18 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithTag("tile:media:1").performTouchInput { longClick() }
         compose.onNodeWithText("Vergrendelen").performClick()
         assertEquals(listOf("lock:media:1"), opened)
+    }
+
+    @Test
+    fun folder_view_lists_app_folders_and_the_toggle_switches_views() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "DCIM/Camera"),
+            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "Pictures/Screenshots"),
+        )
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), byFolder = true))
+        compose.onNodeWithText("Screenshots").assertIsDisplayed()
+        compose.onNodeWithTag("phoneFolder:Camera").performClick()
+        compose.onNodeWithTag("viewTimeline").performClick()
+        assertEquals(listOf("folder:Camera", "byFolder:false"), opened)
     }
 }

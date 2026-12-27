@@ -89,9 +89,7 @@ fun SettingsScreen(
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
             SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder)
-            SettingsPage.GALLERY -> Toggle(stringResource(R.string.settings_nas_continuous), form.nasContinuous) { v ->
-                onEdit { it.copy(nasContinuous = v) }
-            }
+            SettingsPage.GALLERY -> Text(stringResource(R.string.settings_gallery_view_hint))
             SettingsPage.MAIN -> Unit
         }
 
@@ -146,7 +144,7 @@ private fun MainMenu(state: SettingsUiState, onOpen: (SettingsPage) -> Unit, mod
         )
         MenuEntry(
             SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
-            summary = stringResource(if (form.nasContinuous) R.string.settings_summary_continuous else R.string.settings_summary_per_folder),
+            summary = stringResource(R.string.settings_gallery_view_hint),
             hasProblem = false, onOpen = onOpen,
         )
     }

@@ -1,10 +1,12 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +53,28 @@ fun PhoneGalleryScreen(
     onOpen: (PhoneItem) -> Unit,
     modifier: Modifier = Modifier,
     onToggleLock: (PhoneItem) -> Unit = {},
+    onViewChange: (byFolder: Boolean) -> Unit = {},
+    onOpenFolder: (String) -> Unit = {},
+    onCloseFolder: () -> Unit = {},
 ) {
+    BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
+    Column(modifier.fillMaxSize()) {
+        ViewModeToggle(state.byFolder, onViewChange)
+        PhoneContent(state, hasMediaPermission, onRequestPermission, onOpen, onToggleLock, onOpenFolder, onCloseFolder)
+    }
+}
+
+@Composable
+private fun PhoneContent(
+    state: PhoneGalleryState,
+    hasMediaPermission: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpen: (PhoneItem) -> Unit,
+    onToggleLock: (PhoneItem) -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onCloseFolder: () -> Unit,
+) {
+    val modifier = Modifier
     when {
         !hasMediaPermission || state.noPermission -> Column(
             modifier.padding(16.dp),
@@ -60,6 +85,23 @@ fun PhoneGalleryScreen(
         }
         state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.months.isEmpty() -> Text(stringResource(R.string.gallery_phone_empty), modifier.padding(16.dp))
+        state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder)
+        state.byFolder -> Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCloseFolder, modifier = Modifier.testTag("phoneFolderUp")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.gallery_nas_up))
+                }
+                Text(folderName(state.openFolder!!), style = MaterialTheme.typography.titleMedium)
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(96.dp),
+                modifier = Modifier.fillMaxSize().testTag("phoneGrid"),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(state.shownItems, key = { it.key }) { item -> Tile(item, onOpen, onToggleLock) }
+            }
+        }
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(96.dp),
             modifier = modifier.fillMaxSize().testTag("phoneGrid"),
@@ -101,6 +143,32 @@ private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (Ph
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
     }
 }
+
+@Composable
+private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp).testTag("phoneFolders"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(folders, key = { "folder:${it.name}" }) { folder ->
+            Column(Modifier.clickable { onOpenFolder(folder.name) }.testTag("phoneFolder:${folder.name}")) {
+                AsyncImage(
+                    model = LocalThumbnail(folder.cover.uri),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+                Text(folderName(folder.name), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                Text(folder.items.size.toString(), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun folderName(name: String) = name.ifEmpty { stringResource(R.string.gallery_phone_other_folder) }
 
 @Composable
 private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {

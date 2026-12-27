@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.KeyStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import kotlinx.coroutines.flow.Flow
@@ -35,12 +36,37 @@ data class PhoneItem(
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
+/** An app folder on the phone (Camera, WhatsApp, …) with its newest item as cover. */
+data class PhoneFolder(val name: String, val items: List<PhoneItem>) {
+    val cover: PhoneItem get() = items.first()
+}
+
 data class PhoneGalleryState(
     val loading: Boolean = true,
     val months: List<MonthGroup> = emptyList(),
     /** Media access missing or revoked. */
     val noPermission: Boolean = false,
-)
+    /** Show app folders instead of the timeline. */
+    val byFolder: Boolean = false,
+    /** The folder opened in folder view, or null for the folder list. */
+    val openFolder: String? = null,
+) {
+    /** All items newest first. */
+    val items: List<PhoneItem> get() = months.flatMap { it.items }
+
+    /** App folders by name; items without a folder are under [OTHER_FOLDER]. */
+    val folders: List<PhoneFolder>
+        get() = items.groupBy { MediaCategory.of("${it.folder}/${it.name}") ?: OTHER_FOLDER }
+            .map { (name, inFolder) -> PhoneFolder(name, inFolder) }
+            .sortedWith(compareBy<PhoneFolder> { it.name == OTHER_FOLDER }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+    /** What the viewer swipes through: the open folder, or everything. */
+    val shownItems: List<PhoneItem> get() = openFolder?.let { open -> folders.firstOrNull { it.name == open }?.items.orEmpty() } ?: items
+
+    companion object {
+        const val OTHER_FOLDER = ""
+    }
+}
 
 /** Local photos/videos newest first, grouped by month, each with its live backup status. */
 class PhoneGalleryViewModel(
@@ -49,16 +75,21 @@ class PhoneGalleryViewModel(
     private val zone: ZoneId = ZoneId.systemDefault(),
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
+    byFolder: Flow<Boolean> = flowOf(false),
+    private val setByFolder: suspend (Boolean) -> Unit = {},
 ) : ViewModel() {
     private val files = MutableStateFlow<Scan?>(null)
+    private val openFolder = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks) { scanned, keyStatuses, locked ->
+    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, byFolder, openFolder) { scanned, keyStatuses, locked, folders, open ->
         when (scanned) {
-            null -> PhoneGalleryState(loading = true)
-            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true)
+            null -> PhoneGalleryState(loading = true, byFolder = folders)
+            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders)
             is Scan.Files -> PhoneGalleryState(
                 loading = false,
                 months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
+                byFolder = folders,
+                openFolder = open.takeIf { folders },
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
@@ -75,6 +106,20 @@ class PhoneGalleryViewModel(
                 Scan.NoPermission
             }
         }
+    }
+
+    /** Switches between timeline and folder view; the choice is remembered. */
+    fun showByFolder(byFolder: Boolean) {
+        openFolder.value = null
+        viewModelScope.launch { setByFolder(byFolder) }
+    }
+
+    fun openFolder(name: String) {
+        openFolder.value = name
+    }
+
+    fun closeFolder() {
+        openFolder.value = null
     }
 
     fun toggleLock(item: PhoneItem) {

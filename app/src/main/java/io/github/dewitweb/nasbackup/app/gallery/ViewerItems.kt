@@ -8,7 +8,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 fun PhoneGalleryState.viewerRequest(opened: PhoneItem): ViewerRequest {
-    val items = months.flatMap { it.items }
+    val items = shownItems
     return ViewerRequest(items.map { it.toViewerItem() }, items.indexOfFirst { it.key == opened.key }.coerceAtLeast(0))
 }
 

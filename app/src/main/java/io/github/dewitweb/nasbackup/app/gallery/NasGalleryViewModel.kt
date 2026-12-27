@@ -57,6 +57,7 @@ class NasGalleryViewModel(
     private val walk: suspend (NasTreeWalker) -> List<NasFolder> = { emptyList() },
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (path: String, locked: Boolean) -> Unit = { _, _ -> },
+    private val setContinuous: suspend (Boolean) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     val state: StateFlow<NasGalleryState> = _state.asStateFlow()
@@ -66,6 +67,15 @@ class NasGalleryViewModel(
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
         reload()
+    }
+
+    /** Switches between the continuous list and browsing per folder; the choice is remembered. */
+    fun showContinuous(continuous: Boolean) {
+        if (continuous == _state.value.continuous) return
+        viewModelScope.launch {
+            setContinuous(continuous)
+            reload()
+        }
     }
 
     fun toggleLock(path: String) {

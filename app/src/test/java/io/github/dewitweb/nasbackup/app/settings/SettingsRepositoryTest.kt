@@ -41,6 +41,7 @@ class SettingsRepositoryTest {
         chargingOnly = true,
         includeVideos = false,
         nasContinuous = true,
+        phoneByFolder = true,
         folders = listOf(
             BackupFolder("content://com.android.externalstorage.documents/tree/primary%3ADownload", "Download"),
             BackupFolder("content://com.android.externalstorage.documents/tree/primary%3AWhatsApp", "Whats\tApp"),

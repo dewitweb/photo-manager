@@ -57,6 +57,8 @@ import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -82,6 +84,8 @@ class MainActivity : ComponentActivity() {
                         statuses = container.database.files().statuses(MediaStoreScanner.SOURCE),
                         locks = container.database.locks().locked(LockScope.PHONE),
                         setLocked = { key, locked -> container.setLocked(LockScope.PHONE, key, locked) },
+                        byFolder = container.settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
+                        setByFolder = { v -> container.settings.update { it.copy(phoneByFolder = v) } },
                     )
                 }
             },
@@ -96,6 +100,7 @@ class MainActivity : ComponentActivity() {
                         walk = { walker -> container.nasSessions.use { walker.next(it) } },
                         locks = container.database.locks().locked(LockScope.NAS),
                         setLocked = { path, locked -> container.setLocked(LockScope.NAS, path, locked) },
+                        setContinuous = { v -> container.settings.update { it.copy(nasContinuous = v) } },
                     )
                 }
             },
@@ -176,6 +181,9 @@ class MainActivity : ComponentActivity() {
                     onRequestPermission = { permissionLauncher.launch(requestedPermissions()) },
                     onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
                     onToggleLock = phoneVm::toggleLock,
+                    onViewChange = phoneVm::showByFolder,
+                    onOpenFolder = phoneVm::openFolder,
+                    onCloseFolder = phoneVm::closeFolder,
                     modifier = Modifier.padding(padding),
                 )
                 TAB_NAS -> NasGalleryScreen(
@@ -188,6 +196,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.padding(padding),
                     onLoadMore = nasVm::loadMore,
                     onToggleLock = { nasVm.toggleLock(it.path) },
+                    onViewChange = nasVm::showContinuous,
                 )
                 TAB_STATUS -> StatusScreen(
                     state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -218,13 +227,13 @@ class MainActivity : ComponentActivity() {
                 onClose = { viewer = null },
                 lookupTakenAt = { item -> (item.image as? NasImage)?.let { container.nasImages.takenAt(it) } },
                 locked = when (request.lockScope) {
-                    LockScope.PHONE -> phoneVm.state.collectAsStateWithLifecycle().value.months
-                        .flatMap { it.items }.filter { it.locked }.mapTo(HashSet()) { it.key }
+                    LockScope.PHONE -> phoneVm.state.collectAsStateWithLifecycle().value.items
+                        .filter { it.locked }.mapTo(HashSet()) { it.key }
                     LockScope.NAS -> nasVm.state.collectAsStateWithLifecycle().value.locked
                 },
                 onToggleLock = { item ->
                     when (request.lockScope) {
-                        LockScope.PHONE -> phoneVm.state.value.months.flatMap { it.items }.firstOrNull { it.key == item.id }?.let(phoneVm::toggleLock)
+                        LockScope.PHONE -> phoneVm.state.value.items.firstOrNull { it.key == item.id }?.let(phoneVm::toggleLock)
                         LockScope.NAS -> nasVm.toggleLock(item.id)
                     }
                 },

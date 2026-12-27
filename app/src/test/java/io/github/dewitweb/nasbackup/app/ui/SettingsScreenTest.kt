@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -150,6 +151,6 @@ class SettingsScreenTest {
         compose.onNodeWithTag("photoDir").assertIsDisplayed()
         compose.onNodeWithTag("settingsBack").performClick()
         compose.onNodeWithTag("menu:GALLERY").performClick()
-        compose.onNodeWithText("NAS-tab als één doorlopende lijst (mappen als tussenkopjes)").assertIsDisplayed()
+        compose.onAllNodesWithText("Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.").assertCountEquals(1)
     }
 }

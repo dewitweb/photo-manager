@@ -23,7 +23,6 @@ data class SettingsForm(
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
-    val nasContinuous: Boolean = false,
     val folders: List<BackupFolder> = emptyList(),
     val hostKeyFingerprint: String? = null,
 ) {
@@ -31,7 +30,8 @@ data class SettingsForm(
     val invalidAddresses: List<String>
         get() = addressLines().filter { NasAddress.parse(it) == null }
 
-    fun toSettings() = NasSettings(
+    /** The form's fields applied to [base]; settings that are not on the form (e.g. gallery views) are kept. */
+    fun toSettings(base: NasSettings = NasSettings()) = base.copy(
         addresses = addressLines().mapNotNull(NasAddress::parse),
         username = username.trim(),
         password = password,
@@ -42,7 +42,6 @@ data class SettingsForm(
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         includeVideos = includeVideos,
-        nasContinuous = nasContinuous,
         folders = folders,
     )
 
@@ -59,7 +58,7 @@ data class SettingsForm(
             wifiOnly = s.wifiOnly,
             chargingOnly = s.chargingOnly,
             includeVideos = s.includeVideos,
-            nasContinuous = s.nasContinuous,
+
             folders = s.folders,
             hostKeyFingerprint = s.hostKeyFingerprint,
         )
@@ -108,7 +107,7 @@ class SettingsViewModel(
         val current = _state.value
         if (!current.canSave) return
         viewModelScope.launch {
-            val settings = current.form.toSettings()
+            val settings = current.form.toSettings(repository.current())
             repository.save(settings)
             _state.update { it.copy(dirty = false) }
             if (settings.problems().isEmpty()) onSaved(settings)

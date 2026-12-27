@@ -52,9 +52,11 @@ fun NasGalleryScreen(
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
     onToggleLock: (NasMedia) -> Unit = {},
+    onViewChange: (continuous: Boolean) -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
+        ViewModeToggle(byFolder = !state.continuous, onChange = { byFolder -> onViewChange(!byFolder) })
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.canGoUp) {
                 IconButton(onClick = onUp, modifier = Modifier.testTag("nasUp")) {

@@ -33,8 +33,8 @@ class PhoneGalleryViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun file(id: Int, name: String, at: String) =
-        ScannedFile("media:$id", "media", "content://media/$id", name, "DCIM/Camera/$name", 1, 1, Instant.parse(at).toEpochMilli())
+    private fun file(id: Int, name: String, at: String, folder: String = "DCIM/Camera") =
+        ScannedFile("media:$id", "media", "content://media/$id", name, "$folder/$name", 1, 1, Instant.parse(at).toEpochMilli())
 
     private val locks = MutableStateFlow(listOf<String>())
 
@@ -44,7 +44,11 @@ class PhoneGalleryViewModelTest {
         zone = ZoneId.of("Europe/Amsterdam"),
         locks = locks,
         setLocked = { key, locked -> locks.value = if (locked) locks.value + key else locks.value - key },
+        byFolder = byFolder,
+        setByFolder = { byFolder.value = it },
     )
+
+    private val byFolder = MutableStateFlow(false)
 
     @Test
     fun `groups media by month, newest first, with live backup status`() = runTest {
@@ -100,5 +104,29 @@ class PhoneGalleryViewModelTest {
         assertTrue(vm.state.value.months.single().items.single().locked)
         vm.toggleLock(vm.state.value.months.single().items.single())
         assertEquals(false, vm.state.value.months.single().items.single().locked)
+    }
+
+    @Test
+    fun `folder view groups photos per app folder and opens one`() = runTest {
+        files = listOf(
+            file(1, "a.jpg", "2026-11-03T10:00:00Z"),
+            file(2, "w.jpg", "2026-12-03T10:00:00Z", folder = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images"),
+            file(3, "b.jpg", "2026-12-04T10:00:00Z"),
+            file(4, "root.jpg", "2026-12-05T10:00:00Z", folder = ""),
+        )
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        vm.showByFolder(true)
+        assertTrue(byFolder.value)
+        val folders = vm.state.value.folders
+        assertEquals(listOf("Camera", "WhatsApp", ""), folders.map { it.name })
+        assertEquals("media:3", folders[0].cover.key)
+
+        vm.openFolder("Camera")
+        assertEquals(listOf("media:3", "media:1"), vm.state.value.shownItems.map { it.key })
+        vm.closeFolder()
+        assertEquals(null, vm.state.value.openFolder)
+        assertEquals(4, vm.state.value.shownItems.size)
     }
 }

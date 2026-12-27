@@ -38,6 +38,7 @@ class NasGalleryViewModelTest {
         walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
         locks = locks,
         setLocked = { path, locked -> locks.value = if (locked) locks.value + path else locks.value - path },
+        setContinuous = { continuous = it },
     )
 
     private val locks = kotlinx.coroutines.flow.MutableStateFlow(listOf<String>())
@@ -122,5 +123,16 @@ class NasGalleryViewModelTest {
         assertEquals(setOf("/photo/Phone/a.jpg"), vm.state.value.locked)
         vm.toggleLock("/photo/Phone/a.jpg")
         assertEquals(emptySet<String>(), vm.state.value.locked)
+    }
+
+    @Test
+    fun `switching the view is remembered and reloads the gallery`() = runTest {
+        nas.put("/photo/Phone/Camera/2026/12/a.jpg", byteArrayOf(1))
+        val vm = vm()
+        assertFalse(vm.state.value.continuous)
+        vm.showContinuous(true)
+        assertTrue(continuous)
+        assertTrue(vm.state.value.continuous)
+        assertEquals(listOf("a.jpg"), vm.state.value.media.map { it.name })
     }
 }
