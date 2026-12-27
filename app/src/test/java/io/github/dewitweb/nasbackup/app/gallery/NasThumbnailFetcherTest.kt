@@ -46,11 +46,12 @@ class NasThumbnailFetcherTest {
         val provider = NasSessionProvider({ settings }, backgroundScope, { { nas.connect() } }, StandardTestDispatcher(testScheduler))
         val cache = ThumbnailCache(tmp.newFolder())
         val image = NasImage("/p/a.jpg", 3, 0)
+        val store = NasImageStore(provider, cache)
 
-        val first = NasImageFetcher(provider, cache, image).fetch() as SourceFetchResult
+        val first = NasImageFetcher(store, image).fetch() as SourceFetchResult
         assertArrayEquals(byteArrayOf(1, 2, 3), java.io.File(first.source.file().toString()).readBytes())
         nas.files.clear()
-        val second = NasImageFetcher(provider, cache, image).fetch() as SourceFetchResult
+        val second = NasImageFetcher(store, image).fetch() as SourceFetchResult
         assertArrayEquals(byteArrayOf(1, 2, 3), java.io.File(second.source.file().toString()).readBytes())
     }
 }

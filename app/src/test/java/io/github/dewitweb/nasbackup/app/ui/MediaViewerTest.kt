@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -11,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.ViewerItem
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
+import io.github.dewitweb.nasbackup.app.gallery.formatTakenAt
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,5 +46,16 @@ class MediaViewerTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun header_shows_folder_name_and_date_looked_up_for_NAS_photos() {
+        val item = ViewerItem("n1", "IMG_9.jpg", MediaKind.IMAGE, image = "x", preview = "x", folder = "Camera / 2026 / 12")
+        compose.setContent {
+            MediaViewer(ViewerRequest(listOf(item), 0), onClose = {}, lookupTakenAt = { java.time.LocalDateTime.of(2026, 12, 24, 14, 32) })
+        }
+        compose.onNodeWithText("Camera / 2026 / 12").assertIsDisplayed()
+        compose.onNodeWithText("IMG_9.jpg").assertIsDisplayed()
+        compose.onNodeWithText(formatTakenAt(java.time.LocalDateTime.of(2026, 12, 24, 14, 32))).assertIsDisplayed()
     }
 }

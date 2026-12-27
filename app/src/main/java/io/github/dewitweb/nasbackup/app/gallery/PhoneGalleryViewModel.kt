@@ -25,6 +25,9 @@ data class PhoneItem(
     val kind: MediaKind,
     /** Null when the file has not been seen by a backup run yet (it will be backed up). */
     val status: BackupStatus?,
+    /** Folder on the phone, e.g. `DCIM/Camera`. */
+    val folder: String = "",
+    val capturedAtMillis: Long = 0,
 )
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
@@ -70,7 +73,10 @@ class PhoneGalleryViewModel(
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
-                MonthGroup(month, inMonth.map { PhoneItem(it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key]) })
+                MonthGroup(month, inMonth.map { PhoneItem(
+                        it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
+                        folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
+                    ) })
             }
 
     private sealed interface Scan {

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.gallery.NasImageStore
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
@@ -58,7 +59,9 @@ class AppContainer(private val context: Context) {
     val thumbnailCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-thumbnails")) }
 
     /** Full-size NAS photos opened in the viewer. */
-    val imageCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024) }
+    val nasImages: NasImageStore by lazy {
+        NasImageStore(nasSessions, ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024))
+    }
 
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 }

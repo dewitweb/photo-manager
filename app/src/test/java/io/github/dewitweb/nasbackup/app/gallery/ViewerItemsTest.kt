@@ -34,4 +34,40 @@ class ViewerItemsTest {
         assertEquals(NasImage("/p/a.jpg", 10, 5), request.items[0].image)
         assertEquals(NasThumbnail("/p/b.mp4", 20, 6, MediaKind.VIDEO), request.items[1].preview)
     }
+
+    @Test
+    fun `viewer shows the folder and the capture date`() {
+        val phone = PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, null, folder = "DCIM/Camera", capturedAtMillis = 0)
+        val item = PhoneGalleryState(loading = false, months = listOf(MonthGroup(YearMonth.of(1970, 1), listOf(phone)))).viewerRequest(phone).items.single()
+        assertEquals("DCIM / Camera", item.folder)
+        assertEquals(Instant.EPOCH.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime(), item.takenAt)
+
+        val nas = NasMedia(RemoteEntry("/p/Camera/2026/12/a.jpg", "a.jpg", 1, false, null), MediaKind.IMAGE)
+        val state = NasGalleryState(root = "/p", path = "/p/Camera/2026/12", loading = false, folder = NasFolder("/p/Camera/2026/12", emptyList(), listOf(nas)))
+        val nasItem = state.viewerRequest(nas).items.single()
+        assertEquals("Camera / 2026 / 12", nasItem.folder)
+        assertEquals(YearMonth.of(2026, 12), nasItem.fallbackMonth)
+    }
+
+    @Test
+    fun `month is only taken from year and month folders`() {
+        assertEquals(YearMonth.of(2025, 9), monthFromFolder("/p/Camera/2025/09/a.jpg"))
+        assertEquals(null, monthFromFolder("/p/Camera/a.jpg"))
+        assertEquals(null, monthFromFolder("/p/2025/13/a.jpg"))
+    }
+
+    @Test
+    fun `EXIF dates are parsed and blanks are ignored`() {
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 24, 14, 32, 5), parseExifDate("2026:12:24 14:32:05"))
+        assertEquals(null, parseExifDate("    :  :     :  :  "))
+        assertEquals(null, parseExifDate(null))
+    }
+
+    @Test
+    fun `capture date is written out in the phone's language`() {
+        assertEquals(
+            "do 24 december 2026, 14:32",
+            formatTakenAt(java.time.LocalDateTime.of(2026, 12, 24, 14, 32), java.util.Locale.forLanguageTag("nl")),
+        )
+    }
 }

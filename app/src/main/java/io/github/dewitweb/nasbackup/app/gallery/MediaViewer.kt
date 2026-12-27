@@ -15,7 +15,11 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,18 +28,39 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * One photo/video in the full-screen viewer. [image] is the Coil model of the full picture, [preview] the thumbnail
  * shown while it loads (and for videos until playback starts).
  */
-data class ViewerItem(val id: String, val name: String, val kind: MediaKind, val image: Any, val preview: Any)
+data class ViewerItem(
+    val id: String,
+    val name: String,
+    val kind: MediaKind,
+    val image: Any,
+    val preview: Any,
+    /** Folder shown above the name, e.g. `DCIM / Camera` or `Camera / 2026 / 12`. */
+    val folder: String = "",
+    /** Capture time when known up front (phone); NAS photos look it up from EXIF. */
+    val takenAt: LocalDateTime? = null,
+    /** Shown when no capture time is known, e.g. the month of a NAS `yyyy/MM` folder. */
+    val fallbackMonth: YearMonth? = null,
+)
 
 data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int)
 
 /** Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. */
 @Composable
-fun MediaViewer(request: ViewerRequest, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun MediaViewer(
+    request: ViewerRequest,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    lookupTakenAt: suspend (ViewerItem) -> LocalDateTime? = { null },
+) {
     BackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = request.startIndex.coerceIn(0, (request.items.size - 1).coerceAtLeast(0))) {
         request.items.size
@@ -53,12 +78,27 @@ fun MediaViewer(request: ViewerRequest, onClose: () -> Unit, modifier: Modifier 
             if (item.kind == MediaKind.VIDEO) {
                 Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
             }
-            Text(
-                item.name,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().background(Color.Black.copy(alpha = 0.4f)).padding(12.dp),
-            )
+            InfoHeader(item, lookupTakenAt)
         }
     }
 }
+
+@Composable
+private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?) {
+    val takenAt by produceState(item.takenAt, item.id) {
+        if (value == null) value = runCatching { lookupTakenAt(item) }.getOrNull()
+    }
+    val date = takenAt?.let(::formatTakenAt) ?: item.fallbackMonth?.let { monthTitle(it) }
+    Column(
+        Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("viewerHeader"),
+    ) {
+        if (item.folder.isNotEmpty()) Text(item.folder, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
+        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+/** E.g. "za 24 december 2026, 14:32" in the phone's language. */
+fun formatTakenAt(at: LocalDateTime, locale: Locale = Locale.getDefault()): String =
+    at.format(DateTimeFormatter.ofPattern("EEE d MMMM yyyy, HH:mm", locale))

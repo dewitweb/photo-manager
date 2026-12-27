@@ -1,6 +1,10 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
+import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
 
 fun PhoneGalleryState.viewerRequest(opened: PhoneItem): ViewerRequest {
     val items = months.flatMap { it.items }
@@ -9,12 +13,19 @@ fun PhoneGalleryState.viewerRequest(opened: PhoneItem): ViewerRequest {
 
 fun NasGalleryState.viewerRequest(opened: NasMedia): ViewerRequest {
     val items = media
-    return ViewerRequest(items.map { it.toViewerItem() }, items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0))
+    return ViewerRequest(
+        items.map { it.toViewerItem(sectionTitle(NasFolder(it.path.substringBeforeLast('/'), emptyList(), emptyList()))) },
+        items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0),
+    )
 }
 
-private fun PhoneItem.toViewerItem() = ViewerItem(key, name, kind, image = uri, preview = LocalThumbnail(uri, VIEWER_PREVIEW_PX))
+private fun PhoneItem.toViewerItem() = ViewerItem(
+    key, name, kind, image = uri, preview = LocalThumbnail(uri, VIEWER_PREVIEW_PX),
+    folder = folder.replace("/", " / "),
+    takenAt = Instant.ofEpochMilli(capturedAtMillis).atZone(ZoneId.systemDefault()).toLocalDateTime(),
+)
 
-private fun NasMedia.toViewerItem(): ViewerItem {
+private fun NasMedia.toViewerItem(folderTitle: String): ViewerItem {
     val modified = entry.modifiedAt?.toEpochMilli() ?: 0
     return ViewerItem(
         id = path,
@@ -22,7 +33,17 @@ private fun NasMedia.toViewerItem(): ViewerItem {
         kind = kind,
         image = NasImage(path, entry.size, modified),
         preview = NasThumbnail(path, entry.size, modified, kind),
+        folder = folderTitle,
+        fallbackMonth = monthFromFolder(path),
     )
+}
+
+/** `…/2026/12/a.jpg` → December 2026, for NAS files without a readable capture date. */
+fun monthFromFolder(path: String): YearMonth? {
+    val parts = path.split('/').dropLast(1).takeLast(2)
+    val year = parts.getOrNull(0)?.takeIf { it.length == 4 }?.toIntOrNull() ?: return null
+    val month = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+    return YearMonth.of(year, month)
 }
 
 private const val VIEWER_PREVIEW_PX = 512

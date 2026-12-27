@@ -41,6 +41,7 @@ import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.NasImage
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
@@ -204,7 +205,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        viewer?.let { request -> MediaViewer(request, onClose = { viewer = null }) }
+        viewer?.let { request ->
+            MediaViewer(
+                request,
+                onClose = { viewer = null },
+                lookupTakenAt = { item -> (item.image as? NasImage)?.let { container.nasImages.takenAt(it) } },
+            )
+        }
     }
 
     /** Keeps read access to the chosen folder across reboots and derives its name for the NAS. */

@@ -25,7 +25,7 @@ class NasBackupApp : Application(), SingletonImageLoader.Factory {
             .components {
                 add(LocalThumbnailFetcher.Factory(contentResolver))
                 add(NasThumbnailFetcher.Factory(container.nasSessions, container.thumbnailCache))
-                add(NasImageFetcher.Factory(container.nasSessions, container.imageCache))
+                add(NasImageFetcher.Factory(container.nasImages))
             }
             .build()
 }
