@@ -129,4 +129,8 @@ interface LockDao {
 
     @Query("DELETE FROM locks WHERE scope = :scope AND id = :id")
     suspend fun unlock(scope: LockScope, id: String)
+
+    /** Keeps a lock when its file moved, e.g. a NAS file relocated to a new folder layout. */
+    @Query("UPDATE OR REPLACE locks SET id = :to WHERE scope = :scope AND id = :from")
+    suspend fun move(scope: LockScope, from: String, to: String)
 }

@@ -48,6 +48,7 @@ class AppContainer(private val context: Context) {
             scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, folder.treeUri.toUri())) },
             openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
             connector = { configs -> FallbackConnector(configs)::connect },
+            onMoved = { from, to -> database.locks().move(LockScope.NAS, from, to) },
         )
     }
 

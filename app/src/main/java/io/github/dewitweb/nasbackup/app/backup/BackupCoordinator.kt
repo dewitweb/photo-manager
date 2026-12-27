@@ -75,6 +75,8 @@ class BackupCoordinator(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val retry: RetryPolicy = RetryPolicy(),
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Called after a backed-up file was moved on the NAS, so data tied to its path (e.g. locks) can follow. */
+    private val onMoved: suspend (from: String, to: String) -> Unit = { _, _ -> },
 ) {
     suspend fun run(settings: NasSettings, progress: BackupProgress = BackupProgress { _, _, _, _, _ -> }): BackupOutcome {
         settings.problems().takeIf { it.isNotEmpty() }?.let { return BackupOutcome.NotConfigured(it) }
@@ -178,6 +180,7 @@ class BackupCoordinator(
                         continue
                     }
                     dao.updateRemotePath(entity.key, target)
+                    onMoved(from, target)
                     entity.sha256?.let { index.record(it, target, entity.size) }
                     emptied += RemotePaths.parent(from)
                     moved++

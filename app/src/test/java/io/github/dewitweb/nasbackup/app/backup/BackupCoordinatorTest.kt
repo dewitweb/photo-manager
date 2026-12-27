@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
@@ -81,6 +83,7 @@ class BackupCoordinatorTest {
         zone = ZoneId.of("UTC"),
         retry = RetryPolicy(maxAttemptsPerFile = 2, maxReconnects = 1, initialBackoffMillis = 0, maxBackoffMillis = 0),
         clock = { 42 },
+        onMoved = { from, to -> db.locks().move(LockScope.NAS, from, to) },
     )
 
     @Before
@@ -251,5 +254,17 @@ class BackupCoordinatorTest {
 
         assertEquals(BackupOutcome.Finished(0, 0, 0), outcome)
         assertEquals(setOf("/photo/Phone/2026/03/IMG_1.jpg"), nas.files.keys)
+    }
+
+    @Test
+    fun `regression - a locked NAS file stays locked after it moved to the new layout`() = runTest {
+        photo(1)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        db.locks().lock(LockEntity(LockScope.NAS, "/photo/Phone/2026/03/IMG_1.jpg"))
+
+        coordinator().run(settings)
+
+        assertTrue(db.locks().isLocked(LockScope.NAS, "/photo/Phone/Camera/2026/03/IMG_1.jpg"))
+        assertEquals(false, db.locks().isLocked(LockScope.NAS, "/photo/Phone/2026/03/IMG_1.jpg"))
     }
 }
