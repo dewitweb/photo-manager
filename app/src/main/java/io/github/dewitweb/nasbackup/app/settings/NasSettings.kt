@@ -39,8 +39,8 @@ data class NasAddress(val host: String, val port: Int = DEFAULT_PORT) {
     }
 }
 
-/** What swiping left on a photo in the Phone tab deletes. */
-enum class PhoneDeleteMode { PHONE_ONLY, PHONE_IF_ON_NAS, PHONE_AND_NAS }
+/** What swiping left on a photo in the Phone tab deletes; [ASK] lets the user choose on each swipe. */
+enum class PhoneDeleteMode { PHONE_ONLY, PHONE_IF_ON_NAS, PHONE_AND_NAS, ASK }
 
 /** All user settings. The password is stored encrypted, separately from the rest. */
 data class NasSettings(

@@ -21,6 +21,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NotOnNasDialog
+import io.github.dewitweb.nasbackup.app.delete.PhoneChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 private sealed interface DeleteDialog {
     data object NotOnNas : DeleteDialog
     data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean) : DeleteDialog
+    data class AskPhone(val target: PhoneTarget, val question: DeleteDecision.NeedsChoice) : DeleteDialog
     data class ManageMedia(val plan: DeletePlan) : DeleteDialog
 }
 
@@ -78,6 +80,7 @@ fun ViewerHost(
             DeleteDecision.Locked -> snackbar.showSnackbar(lockedText)
             DeleteDecision.NotOnNas -> dialog = DeleteDialog.NotOnNas
             is DeleteDecision.AskPhoneCopies -> dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone)
+            is DeleteDecision.NeedsChoice -> dialog = DeleteDialog.AskPhone((target as DeleteTarget.Phone).target, decision)
             is DeleteDecision.Delete -> schedule(decision.plan)
         }
     }
@@ -122,6 +125,14 @@ fun ViewerHost(
             onChoose = { choice ->
                 dialog = null
                 decide(DeleteTarget.Nas(d.path, choice))
+            },
+            onDismiss = { dialog = null },
+        )
+        is DeleteDialog.AskPhone -> PhoneChoiceDialog(
+            question = d.question,
+            onChoose = { choice ->
+                dialog = null
+                decide(DeleteTarget.Phone(d.target, choice))
             },
             onDismiss = { dialog = null },
         )

@@ -8,9 +8,9 @@ import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import kotlinx.coroutines.CancellationException
 
-/** What the user swiped away: a phone item, or a NAS file (with the answer about its phone copies, if asked). */
+/** What the user swiped away: a phone item or a NAS file, with the user's answer if the dialog asked one. */
 sealed interface DeleteTarget {
-    data class Phone(val target: PhoneTarget) : DeleteTarget
+    data class Phone(val target: PhoneTarget, val choice: PhoneChoice? = null) : DeleteTarget
     data class Nas(val path: String, val choice: PhoneCopyChoice? = null) : DeleteTarget
 }
 
@@ -30,7 +30,7 @@ class DeleteExecutor(
     private val locks get() = db.locks()
 
     suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
-        is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), phoneMode())
+        is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), phoneMode(), target.choice)
         is DeleteTarget.Nas -> nasFacts(target.path).let { facts ->
             target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts)
         }

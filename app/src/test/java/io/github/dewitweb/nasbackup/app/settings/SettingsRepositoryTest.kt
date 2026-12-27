@@ -64,6 +64,12 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `the ask swipe delete mode survives a restart`() = scope.runTest {
+        repo().save(settings.copy(phoneSwipeDelete = PhoneDeleteMode.ASK))
+        assertEquals(PhoneDeleteMode.ASK, repo().current().phoneSwipeDelete)
+    }
+
+    @Test
     fun `password is not stored in plain text`() = scope.runTest {
         val repo = repo()
         repo.save(settings)

@@ -167,9 +167,20 @@ class SettingsScreenTest {
                 initialPage = SettingsPage.GALLERY,
             )
         }
+        PhoneDeleteMode.entries.forEach { compose.onNodeWithTag("deleteMode:${it.name}").performScrollTo().assertIsDisplayed() }
+        compose.onNodeWithText("Altijd vragen").assertIsDisplayed()
         compose.onNodeWithTag("deleteMode:PHONE_ONLY").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(PhoneDeleteMode.PHONE_ONLY, state.form.phoneSwipeDelete)
         compose.onNodeWithTag("save").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("deleteMode:ASK").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(PhoneDeleteMode.ASK, state.form.phoneSwipeDelete)
+    }
+
+    @Test
+    fun main_menu_shows_the_ask_mode() {
+        show(SettingsUiState(loaded = true, form = complete.copy(phoneSwipeDelete = PhoneDeleteMode.ASK)), page = SettingsPage.MAIN)
+        compose.onNodeWithText("Altijd vragen").assertIsDisplayed()
     }
 }

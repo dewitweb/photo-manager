@@ -16,6 +16,41 @@ class DeletePolicyTest {
         PhoneDeleteMode.entries.forEach { mode ->
             assertEquals(DeleteDecision.Locked, DeletePolicy.phone(done.copy(locked = true), mode))
         }
+        PhoneChoice.entries.forEach { choice ->
+            assertEquals(DeleteDecision.Locked, DeletePolicy.phone(done.copy(locked = true), PhoneDeleteMode.ASK, choice))
+        }
+    }
+
+    @Test
+    fun `ask mode asks and tells why the NAS copy would stay`() {
+        val mode = PhoneDeleteMode.ASK
+        assertEquals(DeleteDecision.NeedsChoice(notOnNas = false, nasKeep = null), DeletePolicy.phone(done, mode))
+        assertEquals(
+            DeleteDecision.NeedsChoice(notOnNas = true, nasKeep = NasKeepReason.NOT_BACKED_UP),
+            DeletePolicy.phone(done.copy(status = BackupStatus.PENDING, remotePath = null), mode),
+        )
+        assertEquals(DeleteDecision.NeedsChoice(notOnNas = false, nasKeep = NasKeepReason.LOCKED), DeletePolicy.phone(done.copy(nasLocked = true), mode))
+        assertEquals(
+            DeleteDecision.NeedsChoice(notOnNas = false, nasKeep = NasKeepReason.SHARED),
+            DeletePolicy.phone(done.copy(nasSharedWithOthers = true), mode),
+        )
+    }
+
+    @Test
+    fun `a choice gives the same plan as the matching mode`() {
+        val facts = listOf(
+            done,
+            done.copy(status = BackupStatus.PENDING, remotePath = null),
+            done.copy(status = BackupStatus.FAILED),
+            done.copy(nasLocked = true),
+            done.copy(nasSharedWithOthers = true),
+        )
+        facts.forEach { f ->
+            PhoneDeleteMode.entries.forEach { mode ->
+                assertEquals(DeletePolicy.phone(f, PhoneDeleteMode.PHONE_ONLY), DeletePolicy.phone(f, mode, PhoneChoice.PHONE_ONLY))
+                assertEquals(DeletePolicy.phone(f, PhoneDeleteMode.PHONE_AND_NAS), DeletePolicy.phone(f, mode, PhoneChoice.PHONE_AND_NAS))
+            }
+        }
     }
 
     @Test

@@ -48,6 +48,15 @@
     <string name="delete_phone_copies_delete">Ook van de telefoon verwijderen</string>
     <string name="delete_phone_copies_exclude">Op telefoon houden, niet meer back-uppen</string>
     <string name="delete_phone_copies_back_up">Op telefoon houden, volgende keer weer back-uppen</string>
+    <string name="delete_ask_title">Foto verwijderen</string>
+    <string name="delete_ask">Waar wil je deze foto verwijderen?</string>
+    <string name="delete_ask_phone_only">Alleen van de telefoon</string>
+    <string name="delete_ask_phone_and_nas">Van de telefoon en de NAS</string>
+    <string name="delete_ask_not_on_nas">Nog niet veilig op de NAS</string>
+    <string name="delete_ask_nas_kept">NAS-kopie blijft: %1$s</string>
+    <string name="delete_ask_reason_not_backed_up">nog niet veilig op de NAS</string>
+    <string name="delete_ask_reason_locked">vergrendeld</string>
+    <string name="delete_ask_reason_shared">een andere foto op de telefoon gebruikt hetzelfde bestand</string>
     <string name="manage_media_title">Media beheren</string>
     <string name="manage_media">Met de toegang \'Media beheren\' verplaatst de app foto\'s zonder extra vraag naar de prullenbak van Android (daar blijven ze 30 dagen). Zonder die toegang vraagt Android bij elke verwijdering om bevestiging.</string>
     <string name="manage_media_open_settings">Toegang geven</string>
@@ -112,6 +121,7 @@
     <string name="settings_swipe_delete_phone_only">Alleen van de telefoon verwijderen</string>
     <string name="settings_swipe_delete_phone_if_on_nas">Alleen van de telefoon, en alleen als hij al veilig op de NAS staat</string>
     <string name="settings_swipe_delete_phone_and_nas">Van de telefoon én van de NAS verwijderen</string>
+    <string name="settings_swipe_delete_ask">Altijd vragen</string>
     <string name="settings_gallery_view_hint">Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.</string>
     <string name="gallery_view_timeline">Tijdlijn</string>
     <string name="gallery_view_folders">Per map</string>

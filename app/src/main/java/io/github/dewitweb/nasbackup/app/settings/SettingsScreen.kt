@@ -277,6 +277,7 @@ private fun PhoneDeleteMode.label() = when (this) {
     PhoneDeleteMode.PHONE_ONLY -> R.string.settings_swipe_delete_phone_only
     PhoneDeleteMode.PHONE_IF_ON_NAS -> R.string.settings_swipe_delete_phone_if_on_nas
     PhoneDeleteMode.PHONE_AND_NAS -> R.string.settings_swipe_delete_phone_and_nas
+    PhoneDeleteMode.ASK -> R.string.settings_swipe_delete_ask
 }
 
 @Composable

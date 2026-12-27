@@ -124,6 +124,42 @@ class DeleteExecutorTest {
     }
 
     @Test
+    fun `ask mode decides again with the choice, so changed facts count`() = runTest {
+        mode = PhoneDeleteMode.ASK
+        db.files().upsert(listOf(row(1)))
+        assertEquals(DeleteDecision.NeedsChoice(notOnNas = false, nasKeep = null), executor().decide(DeleteTarget.Phone(target(1))))
+
+        db.files().upsert(listOf(row(1, status = BackupStatus.PENDING)))
+        val plan = planFor(DeleteTarget.Phone(target(1), PhoneChoice.PHONE_AND_NAS))
+        assertEquals(DeletePlan(phone = listOf(target(1)), nasKept = NasKeepReason.NOT_BACKED_UP), plan)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), executor().execute(plan))
+        assertTrue(path in nas.files)
+
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:2"))
+        db.files().upsert(listOf(row(2)))
+        PhoneChoice.entries.forEach { choice ->
+            assertEquals(DeleteDecision.Locked, executor().decide(DeleteTarget.Phone(target(2), choice)))
+        }
+    }
+
+    @Test
+    fun `ask mode with phone and NAS chosen deletes both, or nothing when Android's trash dialog is declined`() = runTest {
+        mode = PhoneDeleteMode.ASK
+        db.files().upsert(listOf(row(1)))
+        val plan = planFor(DeleteTarget.Phone(target(1), PhoneChoice.PHONE_AND_NAS))
+        assertEquals(path, plan.nasPath)
+
+        confirmTrash = false
+        assertEquals(DeleteOutcome.Cancelled, executor().execute(plan))
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+
+        confirmTrash = true
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), executor().execute(plan))
+        assertFalse(path in nas.files)
+    }
+
+    @Test
     fun `phone tab delete keeps the NAS file when another phone row shares it`() = runTest {
         db.files().upsert(listOf(row(1), row(2)))
         val plan = planFor(DeleteTarget.Phone(target(1)))

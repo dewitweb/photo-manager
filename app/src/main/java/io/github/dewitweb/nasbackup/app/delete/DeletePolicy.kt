@@ -27,10 +27,16 @@ data class DeletePlan(
 /** What the user chose for the phone copies of a NAS file deleted in the NAS tab. */
 enum class PhoneCopyChoice { DELETE_FROM_PHONE, KEEP_EXCLUDED, KEEP_BACK_UP_AGAIN }
 
+/** What the user chose for a Phone-tab delete in [PhoneDeleteMode.ASK]. */
+enum class PhoneChoice { PHONE_ONLY, PHONE_AND_NAS }
+
 sealed interface DeleteDecision {
     data object Locked : DeleteDecision
     data object NotOnNas : DeleteDecision
     data class AskPhoneCopies(val canDeleteFromPhone: Boolean) : DeleteDecision
+
+    /** Ask whether to delete from the phone only or also from the NAS; [nasKeep] tells why the NAS copy would stay. */
+    data class NeedsChoice(val notOnNas: Boolean, val nasKeep: NasKeepReason?) : DeleteDecision
     data class Delete(val plan: DeletePlan) : DeleteDecision
 }
 
@@ -51,21 +57,27 @@ data class NasFacts(val path: String, val locked: Boolean, val phoneCopies: List
 
 /** Decides what a delete swipe may do. Pure: the facts are loaded by the caller. */
 object DeletePolicy {
-    fun phone(facts: PhoneFacts, mode: PhoneDeleteMode): DeleteDecision {
+    /** A [choice] (asked in [PhoneDeleteMode.ASK]) overrides the [mode]. */
+    fun phone(facts: PhoneFacts, mode: PhoneDeleteMode, choice: PhoneChoice? = null): DeleteDecision {
         if (facts.locked) return DeleteDecision.Locked
         val onNas = facts.status == BackupStatus.DONE && facts.remotePath != null
         val phoneOnly = DeletePlan(phone = listOf(facts.target))
-        return when (mode) {
-            PhoneDeleteMode.PHONE_ONLY -> DeleteDecision.Delete(phoneOnly)
-            PhoneDeleteMode.PHONE_IF_ON_NAS -> if (onNas) DeleteDecision.Delete(phoneOnly) else DeleteDecision.NotOnNas
-            PhoneDeleteMode.PHONE_AND_NAS -> DeleteDecision.Delete(
-                when {
-                    !onNas -> phoneOnly.copy(nasKept = NasKeepReason.NOT_BACKED_UP)
-                    facts.nasLocked -> phoneOnly.copy(nasKept = NasKeepReason.LOCKED)
-                    facts.nasSharedWithOthers -> phoneOnly.copy(nasKept = NasKeepReason.SHARED)
-                    else -> phoneOnly.copy(nasPath = facts.remotePath)
-                },
-            )
+        val nasKeep = when {
+            !onNas -> NasKeepReason.NOT_BACKED_UP
+            facts.nasLocked -> NasKeepReason.LOCKED
+            facts.nasSharedWithOthers -> NasKeepReason.SHARED
+            else -> null
+        }
+        val phoneAndNas = nasKeep?.let { phoneOnly.copy(nasKept = it) } ?: phoneOnly.copy(nasPath = facts.remotePath)
+        return when (choice) {
+            PhoneChoice.PHONE_ONLY -> DeleteDecision.Delete(phoneOnly)
+            PhoneChoice.PHONE_AND_NAS -> DeleteDecision.Delete(phoneAndNas)
+            null -> when (mode) {
+                PhoneDeleteMode.PHONE_ONLY -> DeleteDecision.Delete(phoneOnly)
+                PhoneDeleteMode.PHONE_IF_ON_NAS -> if (onNas) DeleteDecision.Delete(phoneOnly) else DeleteDecision.NotOnNas
+                PhoneDeleteMode.PHONE_AND_NAS -> DeleteDecision.Delete(phoneAndNas)
+                PhoneDeleteMode.ASK -> DeleteDecision.NeedsChoice(notOnNas = !onNas, nasKeep = nasKeep)
+            }
         }
     }
 

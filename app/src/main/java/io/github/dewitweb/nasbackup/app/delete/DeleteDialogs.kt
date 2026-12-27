@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -67,30 +68,74 @@ fun NotOnNasDialog(onDismiss: () -> Unit) {
     )
 }
 
-/** NAS-tab delete of a file that is still on the phone: what happens to the phone copy. */
+/** One option of a [ChoiceDialog]; [hint] is shown below the option. */
+data class DialogChoice(val label: String, val tag: String, val enabled: Boolean = true, val hint: String? = null, val onClick: () -> Unit)
+
+/** A question with a list of options and a cancel button; dismissing the dialog also cancels. */
 @Composable
-fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
+fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.delete_phone_copies_title)) },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.delete_phone_copies))
-                ChoiceButton(R.string.delete_phone_copies_delete, "choiceDeleteFromPhone", enabled = canDeleteFromPhone) {
-                    onChoose(PhoneCopyChoice.DELETE_FROM_PHONE)
+                Text(message)
+                choices.forEach { choice ->
+                    TextButton(onClick = choice.onClick, enabled = choice.enabled, modifier = Modifier.fillMaxWidth().testTag(choice.tag)) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(choice.label)
+                            choice.hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
                 }
-                ChoiceButton(R.string.delete_phone_copies_exclude, "choiceExclude") { onChoose(PhoneCopyChoice.KEEP_EXCLUDED) }
-                ChoiceButton(R.string.delete_phone_copies_back_up, "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) }
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("choiceCancel")) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
+/** NAS-tab delete of a file that is still on the phone: what happens to the phone copy. */
 @Composable
-private fun ChoiceButton(label: Int, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().testTag(tag)) { Text(stringResource(label)) }
+fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
+    ChoiceDialog(
+        title = stringResource(R.string.delete_phone_copies_title),
+        message = stringResource(R.string.delete_phone_copies),
+        choices = listOf(
+            DialogChoice(stringResource(R.string.delete_phone_copies_delete), "choiceDeleteFromPhone", enabled = canDeleteFromPhone) {
+                onChoose(PhoneCopyChoice.DELETE_FROM_PHONE)
+            },
+            DialogChoice(stringResource(R.string.delete_phone_copies_exclude), "choiceExclude") { onChoose(PhoneCopyChoice.KEEP_EXCLUDED) },
+            DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) },
+        ),
+        onDismiss = onDismiss,
+    )
+}
+
+/** Phone-tab delete in "Altijd vragen" mode: delete from the phone only, or also from the NAS. */
+@Composable
+fun PhoneChoiceDialog(question: DeleteDecision.NeedsChoice, onChoose: (PhoneChoice) -> Unit, onDismiss: () -> Unit) {
+    ChoiceDialog(
+        title = stringResource(R.string.delete_ask_title),
+        message = stringResource(R.string.delete_ask),
+        choices = listOf(
+            DialogChoice(
+                stringResource(R.string.delete_ask_phone_only), "choicePhoneOnly",
+                hint = if (question.notOnNas) stringResource(R.string.delete_ask_not_on_nas) else null,
+            ) { onChoose(PhoneChoice.PHONE_ONLY) },
+            DialogChoice(
+                stringResource(R.string.delete_ask_phone_and_nas), "choicePhoneAndNas",
+                hint = question.nasKeep?.let { stringResource(R.string.delete_ask_nas_kept, stringResource(it.reason())) },
+            ) { onChoose(PhoneChoice.PHONE_AND_NAS) },
+        ),
+        onDismiss = onDismiss,
+    )
+}
+
+private fun NasKeepReason.reason() = when (this) {
+    NasKeepReason.NOT_BACKED_UP -> R.string.delete_ask_reason_not_backed_up
+    NasKeepReason.LOCKED -> R.string.delete_ask_reason_locked
+    NasKeepReason.SHARED -> R.string.delete_ask_reason_shared
 }
 
 /** Asked before the first phone delete while the app lacks "Media beheren" access. */
