@@ -43,11 +43,13 @@ interface BackupFileDao {
     @Query("DELETE FROM backup_files WHERE `key` IN (:keys)")
     suspend fun delete(keys: List<String>)
 
+    /** Blocking on purpose: called from the upload thread while a backup runs. */
     @Query("UPDATE backup_files SET status = 'DONE', sha256 = :sha256, remote_path = :remotePath, last_error = NULL, attempts = 0, backed_up_at = :at WHERE `key` = :key")
-    suspend fun markDone(key: String, sha256: String, remotePath: String, at: Long)
+    fun markDone(key: String, sha256: String, remotePath: String, at: Long)
 
+    /** Blocking on purpose: called from the upload thread while a backup runs. */
     @Query("UPDATE backup_files SET status = 'FAILED', attempts = attempts + 1, last_error = :error WHERE `key` = :key")
-    suspend fun markFailed(key: String, error: String)
+    fun markFailed(key: String, error: String)
 
     @Query("UPDATE backup_files SET status = 'PENDING', attempts = 0, last_error = NULL WHERE status = 'FAILED'")
     suspend fun retryFailed()
