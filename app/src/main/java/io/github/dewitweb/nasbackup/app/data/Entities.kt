@@ -44,3 +44,10 @@ data class ContentIndexEntity(
 data class StatusCount(val status: BackupStatus, val count: Int)
 
 data class KeyStatus(val key: String, val status: BackupStatus)
+
+/** Where a lock applies: a phone photo (by its backup key) or a NAS file (by its NAS path). */
+enum class LockScope { PHONE, NAS }
+
+/** A photo/video the user locked against deleting from the gallery. */
+@Entity(tableName = "locks", primaryKeys = ["scope", "id"])
+data class LockEntity(val scope: LockScope, val id: String)

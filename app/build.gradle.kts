@@ -49,6 +49,11 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    sourceSets {
+        // Room migration tests (Robolectric) read the exported schemas from the debug assets.
+        getByName("debug").assets.directories.add("$projectDir/schemas")
+    }
 }
 
 ksp {
@@ -88,6 +93,7 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.room.testing)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
 }

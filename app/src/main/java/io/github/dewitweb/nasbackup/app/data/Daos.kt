@@ -115,3 +115,18 @@ interface ContentIndexDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun put(entry: ContentIndexEntity)
 }
+
+@Dao
+interface LockDao {
+    @Query("SELECT id FROM locks WHERE scope = :scope")
+    fun locked(scope: LockScope): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM locks WHERE scope = :scope AND id = :id)")
+    suspend fun isLocked(scope: LockScope, id: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun lock(lock: LockEntity)
+
+    @Query("DELETE FROM locks WHERE scope = :scope AND id = :id")
+    suspend fun unlock(scope: LockScope, id: String)
+}
