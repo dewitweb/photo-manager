@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 deleter = container.deleteExecutor,
                 phoneTrash = container.phoneTrash,
                 manageMediaDeclined = manageMediaDeclined,
-                onManageMediaDeclined = { container.settings.setManageMediaDeclined(true) },
+                onSetManageMediaDeclined = { container.settings.setManageMediaDeclined(it) },
                 snackbar = snackbar,
                 onClose = { viewer = null },
             )

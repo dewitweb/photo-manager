@@ -40,4 +40,22 @@ class PhoneTrashTest {
         trash.onResult(true)
         assertTrue(second.await())
     }
+
+    @Test
+    fun `declined, then granted clears the decline, then revoked asks again`() {
+        var declined = true
+        assertFalse(ManageMediaPrompt.shouldAsk(declined, granted = true))
+
+        declined = ManageMediaPrompt.declinedAfter(declined, granted = true)
+        assertFalse(declined)
+
+        assertTrue(ManageMediaPrompt.shouldAsk(declined, granted = false))
+    }
+
+    @Test
+    fun `declined without access stays declined and is not asked again`() {
+        val declined = ManageMediaPrompt.declinedAfter(true, granted = false)
+        assertTrue(declined)
+        assertFalse(ManageMediaPrompt.shouldAsk(declined, granted = false))
+    }
 }

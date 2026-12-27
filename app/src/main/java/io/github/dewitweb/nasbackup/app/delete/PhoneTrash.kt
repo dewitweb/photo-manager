@@ -59,9 +59,8 @@ class PhoneTrash(
         launched = null
     }
 
-    /** True before the first phone delete while the app lacks "Media beheren" access and the user has not declined it. */
-    fun shouldAskManageMedia(declined: Boolean): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !declined && !MediaStore.canManageMedia(context)
+    /** Whether the app has "Media beheren" access; always true before Android 12, where that access does not exist. */
+    fun manageMediaGranted(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || MediaStore.canManageMedia(context)
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun manageMediaSettings(): Intent =
@@ -70,4 +69,12 @@ class PhoneTrash(
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
     }
+}
+
+/** Decides when to ask for "Media beheren" before a phone delete, and when a remembered decline is stale. */
+object ManageMediaPrompt {
+    fun shouldAsk(declined: Boolean, granted: Boolean): Boolean = !declined && !granted
+
+    /** A grant clears the remembered decline, so that a later revoke asks again. */
+    fun declinedAfter(declined: Boolean, granted: Boolean): Boolean = declined && !granted
 }
