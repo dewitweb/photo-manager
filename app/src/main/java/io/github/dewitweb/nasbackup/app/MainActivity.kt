@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
                         workInfos = WorkManager.getInstance(this@MainActivity).getWorkInfosByTagFlow(BackupScheduler.TAG),
                         startBackup = scheduler::runNow,
                         retryFailed = dao::retryFailed,
+                        verifyNas = container.nasVerifier()::verify,
                     )
                 }
             },
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
                     onOpenSettings = { tab = TAB_SETTINGS },
                     onBackupNow = statusVm::backupNow,
                     onRetryFailed = statusVm::retryFailedFiles,
+                    onVerifyNas = statusVm::verifyNas,
                     modifier = Modifier.padding(padding),
                 )
                 else -> SettingsScreen(

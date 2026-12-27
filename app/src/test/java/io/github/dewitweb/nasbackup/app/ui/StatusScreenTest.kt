@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
@@ -33,6 +34,7 @@ class StatusScreenTest {
             onOpenSettings = { clicks += "settings" },
             onBackupNow = { clicks += "backup" },
             onRetryFailed = { clicks += "retry" },
+            onVerifyNas = { clicks += "verify" },
         )
     }
 
@@ -73,5 +75,19 @@ class StatusScreenTest {
         show(StatusUiState(configured = true, waiting = true))
         compose.onNodeWithTag("waiting").assertIsDisplayed()
         compose.onNodeWithTag("backupNow").assertIsEnabled()
+    }
+
+    @Test
+    fun verify_nas_is_clickable_and_shows_the_result() {
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 2)))
+        compose.onNodeWithTag("verifyNas").performClick()
+        assertEquals(listOf("verify"), clicks)
+        compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbraken op de NAS en worden opnieuw geback-upt.")
+    }
+
+    @Test
+    fun verify_nas_is_disabled_while_checking() {
+        show(StatusUiState(configured = true, verifying = true))
+        compose.onNodeWithTag("verifyNas").assertIsNotEnabled()
     }
 }

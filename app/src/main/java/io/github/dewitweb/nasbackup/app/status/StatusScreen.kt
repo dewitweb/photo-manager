@@ -16,9 +16,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 
 @Composable
 fun StatusScreen(
@@ -28,6 +30,7 @@ fun StatusScreen(
     onOpenSettings: () -> Unit,
     onBackupNow: () -> Unit,
     onRetryFailed: () -> Unit,
+    onVerifyNas: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -87,6 +90,16 @@ fun StatusScreen(
                 }
             }
         }
+        item {
+            OutlinedButton(
+                onClick = onVerifyNas,
+                enabled = state.configured && !state.verifying && state.running == null,
+                modifier = Modifier.testTag("verifyNas"),
+            ) { Text(stringResource(if (state.verifying) R.string.status_verifying else R.string.status_verify_nas)) }
+        }
+        state.verifyResult?.let { result ->
+            item { Text(verifyText(result), Modifier.testTag("verifyResult")) }
+        }
         if (state.failedFiles.isNotEmpty()) {
             item { Text(stringResource(R.string.status_failed_files), style = MaterialTheme.typography.titleMedium) }
             items(state.failedFiles, key = { it.key }) { file ->
@@ -97,6 +110,17 @@ fun StatusScreen(
             }
         }
     }
+}
+
+@Composable
+private fun verifyText(result: VerifyResult): String = when (result) {
+    is VerifyResult.Checked -> if (result.missing == 0) {
+        pluralStringResource(R.plurals.status_verify_ok, result.checked, result.checked)
+    } else {
+        pluralStringResource(R.plurals.status_verify_missing, result.missing, result.missing)
+    }
+    VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
+    VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)
 }
 
 @Composable

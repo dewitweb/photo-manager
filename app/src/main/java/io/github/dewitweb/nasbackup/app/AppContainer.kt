@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
@@ -40,4 +41,6 @@ class AppContainer(private val context: Context) {
             connector = { configs -> FallbackConnector(configs)::connect },
         )
     }
+
+    fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
 }

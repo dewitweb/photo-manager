@@ -57,6 +57,9 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE source = :source AND status = 'DONE' AND remote_path IS NOT NULL")
     suspend fun done(source: String): List<BackupFileEntity>
 
+    @Query("SELECT * FROM backup_files WHERE status = 'DONE' AND remote_path IS NOT NULL")
+    suspend fun allDone(): List<BackupFileEntity>
+
     @Query("UPDATE backup_files SET remote_path = :remotePath WHERE `key` = :key")
     suspend fun updateRemotePath(key: String, remotePath: String)
 

@@ -4,6 +4,7 @@ import androidx.work.Data
 import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
@@ -37,6 +38,7 @@ class StatusViewModelTest {
     private val works = MutableStateFlow(listOf<WorkInfo>())
     private val started = mutableListOf<NasSettings>()
     private var retried = 0
+    private var verifyResult: VerifyResult = VerifyResult.Checked(checked = 5, missing = 0)
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -44,7 +46,7 @@ class StatusViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ })
+    private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult })
 
     private fun work(state: WorkInfo.State, tags: Set<String> = setOf(BackupScheduler.TAG), progress: Data = Data.EMPTY) =
         WorkInfo(UUID.randomUUID(), state, tags, progress = progress)
@@ -103,6 +105,21 @@ class StatusViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         vm.retryFailedFiles()
         assertEquals(1, retried)
+        assertEquals(listOf(complete), started)
+    }
+
+    @Test
+    fun `verify shows the result and only starts a backup when files were missing`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        assertEquals(verifyResult, vm.state.value.verifyResult)
+        assertTrue(started.isEmpty())
+
+        verifyResult = VerifyResult.Checked(checked = 5, missing = 2)
+        vm.verifyNas()
+        assertEquals(verifyResult, vm.state.value.verifyResult)
+        assertFalse(vm.state.value.verifying)
         assertEquals(listOf(complete), started)
     }
 }

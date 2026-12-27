@@ -30,6 +30,18 @@
     <string name="status_waiting">Wacht op wifi of opladen…</string>
     <string name="status_backup_now">Nu back-uppen</string>
     <string name="status_retry_failed">Mislukte opnieuw proberen</string>
+    <string name="status_verify_nas">NAS controleren</string>
+    <string name="status_verifying">Bezig met controleren…</string>
+    <plurals name="status_verify_ok">
+        <item quantity="one">Het geback-upte bestand staat nog op de NAS.</item>
+        <item quantity="other">Alle %1$d geback-upte bestanden staan nog op de NAS.</item>
+    </plurals>
+    <plurals name="status_verify_missing">
+        <item quantity="one">1 bestand ontbrak op de NAS en wordt opnieuw geback-upt.</item>
+        <item quantity="other">%1$d bestanden ontbraken op de NAS en worden opnieuw geback-upt.</item>
+    </plurals>
+    <string name="status_verify_unreachable">De NAS is niet bereikbaar. Probeer het later opnieuw.</string>
+    <string name="status_verify_needs_user">Kan niet inloggen op de NAS: controleer het wachtwoord of de host key in de instellingen.</string>
     <string name="status_failed_files">Mislukte bestanden</string>
     <string name="status_permission_needed">Geef de app toegang tot je foto\'s en video\'s om ze te kunnen back-uppen.</string>
     <string name="status_grant_permission">Toegang geven</string>
