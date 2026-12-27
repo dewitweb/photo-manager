@@ -33,7 +33,11 @@ class UploadEngine(
 
         if (plan.dedupeByContent) {
             index.findPath(local.hex)?.let { known ->
-                if (remote.stat(known)?.size == local.bytes) return UploadResult.AlreadyPresent(known, local.hex)
+                // The indexed copy may have been changed or replaced on the NAS since, so verify its content.
+                val entry = remote.stat(known)
+                if (entry != null && isSameContent(remote, known, entry.isDirectory, entry.size, local)) {
+                    return UploadResult.AlreadyPresent(known, local.hex)
+                }
             }
         }
 

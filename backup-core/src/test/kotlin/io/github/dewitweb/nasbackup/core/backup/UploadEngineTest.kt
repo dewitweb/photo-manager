@@ -98,6 +98,18 @@ class UploadEngineTest {
         }
 
         @Test
+        fun `regression - indexed path with different content of the same size is not trusted`() {
+            val file = TestFile("a.jpg", bytes(5000, seed = 1))
+            nas.put("/photo/Phone/2020/01/other.jpg", bytes(5000, seed = 2))
+            index.record(Sha256.of(file.data), "/photo/Phone/2020/01/other.jpg", 5000)
+
+            val result = uploadPhoto(file)
+
+            assertTrue(result is UploadResult.Uploaded)
+            assertArrayEquals(file.data, nas.files["$dir/a.jpg"])
+        }
+
+        @Test
         fun `uploads again when the indexed copy was removed from the NAS`() {
             val file = TestFile("a.jpg", bytes(5000))
             index.record(Sha256.of(file.data), "/photo/Phone/2020/01/gone.jpg", 5000)
