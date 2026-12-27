@@ -1,12 +1,14 @@
-# nas-sync
+# nas-backup
 
-Betrouwbare foto/video-backup van Android naar een Synology NAS (getest met DSM 7).
+Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DSM 7): foto's, video's en zelfgekozen mappen. Eén richting (telefoon → NAS); de app verwijdert nooit automatisch iets op de NAS.
 
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
 - **Buiten huis:** Tailscale-pakket op de NAS en de telefoon; geen poorten openzetten.
 - **Modules:**
-  - `sync-core` – platformonafhankelijke Kotlin/JVM-kern (SFTP, upload met hervatten, sortering, duplicaten). Herbruikbaar voor een latere desktopversie.
-  - `app` – Android-app (Jetpack Compose): backup op de achtergrond, galerij, opruimen.
+  - `backup-core` – platformonafhankelijke Kotlin/JVM-kern (SFTP, upload met hervatten en controle, indeling op de NAS, terugzetten). Herbruikbaar voor een latere desktopversie.
+  - `app` – Android-app (Jetpack Compose): backup op de achtergrond, galerij, ruimte vrijmaken, terugzetten.
+
+Zie [ROADMAP.md](ROADMAP.md) en [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Bouwen en testen
 
