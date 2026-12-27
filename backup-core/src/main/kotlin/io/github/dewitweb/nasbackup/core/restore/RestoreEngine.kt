@@ -17,6 +17,7 @@ data class RestoreResult(val sha256: String, val bytesReceived: Long, val resume
  * Restores one file from the NAS to a [RestoreTarget]:
  * resumes an interrupted restore when the already-written data is consistent, verifies the result
  * (against [expectedSha256] when known, otherwise against the data read from the NAS) and only then commits it.
+ * With [commit] false the verified data stays pending, so the caller can record it first and then call [RestoreTarget.commit].
  *
  * Blocking; run on an I/O thread. Throwing from the progress callback aborts and keeps partial data for resume.
  */
@@ -26,6 +27,7 @@ class RestoreEngine {
         remotePath: String,
         target: RestoreTarget,
         expectedSha256: String? = null,
+        commit: Boolean = true,
         progress: (received: Long, total: Long) -> Unit = { _, _ -> },
     ): RestoreResult {
         val entry = remote.stat(remotePath)?.takeUnless { it.isDirectory } ?: throw RemoteFileNotFoundException(remotePath)
@@ -59,7 +61,7 @@ class RestoreEngine {
             local { target.discard() }
             throw VerificationFailedException("Restored data for $remotePath does not match the NAS copy")
         }
-        local { target.commit() }
+        if (commit) local { target.commit() }
         return RestoreResult(written.hex, position - offset, offset)
     }
 

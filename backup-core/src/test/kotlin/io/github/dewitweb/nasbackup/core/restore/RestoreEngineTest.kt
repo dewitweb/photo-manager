@@ -36,7 +36,7 @@ class RestoreEngineTest {
     private fun target() = FileRestoreTarget(tmp.resolve("restored/VID.mp4"))
 
     private fun restore(target: RestoreTarget, expected: String? = null, fs: RemoteFs = nas.connect(), progress: (Long, Long) -> Unit = { _, _ -> }) =
-        fs.use { engine.restore(it, remotePath, target, expected, progress) }
+        fs.use { engine.restore(it, remotePath, target, expected, progress = progress) }
 
     @Test
     fun `restores a file and verifies it`() {
@@ -91,6 +91,19 @@ class RestoreEngineTest {
         assertThrows<VerificationFailedException> { restore(target, expected = Sha256.of(byteArrayOf(1))) }
         assertFalse(target.destination.exists())
         assertEquals(0, target.partialSize())
+    }
+
+    @Test
+    fun `without commit the verified data stays pending until the caller commits it`() {
+        nas.put(remotePath, data)
+        val target = target()
+        val result = nas.connect().use { engine.restore(it, remotePath, target, commit = false) }
+
+        assertEquals(Sha256.of(data), result.sha256)
+        assertFalse(target.destination.exists())
+        assertEquals(data.size.toLong(), target.partialSize())
+        target.commit()
+        assertArrayEquals(data, target.destination.readBytes())
     }
 
     @Test

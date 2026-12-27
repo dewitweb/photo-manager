@@ -2,6 +2,7 @@ package io.github.dewitweb.nasbackup.core.media
 
 import java.time.DateTimeException
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -15,6 +16,7 @@ object FileNameDates {
     private val SCREENSHOT_DASHED = Regex("""^Screenshot_(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})""")
     private val WHATSAPP = Regex("""^(?:IMG|VID)-(\d{4})(\d{2})(\d{2})-WA\d+""")
     private val SIGNAL = Regex("""^signal-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?""")
+    private val MONTH_FOLDER = Regex("""/(\d{4})/(\d{2})/[^/]+$""")
 
     /** Epoch millis of the date in [name], read in [zone] unless the format is UTC; null when there is no valid date. */
     fun parse(name: String, zone: ZoneId): Long? {
@@ -23,6 +25,17 @@ object FileNameDates {
             pattern.find(name)?.let { return it.toMillis(zone) }
         }
         return null
+    }
+
+    /** Start of the month (in [zone]) of a NAS file in a `.../yyyy/MM/<name>` folder; null when [path] has no such folder. */
+    fun parseMonthFolder(path: String, zone: ZoneId): Long? {
+        val match = MONTH_FOLDER.find(path) ?: return null
+        val (year, month) = match.destructured
+        return try {
+            YearMonth.of(year.toInt(), month.toInt()).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        } catch (_: DateTimeException) {
+            null
+        }
     }
 
     /** Groups: year, month, day, then optionally hour, minute, second and milliseconds. */

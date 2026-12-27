@@ -42,4 +42,12 @@ class FileNameDatesTest {
         assertNull(FileNameDates.parse("holiday.jpg", zone))
         assertNull(FileNameDates.parse("copy of IMG_20261227_101530.jpg", zone))
     }
+
+    @Test
+    fun `reads the month of a year and month folder as its first day in local time`() {
+        assertEquals(local("2026-03-01T00:00:00"), FileNameDates.parseMonthFolder("/photo/Phone/WhatsApp/2026/03/holiday.jpg", zone))
+        assertNull(FileNameDates.parseMonthFolder("/photo/Phone/WhatsApp/2026/13/holiday.jpg", zone))
+        assertNull(FileNameDates.parseMonthFolder("/photo/Phone/Other/holiday.jpg", zone))
+        assertNull(FileNameDates.parseMonthFolder("/photo/2026/03/sub/holiday.jpg", zone))
+    }
 }
