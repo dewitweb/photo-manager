@@ -32,11 +32,12 @@ class TrashRequest(val id: Long, val sender: IntentSender) {
  * the app has "Media beheren" access. The activity launches each [requests] item while it is started, one dialog at
  * a time: it calls [launching] first and reports the answer via [onResult]. A request not shown within
  * [timeoutMillis] counts as cancelled, so a lost request never blocks later deletes; once shown, the app waits for
- * the user's real answer.
+ * the user's real answer, at most [shownTimeoutMillis] or until the activity is closed for good ([abandonShown]).
  */
 class PhoneTrash(
     private val context: Context,
     private val timeoutMillis: Long = TIMEOUT_MILLIS,
+    private val shownTimeoutMillis: Long = SHOWN_TIMEOUT_MILLIS,
     private val createRequest: (List<String>) -> IntentSender = { uris ->
         MediaStore.createTrashRequest(context.contentResolver, uris.map { it.toUri() }, true).intentSender
     },
@@ -55,9 +56,12 @@ class PhoneTrash(
             _requests.send(request)
             val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
             if (!shown && synchronized(lock) { giveUpUnlessShown(request) }) return@withLock false
-            request.result.await()
+            withTimeoutOrNull(shownTimeoutMillis) { request.result.await() } ?: false
         } finally {
-            request.result.complete(false)
+            synchronized(lock) {
+                request.result.complete(false)
+                if (launched === request) launched = null
+            }
         }
     }
 
@@ -85,6 +89,14 @@ class PhoneTrash(
         }
     }
 
+    /** The activity closed for good while its dialog was shown: no answer will come, so the delete is cancelled. */
+    fun abandonShown() {
+        synchronized(lock) {
+            launched?.result?.complete(false)
+            launched = null
+        }
+    }
+
     /** True before the first phone delete while the app lacks "Media beheren" access and the user was not asked yet. */
     fun shouldAskManageMedia(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !continueWithConfirmation && !MediaStore.canManageMedia(context)
@@ -100,5 +112,6 @@ class PhoneTrash(
 
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
+        const val SHOWN_TIMEOUT_MILLIS = 15 * 60_000L
     }
 }

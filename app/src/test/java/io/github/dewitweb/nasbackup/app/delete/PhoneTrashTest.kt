@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PhoneTrashTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val trash = PhoneTrash(context, timeoutMillis = 1_000) {
+    private val trash = PhoneTrash(context, timeoutMillis = 1_000, shownTimeoutMillis = 900_000) {
         PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE).intentSender
     }
 
@@ -69,5 +69,48 @@ class PhoneTrashTest {
         assertFalse(second.isCompleted)
         trash.onResult(request.id, false)
         assertFalse(second.await())
+    }
+
+    @Test
+    fun `regression - closing the activity while its dialog is shown cancels and later deletes still work`() = runTest {
+        val first = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val shown = trash.requests.first()
+        assertTrue(trash.launching(shown))
+        trash.abandonShown()
+        assertFalse(first.await())
+        trash.onResult(shown.id, true)
+
+        val second = async { trash.trash(listOf("content://media/2")) }
+        runCurrent()
+        val request = trash.requests.first()
+        assertTrue(trash.launching(request))
+        trash.onResult(request.id, true)
+        assertTrue(second.await())
+    }
+
+    @Test
+    fun `a shown dialog without any answer is cancelled after the safety timeout`() = runTest {
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val request = trash.requests.first()
+        assertTrue(trash.launching(request))
+        advanceTimeBy(900_001)
+        assertFalse(deleting.await())
+        trash.onResult(request.id, true)
+        assertFalse(trash.launching(request))
+    }
+
+    @Test
+    fun `a dialog shown just before the launch timeout waits for the answer`() = runTest {
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val request = trash.requests.first()
+        advanceTimeBy(999)
+        assertTrue(trash.launching(request))
+        advanceTimeBy(5_000)
+        assertFalse(deleting.isCompleted)
+        trash.onResult(request.id, true)
+        assertTrue(deleting.await())
     }
 }

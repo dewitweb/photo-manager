@@ -63,6 +63,11 @@ class MainActivity : ComponentActivity() {
         setContent { MaterialTheme { App() } }
     }
 
+    override fun onDestroy() {
+        if (!isChangingConfigurations) container.phoneTrash.abandonShown()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
