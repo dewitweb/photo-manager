@@ -1,5 +1,6 @@
 package io.github.dewitweb.nasbackup.app.settings
 
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 
@@ -51,8 +52,10 @@ data class NasSettings(
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
+    /** Extra folders (SAF trees) backed up to [folderBaseDir]/<name>. */
+    val folders: List<BackupFolder> = emptyList(),
 ) {
-    enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR }
+    enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME }
 
     /** Problems preventing a connection or backup; empty when the settings are usable. */
     fun problems(): List<Problem> = buildList {
@@ -60,7 +63,11 @@ data class NasSettings(
         if (username.isBlank()) add(Problem.NO_USERNAME)
         if (password.isEmpty()) add(Problem.NO_PASSWORD)
         if (!isValidDir(photoBaseDir)) add(Problem.INVALID_PHOTO_DIR)
-        if (folderBaseDir.isNotEmpty() && !isValidDir(folderBaseDir)) add(Problem.INVALID_FOLDER_DIR)
+        if ((folderBaseDir.isNotEmpty() || folders.isNotEmpty()) && !isValidDir(folderBaseDir)) add(Problem.INVALID_FOLDER_DIR)
+        // Two folders with the same NAS name would back up into (and replace files in) the same NAS folder.
+        if (folders.map { RemotePaths.sanitizeSegmentUnique(it.name).lowercase() }.let { it.size != it.toSet().size }) {
+            add(Problem.DUPLICATE_FOLDER_NAME)
+        }
     }
 
     val canConnect: Boolean
@@ -77,7 +84,7 @@ data class NasSettings(
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
-            "includeVideos=$includeVideos)"
+            "includeVideos=$includeVideos, folders=$folders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

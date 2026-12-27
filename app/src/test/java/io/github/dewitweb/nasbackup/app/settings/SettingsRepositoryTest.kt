@@ -1,6 +1,7 @@
 package io.github.dewitweb.nasbackup.app.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -38,6 +39,10 @@ class SettingsRepositoryTest {
         wifiOnly = false,
         chargingOnly = true,
         includeVideos = false,
+        folders = listOf(
+            BackupFolder("content://com.android.externalstorage.documents/tree/primary%3ADownload", "Download"),
+            BackupFolder("content://com.android.externalstorage.documents/tree/primary%3AWhatsApp", "Whats\tApp"),
+        ),
     )
 
     @Test
@@ -48,7 +53,8 @@ class SettingsRepositoryTest {
     @Test
     fun `saves and loads all fields`() = scope.runTest {
         repo().save(settings)
-        assertEquals(settings, repo().current())
+        val expected = settings.copy(folders = listOf(settings.folders[0], settings.folders[1].copy(name = "Whats App")))
+        assertEquals(expected, repo().current())
     }
 
     @Test
@@ -72,7 +78,9 @@ class SettingsRepositoryTest {
     fun `update changes only the given fields and clearing the host key removes it`() = scope.runTest {
         val repo = repo()
         repo.save(settings)
+        val clean = settings.copy(folders = settings.folders.take(1))
+        repo.save(clean)
         repo.update { it.copy(hostKeyFingerprint = null, wifiOnly = true) }
-        assertEquals(settings.copy(hostKeyFingerprint = null, wifiOnly = true), repo.current())
+        assertEquals(clean.copy(hostKeyFingerprint = null, wifiOnly = true), repo.current())
     }
 }

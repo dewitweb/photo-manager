@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,7 @@ class SettingsRepository(
             p[WIFI_ONLY] = settings.wifiOnly
             p[CHARGING_ONLY] = settings.chargingOnly
             p[INCLUDE_VIDEOS] = settings.includeVideos
+            p[FOLDERS] = settings.folders.joinToString("\n") { "${it.name.replace('\t', ' ').replace('\n', ' ')}\t${it.treeUri}" }
         }
     }
 
@@ -49,6 +51,10 @@ class SettingsRepository(
             wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
             includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
+            folders = p[FOLDERS].orEmpty().lines().mapNotNull { line ->
+                val tab = line.indexOf('\t')
+                if (tab <= 0 || tab == line.lastIndex) null else BackupFolder(treeUri = line.substring(tab + 1), name = line.substring(0, tab))
+            },
         )
     }
 
@@ -62,5 +68,6 @@ class SettingsRepository(
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only")
         val INCLUDE_VIDEOS = booleanPreferencesKey("include_videos")
+        val FOLDERS = stringPreferencesKey("folders")
     }
 }

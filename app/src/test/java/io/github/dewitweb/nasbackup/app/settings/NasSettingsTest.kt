@@ -1,6 +1,7 @@
 package io.github.dewitweb.nasbackup.app.settings
 
 import io.github.dewitweb.nasbackup.app.settings.NasSettings.Problem
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,6 +57,18 @@ class NasSettingsTest {
         assertEquals(listOf(Problem.INVALID_PHOTO_DIR), complete.copy(photoBaseDir = "/").problems())
         assertEquals(listOf(Problem.INVALID_PHOTO_DIR), complete.copy(photoBaseDir = "/photo/../etc").problems())
         assertEquals(listOf(Problem.INVALID_FOLDER_DIR), complete.copy(folderBaseDir = "docs").problems())
+    }
+
+    @Test
+    fun `chosen folders require a valid folder base dir and unique names`() {
+        val download = BackupFolder("content://t/1", "Download")
+        assertEquals(listOf(Problem.INVALID_FOLDER_DIR), complete.copy(folders = listOf(download)).problems())
+        val withDir = complete.copy(folderBaseDir = "/homes/wouter/Telefoon")
+        assertTrue(withDir.copy(folders = listOf(download)).problems().isEmpty())
+        assertEquals(
+            listOf(Problem.DUPLICATE_FOLDER_NAME),
+            withDir.copy(folders = listOf(download, BackupFolder("content://t/2", "download"))).problems(),
+        )
     }
 
     @Test
