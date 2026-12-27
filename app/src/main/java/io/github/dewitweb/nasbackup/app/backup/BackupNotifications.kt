@@ -17,6 +17,7 @@ object BackupNotifications {
     const val ID_ATTENTION = 2
     const val ID_RESTORE_PROGRESS = 3
     const val ID_RESTORE_DONE = 4
+    const val ID_RESTORE_WAITING = 5
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)

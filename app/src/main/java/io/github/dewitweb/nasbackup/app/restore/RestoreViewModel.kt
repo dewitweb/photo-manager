@@ -35,12 +35,15 @@ class RestoreViewModel(
     private val walk: suspend (NasTreeWalker) -> List<NasFolder>,
     private val startRestore: suspend (List<String>) -> Unit,
     running: Flow<RestoreProgress?> = flowOf(null),
+    /** Restarts restores whose lists were kept, e.g. after they could not start in the background. */
+    resumeKept: suspend () -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(RestoreState())
     val state: StateFlow<RestoreState> = _state.asStateFlow()
     private var collectJob: Job? = null
 
     init {
+        viewModelScope.launch { resumeKept() }
         viewModelScope.launch { running.collect { p -> _state.update { it.copy(running = p) } } }
     }
 

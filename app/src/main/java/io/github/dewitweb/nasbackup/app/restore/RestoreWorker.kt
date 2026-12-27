@@ -69,7 +69,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             // Android 12+ refuses a foreground service started from the background (ForegroundServiceStartNotAllowedException).
             // Nothing was written to the phone yet; keep the list, retry later and let the user continue from the app.
             // After a few attempts stop retrying (so restores chained behind it can run); the list stays for resumeAll.
-            notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreWaiting(applicationContext))
+            notify(BackupNotifications.ID_RESTORE_WAITING, BackupNotifications.restoreWaiting(applicationContext))
             return@withContext if (runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
         var lastUpdate = 0L
@@ -125,6 +125,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         const val KEY_TOTAL = "total"
         const val UNIQUE_WORK = "restore"
         private const val PROGRESS_INTERVAL_MS = 1_000L
+        private const val REQUEST_TAG_PREFIX = "restore-request:"
         private const val MAX_ATTEMPTS = 5
         private const val BACKOFF_MINUTES = 1L
 
@@ -135,18 +136,23 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
                 .addTag(TAG)
+                .addTag(REQUEST_TAG_PREFIX + requestId)
                 .build()
             workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
             return request.id
         }
 
         /**
-         * Starts all unfinished restores again now, e.g. when the user opens the app after a restore could not start
-         * in the background. Every list left in [queue] is queued once, so none is lost or run twice.
+         * Queues every list left in [queue] that has no unfinished work, e.g. one that gave up because it could not start
+         * in the background. Called when the app opens; running and waiting restores are left alone. Blocking.
          */
         fun resumeAll(workManager: WorkManager, queue: RestoreQueue): List<UUID> {
-            workManager.cancelUniqueWork(UNIQUE_WORK)
-            return queue.ids().map { enqueue(workManager, it) }
+            val active = workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get()
+                .filterNot { it.state.isFinished }
+                .flatMap { it.tags }
+                .filter { it.startsWith(REQUEST_TAG_PREFIX) }
+                .mapTo(HashSet()) { it.removePrefix(REQUEST_TAG_PREFIX) }
+            return queue.ids().filterNot(active::contains).map { enqueue(workManager, it) }
         }
 
         /** Unreachable NAS: retry the files left a few times; otherwise done (problems are in the summary notification). */

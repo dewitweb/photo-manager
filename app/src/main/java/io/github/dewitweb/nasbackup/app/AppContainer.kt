@@ -127,7 +127,7 @@ class AppContainer(private val context: Context) {
     }
 
     fun resumeRestores() {
-        appScope.launch(Dispatchers.IO) { RestoreWorker.resumeAll(WorkManager.getInstance(context), restoreQueue) }
+        appScope.launch(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(WorkManager.getInstance(context), restoreQueue) } }
     }
 
     fun restoreViewModel(): RestoreViewModel {
@@ -138,6 +138,7 @@ class AppContainer(private val context: Context) {
                 val id = withContext(Dispatchers.IO) { restoreQueue.add(paths) }
                 RestoreWorker.enqueue(workManager, id)
             },
+            resumeKept = { withContext(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(workManager, restoreQueue) } } },
             running = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG).map { infos ->
                 infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->
                     RestoreProgress(p.getInt(RestoreWorker.KEY_DONE, 0), p.getInt(RestoreWorker.KEY_TOTAL, 0))

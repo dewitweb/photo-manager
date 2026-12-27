@@ -53,7 +53,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) handleIntent(intent)
         setContent { MaterialTheme { App() } }
     }
 
@@ -62,7 +61,10 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    /** Continues restores that could not start in the background, now that the app is in the foreground. */
+    /**
+     * Continues restores that could not start in the background, now that the app is in the foreground.
+     * On a normal start the restore view model does this.
+     */
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == ACTION_RESUME_RESTORE) container.resumeRestores()
     }

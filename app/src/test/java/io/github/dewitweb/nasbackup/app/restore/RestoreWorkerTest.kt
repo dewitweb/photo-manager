@@ -15,7 +15,12 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -27,6 +32,7 @@ import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +40,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.util.UUID
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class RestoreWorkerTest {
     @get:Rule
@@ -70,8 +77,12 @@ class RestoreWorkerTest {
             RestoreWorker(appContext, workerParameters, deps)
     }
 
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
     @Before
     fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
         queue = RestoreQueue(tmp.root.resolve("restore"))
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
@@ -105,7 +116,7 @@ class RestoreWorkerTest {
     }
 
     @Test
-    fun `regression - a refused foreground start retries later without leaving phone items and resumes from the app`() {
+    fun `regression - a refused foreground start retries later without leaving phone items or being queued twice`() {
         foregroundAllowed = false
         val request = queue.add(listOf("/photo/Camera/2026/03/a.jpg"))
         val waiting = run(RestoreWorker.enqueue(workManager, request))
@@ -113,9 +124,23 @@ class RestoreWorkerTest {
         assertEquals(WorkInfo.State.ENQUEUED, waiting.state)
         assertEquals(listOf(request), queue.ids())
         assertTrue(phone.pendingItems.isEmpty() && phone.files.isEmpty())
+        assertTrue(RestoreWorker.resumeAll(workManager, queue).isEmpty())
+    }
+
+    @Test
+    fun `regression - a list kept by a restore that gave up is restarted when the app opens`() {
+        foregroundAllowed = false
+        val request = queue.add(listOf("/photo/Camera/2026/03/a.jpg"))
+        val gaveUp = TestListenableWorkerBuilder<RestoreWorker>(context)
+            .setInputData(workDataOf(RestoreWorker.KEY_REQUEST to request))
+            .setWorkerFactory(factory)
+            .setRunAttemptCount(10)
+            .build()
+        assertTrue(runBlocking { gaveUp.doWork() } is Result.Success)
 
         foregroundAllowed = true
-        val resumed = RestoreWorker.resumeAll(workManager, queue)
+        var resumed = emptyList<UUID>()
+        RestoreViewModel(walk = { emptyList() }, startRestore = {}, resumeKept = { resumed = RestoreWorker.resumeAll(workManager, queue) })
         assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
         assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
         assertTrue(queue.ids().isEmpty())
