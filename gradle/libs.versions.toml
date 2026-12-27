@@ -31,7 +31,12 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version = "2.0.17" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version = "2.0.17" }
 junit4 = { module = "junit:junit", version = "4.13.2" }
-androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.17.0" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.20.0" }
+androidx-documentfile = { module = "androidx.documentfile:documentfile", version = "1.1.0" }
+androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
+androidx-test-core = { module = "androidx.test:core-ktx", version = "1.7.0" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit-ktx", version = "1.3.0" }
+robolectric = { module = "org.robolectric:robolectric", version = "4.18.1" }
 
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
