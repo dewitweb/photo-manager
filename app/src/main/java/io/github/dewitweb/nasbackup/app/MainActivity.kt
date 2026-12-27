@@ -40,9 +40,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
@@ -53,6 +55,8 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
@@ -61,6 +65,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { MaterialTheme { App() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            val declined = container.settings.manageMediaDeclined.first()
+            if (ManageMediaPrompt.declinedAfter(declined, container.phoneTrash.manageMediaGranted()) != declined) {
+                container.settings.setManageMediaDeclined(false)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
