@@ -104,15 +104,18 @@ class MainActivity : ComponentActivity() {
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let { settingsVm.addFolder(takeFolder(it)) }
         }
+        var shownTrashRequest by rememberSaveable { mutableStateOf<Long?>(null) }
         val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            container.phoneTrash.onResult(result.resultCode == RESULT_OK)
+            shownTrashRequest?.let { container.phoneTrash.onResult(it, result.resultCode == RESULT_OK) }
+            shownTrashRequest = null
         }
         LaunchedEffect(Unit) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 container.phoneTrash.requests.collect { request ->
-                    if (request.pending) {
-                        container.phoneTrash.launching(request)
+                    if (container.phoneTrash.launching(request)) {
+                        shownTrashRequest = request.id
                         trashLauncher.launch(IntentSenderRequest.Builder(request.sender).build())
+                        request.awaitDone()
                     }
                 }
             }

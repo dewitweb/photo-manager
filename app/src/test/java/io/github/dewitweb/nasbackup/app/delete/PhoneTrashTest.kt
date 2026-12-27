@@ -27,17 +27,47 @@ class PhoneTrashTest {
         val first = async { trash.trash(listOf("content://media/1")) }
         runCurrent()
         val lost = trash.requests.first()
-        trash.launching(lost)
         advanceTimeBy(1_001)
         assertFalse(first.await())
-        assertFalse(lost.pending)
+        assertFalse(trash.launching(lost))
 
         val second = async { trash.trash(listOf("content://media/2")) }
         runCurrent()
         val request = trash.requests.first()
-        assertTrue(request.pending)
-        trash.launching(request)
-        trash.onResult(true)
+        assertTrue(trash.launching(request))
+        trash.onResult(request.id, true)
         assertTrue(second.await())
+    }
+
+    @Test
+    fun `regression - a confirmation answered long after it was shown is still applied`() = runTest {
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val request = trash.requests.first()
+        assertTrue(trash.launching(request))
+        advanceTimeBy(600_000)
+        assertFalse(deleting.isCompleted)
+        trash.onResult(request.id, true)
+        assertTrue(deleting.await())
+    }
+
+    @Test
+    fun `regression - a stale dialog result does not complete a newer request`() = runTest {
+        val first = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        val old = trash.requests.first()
+        trash.launching(old)
+        trash.onResult(old.id, false)
+        assertFalse(first.await())
+
+        val second = async { trash.trash(listOf("content://media/2")) }
+        runCurrent()
+        val request = trash.requests.first()
+        trash.launching(request)
+        trash.onResult(old.id, true)
+        runCurrent()
+        assertFalse(second.isCompleted)
+        trash.onResult(request.id, false)
+        assertFalse(second.await())
     }
 }

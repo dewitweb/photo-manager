@@ -16,17 +16,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** One Android trash confirmation for the activity to launch; skip it when it is no longer [pending]. */
-class TrashRequest(val sender: IntentSender) {
+/** One Android trash confirmation for the activity to launch; [id] ties the dialog result to this request. */
+class TrashRequest(val id: Long, val sender: IntentSender) {
+    internal val shown = CompletableDeferred<Unit>()
     internal val result = CompletableDeferred<Boolean>()
-    val pending: Boolean get() = !result.isCompleted
+
+    /** Suspends until the dialog of this request answered (or the request was given up before it was shown). */
+    suspend fun awaitDone() {
+        result.await()
+    }
 }
 
 /**
  * Moves phone photos/videos to the Android trash (restorable for 30 days). Android asks the user to confirm unless
- * the app has "Media beheren" access; the activity launches each [requests] item while it is started, calls
- * [launching] and reports back via [onResult]. Without an answer within [timeoutMillis] the delete counts as
- * cancelled, so a lost confirmation never blocks later deletes.
+ * the app has "Media beheren" access. The activity launches each [requests] item while it is started, one dialog at
+ * a time: it calls [launching] first and reports the answer via [onResult]. A request not shown within
+ * [timeoutMillis] counts as cancelled, so a lost request never blocks later deletes; once shown, the app waits for
+ * the user's real answer.
  */
 class PhoneTrash(
     private val context: Context,
@@ -36,28 +42,47 @@ class PhoneTrash(
     },
 ) {
     private val mutex = Mutex()
+    private val lock = Any()
     private val _requests = Channel<TrashRequest>(Channel.UNLIMITED)
     val requests: Flow<TrashRequest> = _requests.receiveAsFlow()
-    @Volatile private var launched: TrashRequest? = null
+    private var lastId = 0L
+    private var launched: TrashRequest? = null
     @Volatile private var continueWithConfirmation = false
 
     suspend fun trash(uris: List<String>): Boolean = mutex.withLock {
-        val request = TrashRequest(createRequest(uris))
+        val request = TrashRequest(synchronized(lock) { ++lastId }, createRequest(uris))
         try {
             _requests.send(request)
-            withTimeoutOrNull(timeoutMillis) { request.result.await() } ?: false
+            val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
+            if (!shown && synchronized(lock) { giveUpUnlessShown(request) }) return@withLock false
+            request.result.await()
         } finally {
             request.result.complete(false)
         }
     }
 
-    fun launching(request: TrashRequest) {
-        launched = request
+    /** True when the timed-out request was not shown yet and is now given up. */
+    private fun giveUpUnlessShown(request: TrashRequest): Boolean {
+        if (request.shown.isCompleted) return false
+        request.result.complete(false)
+        return true
     }
 
-    fun onResult(trashed: Boolean) {
-        launched?.result?.complete(trashed)
-        launched = null
+    /** Returns false when the request was already given up; the activity must not show it then. */
+    fun launching(request: TrashRequest): Boolean = synchronized(lock) {
+        if (request.result.isCompleted) return false
+        launched = request
+        request.shown.complete(Unit)
+        true
+    }
+
+    /** Answers for requests other than the one on screen (stale dialogs) are ignored. */
+    fun onResult(id: Long, trashed: Boolean) {
+        synchronized(lock) {
+            val request = launched?.takeIf { it.id == id } ?: return
+            launched = null
+            request.result.complete(trashed)
+        }
     }
 
     /** True before the first phone delete while the app lacks "Media beheren" access and the user was not asked yet. */
