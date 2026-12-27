@@ -23,6 +23,8 @@ class ContentLocalFile(
     override val size: Long get() = entity.size
     override val capturedAt: Instant get() = Instant.ofEpochMilli(entity.capturedAt)
     override val relativePath: String get() = entity.relativePath
+    override val category: String?
+        get() = if (entity.source == MediaStoreScanner.SOURCE) MediaCategory.of(entity.relativePath) else null
 
     override fun open(): InputStream {
         val uri = entity.uri.toUri()

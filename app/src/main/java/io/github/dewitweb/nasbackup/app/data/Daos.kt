@@ -54,6 +54,16 @@ interface BackupFileDao {
     @Query("UPDATE backup_files SET status = 'PENDING', attempts = 0, last_error = NULL WHERE status = 'FAILED'")
     suspend fun retryFailed()
 
+    @Query("SELECT * FROM backup_files WHERE source = :source AND status = 'DONE' AND remote_path IS NOT NULL")
+    suspend fun done(source: String): List<BackupFileEntity>
+
+    @Query("UPDATE backup_files SET remote_path = :remotePath WHERE `key` = :key")
+    suspend fun updateRemotePath(key: String, remotePath: String)
+
+    /** The NAS copy is gone: back the file up again. */
+    @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` = :key")
+    suspend fun markPending(key: String)
+
     /**
      * Reconciles a full scan of [source] with the database:
      * new files and files whose size or modification time changed become PENDING; files no longer present

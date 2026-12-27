@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -54,7 +55,7 @@ class BackupCoordinatorTest {
     private var connect: () -> RemoteFs = nas::connect
 
     private fun photo(id: Int, size: Int = 1000): ScannedFile {
-        val f = ScannedFile("media:$id", "media", "content://media/$id", "IMG_$id.jpg", "DCIM/IMG_$id.jpg", size.toLong(), 1, march)
+        val f = ScannedFile("media:$id", "media", "content://media/$id", "IMG_$id.jpg", "DCIM/Camera/IMG_$id.jpg", size.toLong(), 1, march)
         localData[f.key] = Random(id).nextBytes(size)
         mediaFiles += f
         return f
@@ -72,7 +73,10 @@ class BackupCoordinatorTest {
         index = RoomUploadIndex(db.contentIndex()),
         scanMedia = { if (!mediaPermission) throw SecurityException("no permission") else mediaFiles.toList() },
         scanFolder = { if (!folderReadable) throw SecurityException("revoked") else folderFiles.toList() },
-        openFile = { e -> TestFile(e.name, localData.getValue(e.key), Instant.ofEpochMilli(e.capturedAt), e.relativePath, e.key) },
+        openFile = { e ->
+            val category = if (e.source == "media") MediaCategory.of(e.relativePath) else null
+            TestFile(e.name, localData.getValue(e.key), Instant.ofEpochMilli(e.capturedAt), e.relativePath, e.key, category)
+        },
         connector = { { connect() } },
         zone = ZoneId.of("UTC"),
         retry = RetryPolicy(maxAttemptsPerFile = 2, maxReconnects = 1, initialBackoffMillis = 0, maxBackoffMillis = 0),
@@ -104,11 +108,11 @@ class BackupCoordinatorTest {
         val outcome = coordinator().run(settings)
 
         assertEquals(BackupOutcome.Finished(uploaded = 2, alreadyPresent = 0, failed = 0), outcome)
-        assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/2026/03/IMG_1.jpg"])
+        assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/Camera/2026/03/IMG_1.jpg"])
         assertArrayEquals(localData["${download.source}:1"], nas.files["/backup/Phone/Download/Work/report.pdf"])
         val entity = db.files().get("media:1")!!
         assertEquals(BackupStatus.DONE, entity.status)
-        assertEquals("/photo/Phone/2026/03/IMG_1.jpg", entity.remotePath)
+        assertEquals("/photo/Phone/Camera/2026/03/IMG_1.jpg", entity.remotePath)
         assertEquals(42L, entity.backedUpAt)
     }
 
@@ -198,5 +202,54 @@ class BackupCoordinatorTest {
         val updates = mutableListOf<Pair<Int, Int>>()
         coordinator().run(settings.copy(folders = emptyList())) { done, total, _, _, _ -> updates += done to total }
         assertEquals(2 to 2, updates.last())
+    }
+
+    @Test
+    fun `without folder per app photos go directly into year and month`() = runTest {
+        photo(1)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/2026/03/IMG_1.jpg"])
+    }
+
+    @Test
+    fun `turning folder per app on moves existing backups without uploading them again`() = runTest {
+        photo(1)
+        nas.put("/photo/Phone/2026/03/@eaDir/IMG_1.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(1))
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        val written = nas.bytesWritten
+
+        val outcome = coordinator().run(settings)
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0, relocated = 1), outcome)
+        assertEquals(written, nas.bytesWritten)
+        assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/Camera/2026/03/IMG_1.jpg"])
+        assertEquals(setOf("/photo/Phone/Camera/2026/03/IMG_1.jpg"), nas.files.keys)
+        assertTrue("/photo/Phone/2026" !in nas.dirs)
+        assertEquals("/photo/Phone/Camera/2026/03/IMG_1.jpg", db.files().get("media:1")!!.remotePath)
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+    }
+
+    @Test
+    fun `regression - a backup that disappeared from the NAS while moving is uploaded again`() = runTest {
+        photo(1)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        nas.files.clear()
+
+        coordinator().run(settings)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(settings))
+        assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/Camera/2026/03/IMG_1.jpg"])
+    }
+
+    @Test
+    fun `regression - backups outside the current photo folder are never moved`() = runTest {
+        photo(1)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+
+        val outcome = coordinator().run(settings.copy(photoBaseDir = "/photo/Other"))
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), outcome)
+        assertEquals(setOf("/photo/Phone/2026/03/IMG_1.jpg"), nas.files.keys)
     }
 }
