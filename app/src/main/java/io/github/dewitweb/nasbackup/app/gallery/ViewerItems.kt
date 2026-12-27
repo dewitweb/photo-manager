@@ -1,5 +1,6 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import java.time.Instant
@@ -16,6 +17,7 @@ fun NasGalleryState.viewerRequest(opened: NasMedia): ViewerRequest {
     return ViewerRequest(
         items.map { it.toViewerItem(sectionTitle(NasFolder(it.path.substringBeforeLast('/'), emptyList(), emptyList()))) },
         items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0),
+        LockScope.NAS,
     )
 }
 

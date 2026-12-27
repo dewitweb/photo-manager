@@ -10,9 +10,12 @@ import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -29,6 +32,8 @@ data class NasGalleryState(
     val sections: List<NasFolder> = emptyList(),
     val loadingMore: Boolean = false,
     val endReached: Boolean = false,
+    /** NAS paths locked against deleting. */
+    val locked: Set<String> = emptySet(),
 ) {
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
@@ -50,6 +55,8 @@ class NasGalleryViewModel(
     private val browse: suspend (String) -> NasFolder,
     private val continuous: suspend () -> Boolean = { false },
     private val walk: suspend (NasTreeWalker) -> List<NasFolder> = { emptyList() },
+    locks: Flow<List<String>> = flowOf(emptyList()),
+    private val setLocked: suspend (path: String, locked: Boolean) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     val state: StateFlow<NasGalleryState> = _state.asStateFlow()
@@ -57,7 +64,13 @@ class NasGalleryViewModel(
     private var walker: NasTreeWalker? = null
 
     init {
+        viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
         reload()
+    }
+
+    fun toggleLock(path: String) {
+        val locked = path in _state.value.locked
+        viewModelScope.launch { setLocked(path, !locked) }
     }
 
     /** Starts again at the photo folder, e.g. after the settings changed. */
@@ -66,16 +79,16 @@ class NasGalleryViewModel(
         loadJob = viewModelScope.launch {
             val root = rootDir()?.takeIf { it.isNotBlank() }?.let(RemotePaths::normalizeBaseDir)
             if (root == null) {
-                _state.value = NasGalleryState(loading = false, error = NasError.NOT_CONFIGURED)
+                _state.value = NasGalleryState(loading = false, error = NasError.NOT_CONFIGURED, locked = _state.value.locked)
                 return@launch
             }
             if (continuous()) {
                 walker = NasTreeWalker(root)
-                _state.value = NasGalleryState(root = root, path = root, loading = true, continuous = true)
+                _state.value = NasGalleryState(root = root, path = root, loading = true, continuous = true, locked = _state.value.locked)
                 loadNextSections()
             } else {
                 walker = null
-                _state.value = NasGalleryState(root = root)
+                _state.value = NasGalleryState(root = root, locked = _state.value.locked)
                 load(root, root)
             }
         }

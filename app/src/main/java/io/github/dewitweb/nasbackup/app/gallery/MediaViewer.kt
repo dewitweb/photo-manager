@@ -15,7 +15,9 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -27,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -51,7 +54,8 @@ data class ViewerItem(
     val fallbackMonth: YearMonth? = null,
 )
 
-data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int)
+/** [lockScope] tells which locks apply: phone photos and NAS files are locked separately. */
+data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val lockScope: LockScope = LockScope.PHONE)
 
 /** Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. */
 @Composable
@@ -60,6 +64,8 @@ fun MediaViewer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     lookupTakenAt: suspend (ViewerItem) -> LocalDateTime? = { null },
+    locked: Set<String> = emptySet(),
+    onToggleLock: (ViewerItem) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = request.startIndex.coerceIn(0, (request.items.size - 1).coerceAtLeast(0))) {
@@ -67,7 +73,11 @@ fun MediaViewer(
     }
     VerticalPager(state = pager, modifier = modifier.fillMaxSize().background(Color.Black).testTag("viewer"), key = { request.items[it].id }) { page ->
         val item = request.items[page]
-        Box(Modifier.fillMaxSize().testTag("viewerPage:${item.id}")) {
+        LockMenuBox(
+            locked = item.id in locked,
+            onToggleLock = { onToggleLock(item) },
+            modifier = Modifier.fillMaxSize().testTag("viewerPage:${item.id}"),
+        ) {
             AsyncImage(
                 model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
                 placeholder = null,
@@ -78,13 +88,13 @@ fun MediaViewer(
             if (item.kind == MediaKind.VIDEO) {
                 Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(72.dp), tint = Color.White)
             }
-            InfoHeader(item, lookupTakenAt)
+            InfoHeader(item, lookupTakenAt, item.id in locked)
         }
     }
 }
 
 @Composable
-private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?) {
+private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?, locked: Boolean) {
     val takenAt by produceState(item.takenAt, item.id) {
         if (value == null) value = runCatching { lookupTakenAt(item) }.getOrNull()
     }
@@ -94,7 +104,10 @@ private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> 
             .testTag("viewerHeader"),
     ) {
         if (item.folder.isNotEmpty()) Text(item.folder, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
-        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (locked) LockBadge()
+        }
         date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
     }
 }

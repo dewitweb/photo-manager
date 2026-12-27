@@ -51,6 +51,7 @@ fun NasGalleryScreen(
     onOpen: (NasMedia) -> Unit,
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
+    onToggleLock: (NasMedia) -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
@@ -69,7 +70,7 @@ fun NasGalleryScreen(
         }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, onOpen, onLoadMore, onRetry, onOpenSettings)
+            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, onOpen, onLoadMore, onRetry, onOpenSettings, onToggleLock)
             state.error != null -> ErrorMessage(state.error, onRetry, onOpenSettings)
             state.continuous -> Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
@@ -90,7 +91,7 @@ fun NasGalleryScreen(
                         Text(folder.name)
                     }
                 }
-                items(state.folder.media, key = { it.path }) { media -> MediaTile(media, onOpen) }
+                items(state.folder.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
             }
         }
     }
@@ -103,6 +104,7 @@ private fun ContinuousGrid(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleLock: (NasMedia) -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(96.dp),
@@ -118,7 +120,7 @@ private fun ContinuousGrid(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             }
-            items(section.media, key = { it.path }) { media -> MediaTile(media, onOpen) }
+            items(section.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, onOpen, onToggleLock) }
         }
         when {
             state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { ErrorMessage(state.error, onRetry, onOpenSettings) }
@@ -133,8 +135,13 @@ private fun ContinuousGrid(
 }
 
 @Composable
-private fun MediaTile(media: NasMedia, onOpen: (NasMedia) -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable { onOpen(media) }.testTag("nasTile:${media.name}")) {
+private fun MediaTile(media: NasMedia, locked: Boolean, onOpen: (NasMedia) -> Unit, onToggleLock: (NasMedia) -> Unit) {
+    LockMenuBox(
+        locked = locked,
+        onToggleLock = { onToggleLock(media) },
+        onClick = { onOpen(media) },
+        modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("nasTile:${media.name}"),
+    ) {
         AsyncImage(
             model = NasThumbnail(media.path, media.entry.size, media.entry.modifiedAt?.toEpochMilli() ?: 0, media.kind),
             contentDescription = media.name,
@@ -144,6 +151,7 @@ private fun MediaTile(media: NasMedia, onOpen: (NasMedia) -> Unit) {
         if (media.kind == MediaKind.VIDEO) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
+        if (locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
     }
 }
 

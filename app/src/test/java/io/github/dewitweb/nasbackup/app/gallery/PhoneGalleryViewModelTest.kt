@@ -36,10 +36,14 @@ class PhoneGalleryViewModelTest {
     private fun file(id: Int, name: String, at: String) =
         ScannedFile("media:$id", "media", "content://media/$id", name, "DCIM/Camera/$name", 1, 1, Instant.parse(at).toEpochMilli())
 
+    private val locks = MutableStateFlow(listOf<String>())
+
     private fun vm() = PhoneGalleryViewModel(
         scan = { if (!permission) throw SecurityException("denied") else files },
         statuses = statuses,
         zone = ZoneId.of("Europe/Amsterdam"),
+        locks = locks,
+        setLocked = { key, locked -> locks.value = if (locked) locks.value + key else locks.value - key },
     )
 
     @Test
@@ -83,5 +87,18 @@ class PhoneGalleryViewModelTest {
         permission = true
         vm.refresh()
         assertEquals(1, vm.state.value.months.single().items.size)
+    }
+
+    @Test
+    fun `locking and unlocking a photo shows on its item`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        val item = vm.state.value.months.single().items.single()
+
+        vm.toggleLock(item)
+        assertTrue(vm.state.value.months.single().items.single().locked)
+        vm.toggleLock(vm.state.value.months.single().items.single())
+        assertEquals(false, vm.state.value.months.single().items.single().locked)
     }
 }

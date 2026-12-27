@@ -8,6 +8,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.gallery.NasImageStore
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
@@ -64,4 +66,9 @@ class AppContainer(private val context: Context) {
     }
 
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
+
+    suspend fun setLocked(scope: LockScope, id: String, locked: Boolean) {
+        val dao = database.locks()
+        if (locked) dao.lock(LockEntity(scope, id)) else dao.unlock(scope, id)
+    }
 }

@@ -5,7 +5,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.gallery.MonthGroup
@@ -30,7 +32,12 @@ class PhoneGalleryScreenTest {
     private val december = YearMonth.of(2026, 12)
 
     private fun show(state: PhoneGalleryState, permission: Boolean = true) = compose.setContent {
-        PhoneGalleryScreen(state, permission, onRequestPermission = { opened += "permission" }, onOpen = { opened += it.key })
+        PhoneGalleryScreen(
+            state, permission,
+            onRequestPermission = { opened += "permission" },
+            onOpen = { opened += it.key },
+            onToggleLock = { opened += "lock:${it.key}" },
+        )
     }
 
     @Test
@@ -58,5 +65,19 @@ class PhoneGalleryScreenTest {
     @Test
     fun month_title_is_in_the_given_language() {
         assertEquals("december 2026", monthTitle(december, Locale.forLanguageTag("nl")))
+    }
+
+    @Test
+    fun long_press_offers_lock_and_locked_items_show_a_lock() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE),
+            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.DONE, locked = true),
+        )
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+        compose.onNodeWithContentDescription("Vergrendeld").assertIsDisplayed()
+
+        compose.onNodeWithTag("tile:media:1").performTouchInput { longClick() }
+        compose.onNodeWithText("Vergrendelen").performClick()
+        assertEquals(listOf("lock:media:1"), opened)
     }
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -28,6 +29,8 @@ data class PhoneItem(
     /** Folder on the phone, e.g. `DCIM/Camera`. */
     val folder: String = "",
     val capturedAtMillis: Long = 0,
+    /** Locked against deleting from the phone. */
+    val locked: Boolean = false,
 )
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
@@ -44,14 +47,19 @@ class PhoneGalleryViewModel(
     private val scan: suspend () -> List<ScannedFile>,
     statuses: Flow<List<KeyStatus>>,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    locks: Flow<List<String>> = flowOf(emptyList()),
+    private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val files = MutableStateFlow<Scan?>(null)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses) { scanned, keyStatuses ->
+    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks) { scanned, keyStatuses, locked ->
         when (scanned) {
             null -> PhoneGalleryState(loading = true)
             is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true)
-            is Scan.Files -> PhoneGalleryState(loading = false, months = group(scanned.files, keyStatuses.associate { it.key to it.status }))
+            is Scan.Files -> PhoneGalleryState(
+                loading = false,
+                months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
+            )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
@@ -69,13 +77,18 @@ class PhoneGalleryViewModel(
         }
     }
 
-    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>): List<MonthGroup> =
+    fun toggleLock(item: PhoneItem) {
+        viewModelScope.launch { setLocked(item.key, !item.locked) }
+    }
+
+    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
                 MonthGroup(month, inMonth.map { PhoneItem(
                         it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
                         folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
+                        locked = it.key in locked,
                     ) })
             }
 

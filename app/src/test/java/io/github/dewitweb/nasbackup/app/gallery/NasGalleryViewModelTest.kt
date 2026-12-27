@@ -36,7 +36,11 @@ class NasGalleryViewModelTest {
         browse = { path -> failure?.let { throw it } ?: nas.connect().use { NasBrowser().list(it, path) } },
         continuous = { continuous },
         walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
+        locks = locks,
+        setLocked = { path, locked -> locks.value = if (locked) locks.value + path else locks.value - path },
     )
+
+    private val locks = kotlinx.coroutines.flow.MutableStateFlow(listOf<String>())
 
     @Test
     fun `starts in the photo folder and navigates into folders and back up`() = runTest {
@@ -108,5 +112,15 @@ class NasGalleryViewModelTest {
         failure = null
         vm.retry()
         assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name })
+    }
+
+    @Test
+    fun `NAS files can be locked and unlocked`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.toggleLock("/photo/Phone/a.jpg")
+        assertEquals(setOf("/photo/Phone/a.jpg"), vm.state.value.locked)
+        vm.toggleLock("/photo/Phone/a.jpg")
+        assertEquals(emptySet<String>(), vm.state.value.locked)
     }
 }

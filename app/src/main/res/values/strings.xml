@@ -24,6 +24,9 @@
 
     <!-- Status -->
     <string name="gallery_phone_empty">Geen foto\'s of video\'s gevonden op de telefoon.</string>
+    <string name="gallery_lock">Vergrendelen</string>
+    <string name="gallery_unlock">Ontgrendelen</string>
+    <string name="gallery_locked">Vergrendeld</string>
     <string name="gallery_nas_empty">Deze map is leeg.</string>
     <string name="gallery_nas_unreachable">De NAS is niet bereikbaar.</string>
     <string name="gallery_nas_retry">Opnieuw proberen</string>

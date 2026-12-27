@@ -48,6 +48,7 @@ fun PhoneGalleryScreen(
     onRequestPermission: () -> Unit,
     onOpen: (PhoneItem) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleLock: (PhoneItem) -> Unit = {},
 ) {
     when {
         !hasMediaPermission || state.noPermission -> Column(
@@ -73,15 +74,20 @@ fun PhoneGalleryScreen(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }
-                items(group.items, key = { it.key }) { item -> Tile(item, onOpen) }
+                items(group.items, key = { it.key }) { item -> Tile(item, onOpen, onToggleLock) }
             }
         }
     }
 }
 
 @Composable
-private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable { onOpen(item) }.testTag("tile:${item.key}")) {
+private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit, onToggleLock: (PhoneItem) -> Unit) {
+    LockMenuBox(
+        locked = item.locked,
+        onToggleLock = { onToggleLock(item) },
+        onClick = { onOpen(item) },
+        modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("tile:${item.key}"),
+    ) {
         AsyncImage(
             model = LocalThumbnail(item.uri),
             contentDescription = item.name,
@@ -92,6 +98,7 @@ private fun Tile(item: PhoneItem, onOpen: (PhoneItem) -> Unit) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
         StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
     }
 }
 
