@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -65,6 +66,27 @@ class PhoneRestorerTest {
 
         phone.files["Pictures/WhatsApp/IMG-1.jpg"] = data.copyOf(10)
         assertEquals(RestoreOutcome.RESTORED, restore())
+    }
+
+    @Test
+    fun `regression - restoring the same NAS file twice yields one phone file when MediaStore renamed it`() = runTest {
+        nas.put(path, data)
+        phone.files["Pictures/WhatsApp/IMG-1.jpg"] = byteArrayOf(1, 2, 3)
+
+        assertEquals(RestoreOutcome.RESTORED, restore())
+        assertArrayEquals(data, phone.files["Pictures/WhatsApp/IMG-1 (1).jpg"])
+        assertEquals(RestoreOutcome.ALREADY_ON_PHONE, restore())
+        assertEquals(setOf("Pictures/WhatsApp/IMG-1.jpg", "Pictures/WhatsApp/IMG-1 (1).jpg"), phone.files.keys)
+    }
+
+    @Test
+    fun `renamed names are recognized only for the MediaStore clash pattern`() {
+        assertTrue(MediaStoreNames.isSameOrRenamed("IMG-1 (12).jpg", "IMG-1.jpg"))
+        assertTrue(MediaStoreNames.isSameOrRenamed("clip (1)", "clip"))
+        assertFalse(MediaStoreNames.isSameOrRenamed("IMG-1 (a).jpg", "IMG-1.jpg"))
+        assertFalse(MediaStoreNames.isSameOrRenamed("IMG-1 ().jpg", "IMG-1.jpg"))
+        assertFalse(MediaStoreNames.isSameOrRenamed("IMG-10.jpg", "IMG-1.jpg"))
+        assertFalse(MediaStoreNames.isSameOrRenamed("IMG-1 (1).png", "IMG-1.jpg"))
     }
 
     @Test

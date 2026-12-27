@@ -53,7 +53,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleIntent(intent)
         setContent { MaterialTheme { App() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Continues restores that could not start in the background, now that the app is in the foreground. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_RESUME_RESTORE) container.resumeRestores()
     }
 
     @Composable
@@ -199,6 +210,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val ACTION_RESUME_RESTORE = "io.github.dewitweb.nasbackup.RESUME_RESTORE"
 
         /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
         fun folderName(treeDocumentId: String): String =

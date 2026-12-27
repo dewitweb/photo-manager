@@ -16,31 +16,63 @@ import androidx.work.workDataOf
 import io.github.dewitweb.nasbackup.app.NasBackupApp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Restores one list of NAS files ([RestoreQueue]) to the phone as a foreground (data sync) job. */
-class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    private val container get() = (applicationContext as NasBackupApp).container
+/**
+ * Restores one list of NAS files ([RestoreQueue]) to the phone as a foreground (data sync) job.
+ * Restores are chained one after another, so a restore never ends as failed (that would cancel the ones behind it):
+ * problems are reported in its notification instead. Only an unreachable NAS is retried.
+ */
+class RestoreWorker(context: Context, params: WorkerParameters, private val deps: Dependencies) : CoroutineWorker(context, params) {
+    constructor(context: Context, params: WorkerParameters) : this(context, params, ContainerDependencies(context))
+
+    interface Dependencies {
+        val queue: RestoreQueue
+
+        suspend fun settings(): NasSettings
+
+        fun runner(settings: NasSettings): RestoreRunner
+
+        suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) = worker.setForeground(info)
+    }
+
+    private class ContainerDependencies(context: Context) : Dependencies {
+        private val container = (context.applicationContext as NasBackupApp).container
+        override val queue get() = container.restoreQueue
+
+        override suspend fun settings() = container.settings.current()
+
+        override fun runner(settings: NasSettings) = container.restoreRunner(settings)
+    }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val id = inputData.getString(KEY_REQUEST) ?: return@withContext Result.failure()
-        val queue = container.restoreQueue
+        val id = inputData.getString(KEY_REQUEST) ?: return@withContext Result.success()
+        val queue = deps.queue
         val paths = queue.load(id) ?: return@withContext Result.success()
-        val settings = container.settings.current()
+        val settings = deps.settings()
         if (!settings.canConnect || settings.photoBaseDir.isBlank()) {
             queue.remove(id)
             notifyFinished(applicationContext.getString(R.string.attention_not_configured))
-            return@withContext Result.failure()
+            return@withContext Result.success()
         }
-        setForeground(foregroundInfo(0, paths.size, null))
+        try {
+            deps.startForeground(this@RestoreWorker, foregroundInfo(0, paths.size, null))
+        } catch (_: IllegalStateException) {
+            // Android 12+ refuses a foreground service started from the background (ForegroundServiceStartNotAllowedException).
+            // Nothing was written to the phone yet; keep the list, retry later and let the user continue from the app.
+            notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreWaiting(applicationContext))
+            return@withContext Result.retry()
+        }
         var lastUpdate = 0L
-        val report = container.restoreRunner(settings).run(
+        val report = deps.runner(settings).run(
             paths,
             progress = { done, total, name ->
                 val now = System.currentTimeMillis()
@@ -76,12 +108,13 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
 
+    private fun notifyFinished(text: String) =
+        notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreFinished(applicationContext, text))
+
     @android.annotation.SuppressLint("MissingPermission")
-    private fun notifyFinished(text: String) {
+    private fun notify(id: Int, notification: android.app.Notification) {
         val manager = NotificationManagerCompat.from(applicationContext)
-        if (manager.areNotificationsEnabled()) {
-            manager.notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreFinished(applicationContext, text))
-        }
+        if (manager.areNotificationsEnabled()) manager.notify(id, notification)
     }
 
     companion object {
@@ -89,13 +122,13 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_REQUEST = "request"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
-        private const val UNIQUE_WORK = "restore"
+        const val UNIQUE_WORK = "restore"
         private const val PROGRESS_INTERVAL_MS = 1_000L
         private const val MAX_ATTEMPTS = 5
         private const val BACKOFF_MINUTES = 1L
 
-        /** Queues the restore of list [requestId]; restores run one after another. */
-        fun enqueue(workManager: WorkManager, requestId: String) {
+        /** Queues the restore of list [requestId]; restores run one after another. Returns the work id. */
+        fun enqueue(workManager: WorkManager, requestId: String): UUID {
             val request = OneTimeWorkRequestBuilder<RestoreWorker>()
                 .setInputData(workDataOf(KEY_REQUEST to requestId))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -103,16 +136,22 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 .addTag(TAG)
                 .build()
             workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            return request.id
         }
 
-        /** Unreachable NAS: retry the files left a few times; problems needing the user: stop; otherwise success. */
+        /**
+         * Starts all unfinished restores again now, e.g. when the user opens the app after a restore could not start
+         * in the background. Every list left in [queue] is queued once, so none is lost or run twice.
+         */
+        fun resumeAll(workManager: WorkManager, queue: RestoreQueue): List<UUID> {
+            workManager.cancelUniqueWork(UNIQUE_WORK)
+            return queue.ids().map { enqueue(workManager, it) }
+        }
+
+        /** Unreachable NAS: retry the files left a few times; otherwise done (problems are in the summary notification). */
         fun toResult(report: RestoreReport, attempt: Int): Result {
             val stop = report.stoppedBy ?: return Result.success()
-            return when {
-                needsUser(stop) -> Result.failure()
-                attempt + 1 < MAX_ATTEMPTS -> Result.retry()
-                else -> Result.failure()
-            }
+            return if (!needsUser(stop) && attempt + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
 
         fun summaryText(context: Context, report: RestoreReport): String {

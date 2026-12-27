@@ -8,7 +8,10 @@ interface PhoneMediaStore {
     /** True when the media item at [uri] still exists on the phone. */
     fun exists(uri: String): Boolean
 
-    /** True when [folder] (RELATIVE_PATH, ending with `/`) already holds a finished file [name] of [size] bytes. */
+    /**
+     * True when [folder] (RELATIVE_PATH, ending with `/`) already holds a finished file of [size] bytes named [name]
+     * or named as MediaStore renames it on a name clash ([MediaStoreNames.isSameOrRenamed]).
+     */
     fun hasFile(folder: String, name: String, size: Long): Boolean
 
     /**
@@ -16,4 +19,17 @@ interface PhoneMediaStore {
      * one is left. [RestoreTarget.commit] makes it visible, [RestoreTarget.discard] removes it.
      */
     fun pending(folder: String, name: String, kind: MediaKind): RestoreTarget
+}
+
+object MediaStoreNames {
+    /** True when [candidate] is [name] or the name MediaStore gives it when [name] is taken, e.g. `X (1).jpg` for `X.jpg`. */
+    fun isSameOrRenamed(candidate: String, name: String): Boolean {
+        if (candidate == name) return true
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val ext = name.substring(stem.length)
+        if (!candidate.startsWith("$stem (") || !candidate.endsWith(")$ext")) return false
+        val number = candidate.substring(stem.length + 2, candidate.length - ext.length - 1)
+        return number.isNotEmpty() && number.all(Char::isDigit)
+    }
 }

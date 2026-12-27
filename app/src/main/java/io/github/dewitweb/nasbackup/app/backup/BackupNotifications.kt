@@ -66,10 +66,20 @@ object BackupNotifications {
             .setContentIntent(openApp(context))
             .build()
 
-    private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+    /** A restore could not start in the background; tapping opens the app, which continues it. */
+    fun restoreWaiting(context: Context) =
+        NotificationCompat.Builder(context, CHANNEL_ATTENTION)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(context.getString(R.string.restore_waiting_title))
+            .setContentText(context.getString(R.string.restore_waiting))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, MainActivity.ACTION_RESUME_RESTORE))
+            .build()
+
+    private fun openApp(context: Context, action: String? = null): PendingIntent = PendingIntent.getActivity(
         context,
-        0,
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        if (action == null) 0 else 1,
+        Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE,
     )
 }

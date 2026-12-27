@@ -45,6 +45,7 @@ import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
@@ -123,6 +124,10 @@ class AppContainer(private val context: Context) {
             index = RoomUploadIndex(database.contentIndex()),
         )
         return RestoreRunner(FallbackConnector(settings.sftpConfigs())::connect, restorer)
+    }
+
+    fun resumeRestores() {
+        appScope.launch(Dispatchers.IO) { RestoreWorker.resumeAll(WorkManager.getInstance(context), restoreQueue) }
     }
 
     fun restoreViewModel(): RestoreViewModel {

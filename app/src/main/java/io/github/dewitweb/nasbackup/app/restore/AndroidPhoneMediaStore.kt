@@ -22,10 +22,13 @@ class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMedia
         resolver.query(uri.toUri(), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
 
     override fun hasFile(folder: String, name: String, size: Long): Boolean {
-        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
-            "${MediaStore.MediaColumns.SIZE} = ?"
-        return resolver.query(FILES, arrayOf(MediaStore.MediaColumns._ID), selection, arrayOf(folder, name, size.toString()), null)
-            ?.use { it.moveToFirst() } ?: false
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.SIZE} = ?"
+        return resolver.query(FILES, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), selection, arrayOf(folder, size.toString()), null)
+            ?.use { c ->
+                var found = false
+                while (!found && c.moveToNext()) found = c.getString(0)?.let { MediaStoreNames.isSameOrRenamed(it, name) } == true
+                found
+            } ?: false
     }
 
     override fun pending(folder: String, name: String, kind: MediaKind): RestoreTarget {

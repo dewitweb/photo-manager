@@ -7,7 +7,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** In-memory [PhoneMediaStore]: finished files and pending items by `<folder><name>`. */
+/**
+ * In-memory [PhoneMediaStore]: finished files and pending items by `<folder><name>`. Like MediaStore, a finished
+ * file whose name is taken gets a free `<stem> (n).<ext>` name.
+ */
 class FakePhoneMediaStore : PhoneMediaStore {
     val files = mutableMapOf<String, ByteArray>()
     val pendingItems = mutableMapOf<String, ByteArray>()
@@ -18,7 +21,10 @@ class FakePhoneMediaStore : PhoneMediaStore {
 
     override fun exists(uri: String) = uri in existingUris
 
-    override fun hasFile(folder: String, name: String, size: Long) = files["$folder$name"]?.size?.toLong() == size
+    override fun hasFile(folder: String, name: String, size: Long) = files.any { (key, data) ->
+        key.substringBeforeLast('/') + "/" == folder && MediaStoreNames.isSameOrRenamed(key.substringAfterLast('/'), name) &&
+            data.size.toLong() == size
+    }
 
     override fun pending(folder: String, name: String, kind: MediaKind): RestoreTarget {
         val key = "$folder$name"
@@ -46,7 +52,11 @@ class FakePhoneMediaStore : PhoneMediaStore {
         override fun openRead(): InputStream = ByteArrayInputStream(pendingItems[key] ?: throw IOException("item was removed"))
 
         override fun commit() {
-            files[key] = pendingItems.remove(key) ?: throw IOException("item was removed")
+            val data = pendingItems.remove(key) ?: throw IOException("item was removed")
+            val stem = key.substringBeforeLast('.')
+            val ext = key.substring(stem.length)
+            val free = generateSequence(0) { it + 1 }.map { if (it == 0) key else "$stem ($it)$ext" }.first { it !in files }
+            files[free] = data
         }
 
         override fun discard() {

@@ -1,26 +1,129 @@
 package io.github.dewitweb.nasbackup.app.restore
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker
 import androidx.work.ListenableWorker.Result
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.core.backup.InMemoryUploadIndex
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class RestoreWorkerTest {
-    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val nas = FakeNas()
+    private val phone = FakePhoneMediaStore()
+    private lateinit var queue: RestoreQueue
+    private lateinit var workManager: WorkManager
+
+    /** Connections handed out per run, in order; afterwards the fake NAS. */
+    private val connections = ArrayDeque<() -> RemoteFs>()
+    private var foregroundAllowed = true
+
+    private val deps = object : RestoreWorker.Dependencies {
+        override val queue get() = this@RestoreWorkerTest.queue
+
+        override suspend fun settings() =
+            NasSettings(addresses = listOf(NasAddress("nas")), username = "u", password = "p", photoBaseDir = "/photo")
+
+        override fun runner(settings: NasSettings) = RestoreRunner(
+            connect = { (connections.removeFirstOrNull() ?: nas::connect)() },
+            restorer = PhoneRestorer(phone, settings.photoBaseDir, { emptyList() }, InMemoryUploadIndex()),
+        )
+
+        override suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) {
+            if (!foregroundAllowed) throw IllegalStateException("ForegroundServiceStartNotAllowedException")
+        }
+    }
+
+    @Before
+    fun setUp() {
+        queue = RestoreQueue(tmp.root.resolve("restore"))
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
+                RestoreWorker(appContext, workerParameters, deps)
+        }
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(factory).build(),
+        )
+        workManager = WorkManager.getInstance(context)
+        nas.put("/photo/Camera/2026/03/a.jpg", byteArrayOf(1, 2, 3))
+        nas.put("/photo/Camera/2026/03/b.jpg", byteArrayOf(4, 5, 6))
+    }
+
+    private fun run(id: UUID): WorkInfo {
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(id)
+        repeat(500) {
+            val info = workManager.getWorkInfoById(id).get()!!
+            if (info.state.isFinished || (info.state == WorkInfo.State.ENQUEUED && info.runAttemptCount > 0)) return info
+            Thread.sleep(10)
+        }
+        error("work $id did not run")
+    }
 
     @Test
-    fun `finished restores succeed, an unreachable NAS is retried a few times and login problems are not`() {
-        assertTrue(RestoreWorker.toResult(RestoreReport(1, 1, listOf("/x.jpg")), attempt = 0) is Result.Success)
+    fun `regression - a restore that cannot log in does not fail the restores queued behind it`() {
+        connections += { throw AuthenticationFailedException("wrong password") }
+        val first = RestoreWorker.enqueue(workManager, queue.add(listOf("/photo/Camera/2026/03/a.jpg")))
+        val second = RestoreWorker.enqueue(workManager, queue.add(listOf("/photo/Camera/2026/03/b.jpg")))
+
+        assertEquals(WorkInfo.State.SUCCEEDED, run(first).state)
+        assertEquals(WorkInfo.State.SUCCEEDED, run(second).state)
+        assertArrayEquals(byteArrayOf(4, 5, 6), phone.files["DCIM/Camera/b.jpg"])
+        assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `regression - a refused foreground start retries later without leaving phone items and resumes from the app`() {
+        foregroundAllowed = false
+        val request = queue.add(listOf("/photo/Camera/2026/03/a.jpg"))
+        val waiting = run(RestoreWorker.enqueue(workManager, request))
+
+        assertEquals(WorkInfo.State.ENQUEUED, waiting.state)
+        assertEquals(listOf(request), queue.ids())
+        assertTrue(phone.pendingItems.isEmpty() && phone.files.isEmpty())
+
+        foregroundAllowed = true
+        val resumed = RestoreWorker.resumeAll(workManager, queue)
+        assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
+        assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
+        assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `an unreachable NAS is retried a few times, other problems end the restore with a notification`() {
         val unreachable = RestoreReport(0, 0, emptyList(), listOf("/x.jpg"), RemoteFsException("timeout"))
         assertTrue(RestoreWorker.toResult(unreachable, attempt = 0) is Result.Retry)
-        assertTrue(RestoreWorker.toResult(unreachable, attempt = 10) is Result.Failure)
-        val wrongPassword = unreachable.copy(stoppedBy = AuthenticationFailedException("no"))
-        assertTrue(RestoreWorker.toResult(wrongPassword, attempt = 0) is Result.Failure)
+        assertTrue(RestoreWorker.toResult(unreachable, attempt = 10) is Result.Success)
+        assertTrue(RestoreWorker.toResult(unreachable.copy(stoppedBy = AuthenticationFailedException("no")), 0) is Result.Success)
+        assertTrue(RestoreWorker.toResult(RestoreReport(1, 1, listOf("/x.jpg")), attempt = 0) is Result.Success)
     }
 
     @Test

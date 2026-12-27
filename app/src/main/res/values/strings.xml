@@ -62,6 +62,8 @@
     <string name="restore_running">Terugzetten naar de telefoon bezig</string>
     <string name="restore_finished_title">Terugzetten klaar</string>
     <string name="restore_finished">Teruggezet: %1$d. Stond al op de telefoon: %2$d. Mislukt: %3$d.</string>
+    <string name="restore_waiting_title">Terugzetten wacht</string>
+    <string name="restore_waiting">Tik om het terugzetten verder te laten gaan.</string>
     <string name="restore_progress">Bezig met terugzetten: %1$d van %2$d</string>
     <string name="restore_whole_folder">Hele map terugzetten</string>
     <string name="restore_start">Terugzetten (%1$d)</string>

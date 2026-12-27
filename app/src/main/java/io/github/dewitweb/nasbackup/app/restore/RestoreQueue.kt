@@ -19,6 +19,12 @@ class RestoreQueue(private val dir: File) {
 
     fun replace(id: String, paths: List<String>) = write(id, paths)
 
+    /** Ids of all unfinished requests, oldest first. */
+    fun ids(): List<String> = dir.listFiles { f -> f.name.endsWith(".txt") }.orEmpty()
+        .sortedBy { it.lastModified() }
+        .map { it.name.removeSuffix(".txt") }
+        .filter { it.matches(ID) }
+
     fun remove(id: String) {
         file(id).delete()
     }
