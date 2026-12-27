@@ -61,6 +61,8 @@ data class NasSettings(
     val nasContinuous: Boolean = false,
     /** Phone tab shows photos per app folder instead of as a timeline by month. */
     val phoneByFolder: Boolean = false,
+    /** Folders in the per-folder views of the Phone and NAS tabs are listed Z-A instead of 0-9, a-z. */
+    val folderSortDescending: Boolean = false,
     /** What swiping left in the Phone tab deletes; by default only phone files already safe on the NAS. */
     val phoneSwipeDelete: PhoneDeleteMode = PhoneDeleteMode.PHONE_IF_ON_NAS,
     /** Extra folders (SAF trees) backed up to [folderBaseDir]/<name>. */
@@ -95,7 +97,7 @@ data class NasSettings(
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
-            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders)"
+            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

@@ -56,12 +56,13 @@ fun PhoneGalleryScreen(
     modifier: Modifier = Modifier,
     onToggleLock: (PhoneItem) -> Unit = {},
     onViewChange: (byFolder: Boolean) -> Unit = {},
+    onToggleSort: () -> Unit = {},
     onOpenFolder: (String) -> Unit = {},
     onCloseFolder: () -> Unit = {},
 ) {
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
     Column(modifier.fillMaxSize()) {
-        ViewModeToggle(state.byFolder, onViewChange)
+        ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
         PhoneContent(state, hasMediaPermission, onRequestPermission, onOpen, onToggleLock, onOpenFolder, onCloseFolder, Modifier.weight(1f))
     }
 }

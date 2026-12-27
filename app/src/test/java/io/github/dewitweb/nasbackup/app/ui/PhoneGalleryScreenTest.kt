@@ -39,6 +39,7 @@ class PhoneGalleryScreenTest {
             onOpen = { opened += it.key },
             onToggleLock = { opened += "lock:${it.key}" },
             onViewChange = { opened += "byFolder:$it" },
+            onToggleSort = { opened += "sort" },
             onOpenFolder = { opened += "folder:$it" },
         )
     }
@@ -96,5 +97,14 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithTag("phoneFolder:Camera").performClick()
         compose.onNodeWithTag("viewTimeline").performClick()
         assertEquals(listOf("folder:Camera", "byFolder:false"), opened)
+    }
+
+    @Test
+    fun folder_sort_button_toggles_the_folder_order() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "DCIM/Camera"))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), byFolder = true))
+        compose.onNodeWithContentDescription("Mappen sorteren: 0-9, a-z").assertIsDisplayed()
+        compose.onNodeWithTag("folderSort").performClick()
+        assertEquals(listOf("sort"), opened)
     }
 }

@@ -42,6 +42,7 @@ class SettingsRepositoryTest {
         includeVideos = false,
         nasContinuous = true,
         phoneByFolder = true,
+        folderSortDescending = true,
         phoneSwipeDelete = PhoneDeleteMode.PHONE_AND_NAS,
         folders = listOf(
             BackupFolder("content://com.android.externalstorage.documents/tree/primary%3ADownload", "Download"),

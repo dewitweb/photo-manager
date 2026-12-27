@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
                     onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
                     onToggleLock = phoneVm::toggleLock,
                     onViewChange = phoneVm::showByFolder,
+                    onToggleSort = phoneVm::toggleFolderSort,
                     onOpenFolder = phoneVm::openFolder,
                     onCloseFolder = phoneVm::closeFolder,
                     modifier = modifier,
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity() {
                     onLoadMore = nasVm::loadMore,
                     onToggleLock = { nasVm.toggleLock(it.path) },
                     onViewChange = nasVm::showContinuous,
+                    onToggleSort = nasVm::toggleFolderSort,
                 )
                 Tab.RESTORE -> RestoreScreen(
                     browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,

@@ -46,6 +46,8 @@ class PhoneGalleryViewModelTest {
         setLocked = { key, locked -> locks.value = if (locked) locks.value + key else locks.value - key },
         byFolder = byFolder,
         setByFolder = { byFolder.value = it },
+        folderSortDescending = folderSortDesc,
+        setFolderSortDescending = { folderSortDesc.value = it },
         hidden = hidden,
         trashed = trashed,
     )
@@ -54,6 +56,7 @@ class PhoneGalleryViewModelTest {
     private val trashed = kotlinx.coroutines.flow.MutableSharedFlow<Set<String>>(extraBufferCapacity = 1)
 
     private val byFolder = MutableStateFlow(false)
+    private val folderSortDesc = MutableStateFlow(false)
 
     @Test
     fun `groups media by month, newest first, with live backup status`() = runTest {
@@ -133,6 +136,25 @@ class PhoneGalleryViewModelTest {
         vm.closeFolder()
         assertEquals(null, vm.state.value.openFolder)
         assertEquals(4, vm.state.value.shownItems.size)
+    }
+
+    @Test
+    fun `folders are listed 0-9, a-z or z-a with the items outside a folder last, and the order toggles`() = runTest {
+        files = listOf(
+            file(1, "a.jpg", "2026-11-03T10:00:00Z", folder = "DCIM/whatsApp"),
+            file(2, "b.jpg", "2026-11-03T10:00:00Z", folder = "DCIM/Camera"),
+            file(3, "c.jpg", "2026-11-03T10:00:00Z", folder = "DCIM/2026"),
+            file(4, "d.jpg", "2026-11-03T10:00:00Z", folder = "DCIM/9"),
+            file(5, "e.jpg", "2026-11-03T10:00:00Z", folder = ""),
+        )
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.showByFolder(true)
+        assertEquals(listOf("9", "2026", "Camera", "whatsApp", ""), vm.state.value.folders.map { it.name })
+
+        vm.toggleFolderSort()
+        assertTrue(folderSortDesc.value)
+        assertEquals(listOf("whatsApp", "Camera", "2026", "9", ""), vm.state.value.folders.map { it.name })
     }
 
     @Test

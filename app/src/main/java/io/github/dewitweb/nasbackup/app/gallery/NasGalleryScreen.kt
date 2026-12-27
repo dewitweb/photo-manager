@@ -54,10 +54,16 @@ fun NasGalleryScreen(
     onLoadMore: () -> Unit = {},
     onToggleLock: (NasMedia) -> Unit = {},
     onViewChange: (continuous: Boolean) -> Unit = {},
+    onToggleSort: () -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
-        ViewModeToggle(byFolder = !state.continuous, onChange = { byFolder -> onViewChange(!byFolder) })
+        ViewModeBar(
+            byFolder = !state.continuous,
+            onChange = { byFolder -> onViewChange(!byFolder) },
+            folderSortDescending = state.folderSortDescending,
+            onToggleSort = onToggleSort,
+        )
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.canGoUp) {
                 IconButton(onClick = onUp, modifier = Modifier.testTag("nasUp")) {
