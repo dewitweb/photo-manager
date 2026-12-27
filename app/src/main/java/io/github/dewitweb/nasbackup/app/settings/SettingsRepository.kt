@@ -1,0 +1,66 @@
+package io.github.dewitweb.nasbackup.app.settings
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/**
+ * Persists [NasSettings] in DataStore. The password is encrypted with [SecretCipher];
+ * if it can no longer be decrypted (e.g. Keystore key lost after a restore), it is treated as not set.
+ */
+class SettingsRepository(
+    private val store: DataStore<Preferences>,
+    private val cipher: SecretCipher,
+) {
+    val settings: Flow<NasSettings> = store.data.map(::toSettings)
+
+    suspend fun current(): NasSettings = settings.first()
+
+    suspend fun save(settings: NasSettings) {
+        store.edit { p ->
+            p[ADDRESSES] = settings.addresses.joinToString("\n")
+            p[USERNAME] = settings.username.trim()
+            if (settings.password.isEmpty()) p.remove(PASSWORD) else p[PASSWORD] = cipher.encrypt(settings.password)
+            settings.hostKeyFingerprint?.let { p[HOST_KEY] = it } ?: p.remove(HOST_KEY)
+            p[PHOTO_DIR] = settings.photoBaseDir.trim()
+            p[FOLDER_DIR] = settings.folderBaseDir.trim()
+            p[WIFI_ONLY] = settings.wifiOnly
+            p[CHARGING_ONLY] = settings.chargingOnly
+            p[INCLUDE_VIDEOS] = settings.includeVideos
+        }
+    }
+
+    suspend fun update(transform: (NasSettings) -> NasSettings) = save(transform(current()))
+
+    private fun toSettings(p: Preferences): NasSettings {
+        val defaults = NasSettings()
+        return NasSettings(
+            addresses = p[ADDRESSES].orEmpty().lines().mapNotNull(NasAddress::parse),
+            username = p[USERNAME].orEmpty(),
+            password = p[PASSWORD]?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty(),
+            hostKeyFingerprint = p[HOST_KEY],
+            photoBaseDir = p[PHOTO_DIR] ?: defaults.photoBaseDir,
+            folderBaseDir = p[FOLDER_DIR] ?: defaults.folderBaseDir,
+            wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
+            chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
+            includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
+        )
+    }
+
+    private companion object {
+        val ADDRESSES = stringPreferencesKey("addresses")
+        val USERNAME = stringPreferencesKey("username")
+        val PASSWORD = stringPreferencesKey("password_encrypted")
+        val HOST_KEY = stringPreferencesKey("host_key_fingerprint")
+        val PHOTO_DIR = stringPreferencesKey("photo_base_dir")
+        val FOLDER_DIR = stringPreferencesKey("folder_base_dir")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only")
+        val CHARGING_ONLY = booleanPreferencesKey("charging_only")
+        val INCLUDE_VIDEOS = booleanPreferencesKey("include_videos")
+    }
+}

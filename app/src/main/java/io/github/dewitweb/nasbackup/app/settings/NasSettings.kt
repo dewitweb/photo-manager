@@ -1,0 +1,86 @@
+package io.github.dewitweb.nasbackup.app.settings
+
+import io.github.dewitweb.nasbackup.core.backup.RemotePaths
+import io.github.dewitweb.nasbackup.core.remote.SftpConfig
+
+/** A NAS address as entered by the user: `host`, `host:port`, `[ipv6]` or `[ipv6]:port`. */
+data class NasAddress(val host: String, val port: Int = DEFAULT_PORT) {
+    override fun toString(): String {
+        val h = if (host.contains(':')) "[$host]" else host
+        return if (port == DEFAULT_PORT) h else "$h:$port"
+    }
+
+    companion object {
+        const val DEFAULT_PORT = 22
+        private val HOST = Regex("""[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?""")
+
+        /** Parses user input; returns null when it is not a valid address. */
+        fun parse(input: String): NasAddress? {
+            val text = input.trim()
+            if (text.isEmpty() || text.contains(' ') || text.contains('/')) return null
+            val (host, portText) = when {
+                text.startsWith("[") -> {
+                    val end = text.indexOf(']')
+                    if (end < 0) return null
+                    val rest = text.substring(end + 1)
+                    if (rest.isNotEmpty() && !rest.startsWith(":")) return null
+                    text.substring(1, end) to rest.removePrefix(":").ifEmpty { null }
+                }
+                text.count { it == ':' } > 1 -> text to null
+                text.contains(':') -> text.substringBefore(':') to text.substringAfter(':')
+                else -> text to null
+            }
+            val port = if (portText == null) DEFAULT_PORT else portText.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            val validHost = if (host.contains(':')) host.all { it.isLetterOrDigit() || it == ':' || it == '.' || it == '%' } else HOST.matches(host)
+            return if (validHost) NasAddress(host, port) else null
+        }
+    }
+}
+
+/** All user settings. The password is stored encrypted, separately from the rest. */
+data class NasSettings(
+    /** Tried in order: typically the home LAN address first, then an external/VPN address. */
+    val addresses: List<NasAddress> = emptyList(),
+    val username: String = "",
+    val password: String = "",
+    /** Pinned SSH host key fingerprint, confirmed by the user on first connection. */
+    val hostKeyFingerprint: String? = null,
+    val photoBaseDir: String = "",
+    val folderBaseDir: String = "",
+    val wifiOnly: Boolean = true,
+    val chargingOnly: Boolean = false,
+    val includeVideos: Boolean = true,
+) {
+    enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR }
+
+    /** Problems preventing a connection or backup; empty when the settings are usable. */
+    fun problems(): List<Problem> = buildList {
+        if (addresses.isEmpty()) add(Problem.NO_ADDRESS)
+        if (username.isBlank()) add(Problem.NO_USERNAME)
+        if (password.isEmpty()) add(Problem.NO_PASSWORD)
+        if (!isValidDir(photoBaseDir)) add(Problem.INVALID_PHOTO_DIR)
+        if (folderBaseDir.isNotEmpty() && !isValidDir(folderBaseDir)) add(Problem.INVALID_FOLDER_DIR)
+    }
+
+    val canConnect: Boolean
+        get() = addresses.isNotEmpty() && username.isNotBlank() && password.isNotEmpty()
+
+    /** One [SftpConfig] per address, in order. */
+    fun sftpConfigs(): List<SftpConfig> {
+        check(canConnect) { "settings are incomplete" }
+        return addresses.map {
+            SftpConfig(host = it.host, port = it.port, username = username.trim(), password = password, hostKeyFingerprint = hostKeyFingerprint)
+        }
+    }
+
+    override fun toString(): String =
+        "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
+            "photoBaseDir=$photoBaseDir, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
+            "includeVideos=$includeVideos)"
+
+    private companion object {
+        fun isValidDir(dir: String): Boolean =
+            dir.startsWith("/") && runCatching { RemotePaths.normalizeBaseDir(dir) }.isSuccess && dir.trim('/').isNotEmpty()
+    }
+}

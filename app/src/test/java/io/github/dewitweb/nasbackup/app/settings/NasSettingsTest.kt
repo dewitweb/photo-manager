@@ -1,0 +1,71 @@
+package io.github.dewitweb.nasbackup.app.settings
+
+import io.github.dewitweb.nasbackup.app.settings.NasSettings.Problem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NasSettingsTest {
+    @Test
+    fun `parses host, host with port and ipv6`() {
+        assertEquals(NasAddress("192.168.1.10"), NasAddress.parse(" 192.168.1.10 "))
+        assertEquals(NasAddress("nas.example.org", 2222), NasAddress.parse("nas.example.org:2222"))
+        assertEquals(NasAddress("fe80::1"), NasAddress.parse("fe80::1"))
+        assertEquals(NasAddress("fe80::1", 2222), NasAddress.parse("[fe80::1]:2222"))
+    }
+
+    @Test
+    fun `rejects invalid addresses`() {
+        listOf("", "nas example", "sftp://nas", "nas:0", "nas:99999", "nas:abc", "-nas", "[fe80::1", "[::1]x").forEach {
+            assertNull(it, NasAddress.parse(it))
+        }
+    }
+
+    @Test
+    fun `address toString round trips through parse`() {
+        listOf(NasAddress("nas.local"), NasAddress("nas.local", 2222), NasAddress("fe80::1", 2222)).forEach {
+            assertEquals(it, NasAddress.parse(it.toString()))
+        }
+    }
+
+    private val complete = NasSettings(
+        addresses = listOf(NasAddress("192.168.1.10"), NasAddress("nas.example.org", 2222)),
+        username = "wouter",
+        password = "hunter2",
+        hostKeyFingerprint = "SHA256:abc",
+        photoBaseDir = "/photo/Telefoon",
+    )
+
+    @Test
+    fun `complete settings have no problems and map to one config per address in order`() {
+        assertTrue(complete.problems().isEmpty())
+        val configs = complete.sftpConfigs()
+        assertEquals(listOf("192.168.1.10" to 22, "nas.example.org" to 2222), configs.map { it.host to it.port })
+        assertTrue(configs.all { it.username == "wouter" && it.password == "hunter2" && it.hostKeyFingerprint == "SHA256:abc" })
+    }
+
+    @Test
+    fun `reports every missing or invalid field`() {
+        assertEquals(
+            listOf(Problem.NO_ADDRESS, Problem.NO_USERNAME, Problem.NO_PASSWORD, Problem.INVALID_PHOTO_DIR),
+            NasSettings().problems(),
+        )
+        assertEquals(listOf(Problem.INVALID_PHOTO_DIR), complete.copy(photoBaseDir = "photo").problems())
+        assertEquals(listOf(Problem.INVALID_PHOTO_DIR), complete.copy(photoBaseDir = "/").problems())
+        assertEquals(listOf(Problem.INVALID_PHOTO_DIR), complete.copy(photoBaseDir = "/photo/../etc").problems())
+        assertEquals(listOf(Problem.INVALID_FOLDER_DIR), complete.copy(folderBaseDir = "docs").problems())
+    }
+
+    @Test
+    fun `can connect without backup folders configured`() {
+        assertTrue(complete.copy(photoBaseDir = "").canConnect)
+        assertFalse(complete.copy(password = "").canConnect)
+    }
+
+    @Test
+    fun `toString never reveals the password`() {
+        assertFalse(complete.toString().contains("hunter2"))
+    }
+}
