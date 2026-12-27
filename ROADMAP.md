@@ -2,14 +2,14 @@
 
 Doel: een Android-app die foto's en video's betrouwbaarder naar de Synology NAS (DSM 7) back-upt dan Synology Drive, met een ingebouwde galerij en opruimfuncties. De kern (`sync-core`) blijft platformonafhankelijk zodat later een desktopversie kan volgen.
 
-Werkwijze per stap: elke unit krijgt tests, na elke wijziging draait de volledige regressiesuite (`./gradlew test`), en elke afgeronde stap is een aparte commit. Android- en core-wijzigingen worden apart gecommit.
+Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 0 – Fundament ✅
 - [x] Gradle-project met version catalog en `sync-core`-module
 - [x] Privé GitHub-repository
 
 ## Fase 1 – Sync-kern (`sync-core`)
-- [ ] `PathPlanner`: doelmap `jaar/maand`, veilige bestandsnamen, naamconflicten (`naam (1).jpg`)
+- [x] `PathPlanner`: doelmap `jaar/maand`, veilige bestandsnamen, naamconflicten (`naam (1).jpg`)
 - [ ] `RemoteFs`-interface + `SftpRemoteFs` (sshj), host-key pinning (SHA256-vingerafdruk, trust-on-first-use)
 - [ ] `UploadEngine`: upload naar `.part`, hervatten na onderbreking, prefix-controle bij hervatten, grootte-controle, atomaire rename, SHA-256 van de inhoud
 - [ ] `BackupRunner`: wachtrij verwerken, per-bestand foutisolatie, automatisch opnieuw verbinden met backoff
