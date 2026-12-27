@@ -3,6 +3,7 @@ package io.github.dewitweb.nasbackup.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.WorkInfo
@@ -109,7 +110,9 @@ class AppContainer(private val context: Context) {
     }
 
     /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
-    val deletions: DeletionController by lazy { DeletionController(appScope, deleteExecutor::execute) }
+    val deletions: DeletionController by lazy {
+        DeletionController(appScope, deleteExecutor::execute, onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) })
+    }
 
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
     fun nasVideoConnection() = NasVideoConnection {

@@ -3,6 +3,7 @@ package io.github.dewitweb.nasbackup.app.delete
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.async
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -167,5 +169,15 @@ class PhoneTrashTest {
         val declined = ManageMediaPrompt.declinedAfter(true, granted = false)
         assertTrue(declined)
         assertFalse(ManageMediaPrompt.shouldAsk(declined, granted = false))
+    }
+
+    @Test
+    fun `regression - Files URIs from the scanner become Images or Video URIs for the trash request`() {
+        val file = "content://media/external/file/42"
+        assertEquals("content://media/external/images/media/42", TrashUris.forTrash(file, MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE))
+        assertEquals("content://media/external/video/media/42", TrashUris.forTrash(file, MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO))
+        assertEquals(file, TrashUris.forTrash(file, null))
+        val image = "content://media/external/images/media/42"
+        assertEquals(image, TrashUris.forTrash(image, MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE))
     }
 }

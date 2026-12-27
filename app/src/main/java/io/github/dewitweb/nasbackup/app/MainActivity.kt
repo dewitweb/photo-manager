@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -45,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
+import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
@@ -134,7 +136,13 @@ class MainActivity : ComponentActivity() {
                 container.phoneTrash.requests.collect { request ->
                     if (container.phoneTrash.launching(request)) {
                         shownTrashRequest = request.id
-                        trashLauncher.launch(IntentSenderRequest.Builder(request.sender).build())
+                        try {
+                            trashLauncher.launch(IntentSenderRequest.Builder(request.sender).build())
+                        } catch (e: Exception) {
+                            Log.w(PhoneTrash.TAG, "Cannot launch the trash confirmation", e)
+                            shownTrashRequest = null
+                            container.phoneTrash.onResult(request.id, false)
+                        }
                         request.awaitDone()
                     }
                 }

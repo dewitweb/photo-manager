@@ -56,6 +56,8 @@ class DeletionController(
     private val scope: CoroutineScope,
     private val execute: suspend (DeletePlan) -> DeleteOutcome,
     private val undoMillis: Long = UNDO_MILLIS,
+    /** Called for every failed deletion, e.g. to log its cause. */
+    private val onFailed: (Throwable?) -> Unit = {},
 ) {
     private val lock = Any()
     private val plans = mutableMapOf<Long, DeletePlan>()
@@ -87,6 +89,7 @@ class DeletionController(
             } catch (e: Exception) {
                 DeleteOutcome.Failed(phoneTrashed = false, cause = e)
             }
+            if (outcome is DeleteOutcome.Failed) onFailed(outcome.cause)
             val result = DeleteResult(plan, outcome)
             _executed.emit(result)
             if (outcome !is DeleteOutcome.Done || outcome.nasKept != plan.nasKept) _notices.trySend(DeletionNotice.Finished(result))

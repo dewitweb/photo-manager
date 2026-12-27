@@ -95,4 +95,14 @@ class DeletionControllerTest {
         assertTrue(executed.single().outcome is DeleteOutcome.Failed)
         assertEquals(emptySet<String>(), controller.hidden.value)
     }
+
+    @Test
+    fun `a failed deletion reports its cause`() = runTest {
+        val cause = IllegalArgumentException("All requested items must be Media items")
+        val reported = mutableListOf<Throwable?>()
+        val controller = DeletionController(backgroundScope, { throw cause }, undoMillis = 5_000, onFailed = { reported += it })
+        controller.schedule(plan)
+        advanceTimeBy(5_001)
+        assertEquals(listOf<Throwable?>(cause), reported)
+    }
 }

@@ -1,11 +1,13 @@
 package io.github.dewitweb.nasbackup.app.delete
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import kotlinx.coroutines.CompletableDeferred
@@ -39,7 +41,8 @@ class PhoneTrash(
     private val context: Context,
     private val timeoutMillis: Long = TIMEOUT_MILLIS,
     private val createRequest: (List<String>) -> IntentSender = { uris ->
-        MediaStore.createTrashRequest(context.contentResolver, uris.map { it.toUri() }, true).intentSender
+        val resolver = context.contentResolver
+        MediaStore.createTrashRequest(resolver, uris.map { TrashUris.forTrash(it, mediaType(resolver, it)).toUri() }, true).intentSender
     },
 ) {
     private val mutex = Mutex()
@@ -50,7 +53,13 @@ class PhoneTrash(
     private var launched: TrashRequest? = null
 
     suspend fun trash(uris: List<String>): Boolean = mutex.withLock {
-        val request = TrashRequest(synchronized(lock) { ++lastId }, createRequest(uris))
+        val sender = try {
+            createRequest(uris)
+        } catch (e: Exception) {
+            Log.w(TAG, "createTrashRequest failed for ${uris.size} item(s)", e)
+            throw e
+        }
+        val request = TrashRequest(synchronized(lock) { ++lastId }, sender)
         try {
             _requests.send(request)
             val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
@@ -114,6 +123,34 @@ class PhoneTrash(
 
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
+        const val TAG = "NasBackupDelete"
+    }
+}
+
+private fun mediaType(resolver: ContentResolver, uri: String): Int? {
+    if (!TrashUris.isFilesItem(uri)) return null
+    return resolver.query(uri.toUri(), arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE), null, null, null)
+        ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getInt(0) else null }
+}
+
+/**
+ * Trash requests only accept Images/Video item URIs; MediaProvider rejects the generic Files URIs
+ * (content://media/<volume>/file/<id>) that the scanner stores. The stored URIs and keys stay unchanged.
+ */
+object TrashUris {
+    private val FILES_ITEM = Regex("^content://media/([^/]+)/file/(\\d+)$")
+
+    fun isFilesItem(uri: String): Boolean = FILES_ITEM.matches(uri)
+
+    /** The Images or Video URI of a Files [uri] with this MEDIA_TYPE; other URIs are returned unchanged. */
+    fun forTrash(uri: String, mediaType: Int?): String {
+        val (volume, id) = FILES_ITEM.matchEntire(uri)?.destructured ?: return uri
+        val collection = when (mediaType) {
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> "images"
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> "video"
+            else -> return uri
+        }
+        return "content://media/$volume/$collection/media/$id"
     }
 }
 
