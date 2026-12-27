@@ -19,6 +19,7 @@
 
     <string name="tab_phone">Telefoon</string>
     <string name="tab_nas">NAS</string>
+    <string name="tab_restore">Terugzetten</string>
     <string name="tab_status">Status</string>
     <string name="tab_settings">Instellingen</string>
 
@@ -81,6 +82,24 @@
     <string name="status_failed_files">Mislukte bestanden</string>
     <string name="status_permission_needed">Geef de app toegang tot je foto\'s en video\'s om ze te kunnen back-uppen.</string>
     <string name="status_grant_permission">Toegang geven</string>
+
+    <!-- Restore -->
+    <string name="restore_running">Terugzetten naar de telefoon bezig</string>
+    <string name="restore_finished_title">Terugzetten klaar</string>
+    <string name="restore_finished">Teruggezet: %1$d. Stond al op de telefoon: %2$d. Mislukt: %3$d.</string>
+    <string name="restore_waiting_title">Terugzetten wacht</string>
+    <string name="restore_waiting">Tik om het terugzetten verder te laten gaan.</string>
+    <string name="restore_progress">Bezig met terugzetten: %1$d van %2$d</string>
+    <string name="restore_whole_folder">Hele map terugzetten</string>
+    <string name="restore_start">Terugzetten (%1$d)</string>
+    <string name="restore_clear">Selectie wissen</string>
+    <string name="restore_selected">Geselecteerd</string>
+    <string name="restore_collecting">Bestanden in deze map verzamelen…</string>
+    <string name="restore_hint">Tik op foto\'s en video\'s om ze te kiezen.</string>
+    <plurals name="restore_started">
+        <item quantity="one">%1$d bestand wordt op de achtergrond teruggezet.</item>
+        <item quantity="other">%1$d bestanden worden op de achtergrond teruggezet.</item>
+    </plurals>
 
     <!-- Settings -->
     <string name="settings_connection">Verbinding met de NAS</string>

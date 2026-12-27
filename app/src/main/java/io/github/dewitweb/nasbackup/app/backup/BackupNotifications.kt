@@ -9,12 +9,15 @@ import androidx.core.app.NotificationCompat
 import io.github.dewitweb.nasbackup.app.MainActivity
 import io.github.dewitweb.nasbackup.app.R
 
-/** Notification channels and builders for backup progress and problems that need the user. */
+/** Notification channels and builders for backup and restore progress and problems that need the user. */
 object BackupNotifications {
     const val CHANNEL_PROGRESS = "backup_progress"
     const val CHANNEL_ATTENTION = "backup_attention"
     const val ID_PROGRESS = 1
     const val ID_ATTENTION = 2
+    const val ID_RESTORE_PROGRESS = 3
+    const val ID_RESTORE_DONE = 4
+    const val ID_RESTORE_WAITING = 5
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -26,10 +29,17 @@ object BackupNotifications {
         )
     }
 
-    fun progress(context: Context, done: Int, total: Int, currentName: String?) =
+    fun progress(
+        context: Context,
+        done: Int,
+        total: Int,
+        currentName: String?,
+        title: Int = R.string.backup_running,
+        icon: Int = android.R.drawable.stat_sys_upload,
+    ) =
         NotificationCompat.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle(context.getString(R.string.backup_running))
+            .setSmallIcon(icon)
+            .setContentTitle(context.getString(title))
             .setContentText(currentName ?: context.resources.getQuantityString(R.plurals.backup_progress_count, total, done, total))
             .setProgress(total, done, total == 0)
             .setOngoing(true)
@@ -47,10 +57,30 @@ object BackupNotifications {
             .setContentIntent(openApp(context))
             .build()
 
-    private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+    fun restoreFinished(context: Context, text: String) =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(context.getString(R.string.restore_finished_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
+
+    /** A restore could not start in the background; tapping opens the app, which continues it. */
+    fun restoreWaiting(context: Context) =
+        NotificationCompat.Builder(context, CHANNEL_ATTENTION)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(context.getString(R.string.restore_waiting_title))
+            .setContentText(context.getString(R.string.restore_waiting))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, MainActivity.ACTION_RESUME_RESTORE))
+            .build()
+
+    private fun openApp(context: Context, action: String? = null): PendingIntent = PendingIntent.getActivity(
         context,
-        0,
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        if (action == null) 0 else 1,
+        Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE,
     )
 }

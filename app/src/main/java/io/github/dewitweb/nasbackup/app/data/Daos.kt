@@ -66,6 +66,10 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
     suspend fun byRemotePath(remotePath: String): List<BackupFileEntity>
 
+    /** Content URIs of local files backed up to [remotePath] (used to see whether a NAS file is still on the phone). */
+    @Query("SELECT uri FROM backup_files WHERE remote_path = :remotePath")
+    suspend fun urisFor(remotePath: String): List<String>
+
     @Query("UPDATE backup_files SET remote_path = :remotePath WHERE `key` = :key")
     suspend fun updateRemotePath(key: String, remotePath: String)
 

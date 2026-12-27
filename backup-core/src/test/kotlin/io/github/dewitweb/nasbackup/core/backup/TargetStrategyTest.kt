@@ -51,6 +51,16 @@ class TargetStrategyTest {
     }
 
     @Test
+    fun `category of a NAS path is the first folder below the base directory unless it is a year`() {
+        assertEquals("Camera", DateTargetStrategy.categoryOf("/photo/Telefoon", "/photo/Telefoon/Camera/2026/03/a.jpg"))
+        assertEquals("WhatsApp", DateTargetStrategy.categoryOf("/photo/Telefoon/", "/photo/Telefoon/WhatsApp/Video's/2026/03/v.mp4"))
+        assertEquals(null, DateTargetStrategy.categoryOf("/photo/Telefoon", "/photo/Telefoon/2026/03/a.jpg"))
+        assertEquals(null, DateTargetStrategy.categoryOf("/photo/Telefoon", "/photo/Telefoon/a.jpg"))
+        assertEquals(null, DateTargetStrategy.categoryOf("/photo/Telefoon", "/photo/TelefoonOud/Camera/2026/03/a.jpg"))
+        assertEquals(null, DateTargetStrategy.categoryOf("/photo/Telefoon", "/other/Camera/2026/03/a.jpg"))
+    }
+
+    @Test
     fun `date strategy sanitizes the file name`() {
         val plan = DateTargetStrategy("/photo", amsterdam)
             .plan(TestFile("a:b.jpg", ByteArray(0), Instant.parse("2026-03-15T10:00:00Z")))
