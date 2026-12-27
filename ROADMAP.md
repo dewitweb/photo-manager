@@ -91,6 +91,15 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Optionele versleuteling vóór upload (de clouddienst kan de foto's dan niet bekijken), met de mogelijkheid de sleutel op te slaan in een wachtwoordmanager (bijv. Bitwarden of KeePass); zonder sleutel geen herstel
 - [ ] Inloggen per dienst via OAuth in de browser; tokens versleuteld opgeslagen via de Android Keystore
 
+## Fase 9 – Publiceren via F-Droid (als de app stabiel is, na fase 3 en 4)
+- [ ] Open-source-licentie kiezen (bijv. GPL-3.0 of Apache-2.0) en `LICENSE` toevoegen
+- [ ] Git-geschiedenis controleren op geheimen en persoonlijke gegevens; repository openbaar maken
+- [ ] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
+- [ ] Release-build ondertekenen; bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
+- [ ] Fastlane-metadata: beschrijving (NL/EN), schermafbeeldingen, pictogram, changelogs
+- [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
+- [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
+
 ## Bewuste keuzes
 - **Backup, geen sync:** de NAS is de veilige kopie; de app haalt daar nooit automatisch iets weg.
 - **Geen agent op de NAS:** een instap-NAS (weinig geheugen, geen Docker) is daar te beperkt voor; alle logica zit in de client.
