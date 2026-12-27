@@ -50,7 +50,11 @@ import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.FolderScanner
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.SafDocNode
+import io.github.dewitweb.nasbackup.app.share.NasShareDownloader
+import io.github.dewitweb.nasbackup.app.share.ShareCache
+import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -112,6 +116,25 @@ class AppContainer(private val context: Context) {
     /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
     val deletions: DeletionController by lazy {
         DeletionController(appScope, deleteExecutor::execute, onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) })
+    }
+
+    /** Temporary copies of NAS files for the share sheet; see the FileProvider in the manifest. */
+    val shareCache: ShareCache by lazy { ShareCache(File(context.cacheDir, "share")) }
+
+    val sharer: Sharer by lazy {
+        Sharer(context, NasShareDownloader(shareCache, nasSessions, connectVideo = ::connectNas, cachedPhoto = nasImages::cached))
+    }
+
+    /** Removes shared copies older than a day. */
+    fun cleanupShares() {
+        appScope.launch(Dispatchers.IO) { runCatching { shareCache.cleanup() }.onFailure { Log.w("NasBackupShare", "Share cleanup failed", it) } }
+    }
+
+    /** A separate NAS connection with the current settings, for long transfers. */
+    private suspend fun connectNas(): RemoteFs {
+        val current = settings.current()
+        if (!current.canConnect) throw NasNotConfiguredException()
+        return withContext(Dispatchers.IO) { FallbackConnector(current.sftpConfigs()).connect() }
     }
 
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
