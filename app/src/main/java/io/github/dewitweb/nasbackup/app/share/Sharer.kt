@@ -73,7 +73,8 @@ class ShareController(
 
     private val _progress = MutableStateFlow<ShareProgress?>(null)
     val progress: StateFlow<ShareProgress?> = _progress.asStateFlow()
-    private val _events = Channel<ShareEvent>(Channel.UNLIMITED)
+    // An event taken by an activity that stopped before handling it is queued again for the next one.
+    private val _events: Channel<ShareEvent> = Channel(Channel.UNLIMITED, onUndeliveredElement = { _events.trySend(it) })
     val events: Flow<ShareEvent> = _events.receiveAsFlow()
     private var job: Job? = null
 
