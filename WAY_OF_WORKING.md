@@ -16,7 +16,7 @@ Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 ## Testen
 - **Elke unit krijgt tests.** Een unit is pas af als de tests geschreven zijn en slagen.
 - **Regressietests:** elke opgeloste bug krijgt een test die zonder de fix faalt. Gevoelig sync-gedrag (verbroken verbinding, hervatten, corrupte `.part`, naamconflicten, verkeerde host key) wordt expliciet afgedekt.
-- **Na elke wijziging de volledige regressiesuite draaien**, niet alleen de nieuwe tests:
+- **Na elke wijziging de volledige regressiesuite draaien** (`backup-core` én de Android-unit-tests), niet alleen de nieuwe tests of die van één module:
   ```sh
   ./gradlew test
   ```
@@ -31,9 +31,18 @@ Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 - Geen gegenereerde bestanden, `local.properties` of geheimen committen.
 - Na afronding van een roadmap-item wordt het afgevinkt in [ROADMAP.md](ROADMAP.md).
 
+## Reviews
+- **Onafhankelijke code-review** (door een aparte reviewer, mens of AI-review-agent, niet door wie de code schreef):
+  - na elke afgeronde feature of roadmap-item, en in elk geval na hooguit ±10 commits;
+  - altijd vóór het afvinken van een fase in de roadmap;
+  - extra bij wijzigingen aan gegevensintegriteit (uploaden, verplaatsen, verwijderen, database-migraties) en concurrency.
+- De review kijkt naar echte problemen: bugs, risico op gegevensverlies of overschrijven, race conditions, geheugen- en resource-lekken, I/O op de main thread, en gebroken platformscheiding. Geen stijl-opmerkingen.
+- Elke bevinding wordt opgelost met een regressietest, of bewust afgewezen met een korte reden in de commit.
+- Daarnaast tussendoor een korte zelfcontrole tegen deze afspraken (zijn de units klein, is er geen dubbele code, groeit een klasse niet te groot).
+
 ## Definition of done
 1. Code geschreven volgens bovenstaande best practices.
 2. Tests voor de unit (en regressietests waar van toepassing) toegevoegd.
 3. `./gradlew test` slaagt volledig.
-4. Wijziging gereviewd.
+4. Wijziging gereviewd (zie [Reviews](#reviews)).
 5. Aparte commit gemaakt en gepusht.
