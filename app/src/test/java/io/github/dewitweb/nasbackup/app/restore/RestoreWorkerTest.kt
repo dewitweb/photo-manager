@@ -13,6 +13,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
+import kotlinx.coroutines.runBlocking
 import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -62,13 +65,14 @@ class RestoreWorkerTest {
         }
     }
 
+    private val factory = object : WorkerFactory() {
+        override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
+            RestoreWorker(appContext, workerParameters, deps)
+    }
+
     @Before
     fun setUp() {
         queue = RestoreQueue(tmp.root.resolve("restore"))
-        val factory = object : WorkerFactory() {
-            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
-                RestoreWorker(appContext, workerParameters, deps)
-        }
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
             Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(factory).build(),
@@ -115,6 +119,19 @@ class RestoreWorkerTest {
         assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
         assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
         assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `regression - a refused foreground start stops retrying after a few attempts but keeps the list for resuming`() {
+        foregroundAllowed = false
+        val request = queue.add(listOf("/photo/Camera/2026/03/a.jpg"))
+        val worker = TestListenableWorkerBuilder<RestoreWorker>(context)
+            .setInputData(workDataOf(RestoreWorker.KEY_REQUEST to request))
+            .setWorkerFactory(factory)
+        assertTrue(runBlocking { worker.setRunAttemptCount(0).build().doWork() } is Result.Retry)
+        assertTrue(runBlocking { worker.setRunAttemptCount(10).build().doWork() } is Result.Success)
+        assertEquals(listOf(request), queue.ids())
+        assertTrue(phone.pendingItems.isEmpty() && phone.files.isEmpty())
     }
 
     @Test

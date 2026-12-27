@@ -68,8 +68,9 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         } catch (_: IllegalStateException) {
             // Android 12+ refuses a foreground service started from the background (ForegroundServiceStartNotAllowedException).
             // Nothing was written to the phone yet; keep the list, retry later and let the user continue from the app.
+            // After a few attempts stop retrying (so restores chained behind it can run); the list stays for resumeAll.
             notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreWaiting(applicationContext))
-            return@withContext Result.retry()
+            return@withContext if (runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
         var lastUpdate = 0L
         val report = deps.runner(settings).run(
