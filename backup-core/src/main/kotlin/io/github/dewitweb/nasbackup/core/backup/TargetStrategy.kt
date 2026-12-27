@@ -41,15 +41,18 @@ class DateTargetStrategy(baseDir: String, private val zone: ZoneId = ZoneId.syst
     }
 }
 
-/** Chosen folders: `<baseDir>/<folderName>/<relative path on the phone>`, newer versions replace older ones. */
+/**
+ * Chosen folders: `<baseDir>/<folderName>/<relative path on the phone>`, newer versions replace older ones.
+ * Names are made safe injectively, so two different local files never share (and replace) one NAS path.
+ */
 class MirrorTargetStrategy(baseDir: String, folderName: String) : TargetStrategy {
-    private val root = RemotePaths.join(RemotePaths.normalizeBaseDir(baseDir), RemotePaths.sanitizeSegment(folderName))
+    private val root = RemotePaths.join(RemotePaths.normalizeBaseDir(baseDir), RemotePaths.sanitizeSegmentUnique(folderName))
 
     override fun plan(file: LocalFile): TargetPlan {
         val segments = file.relativePath.split('/').filter { it.isNotEmpty() }
         require(segments.isNotEmpty()) { "relativePath must not be empty" }
         require(segments.none { it == "." || it == ".." }) { "relativePath must not contain '.' or '..'" }
-        val path = RemotePaths.join(root, *segments.map(RemotePaths::sanitizeSegment).toTypedArray())
+        val path = RemotePaths.join(root, *segments.map(RemotePaths::sanitizeSegmentUnique).toTypedArray())
         return TargetPlan(path, ConflictPolicy.REPLACE, dedupeByContent = false)
     }
 }

@@ -5,6 +5,7 @@ object RemotePaths {
     private const val MAX_CONFLICT_SUFFIX = 10_000
     private const val MAX_NAME_BYTES = 255
     private const val FALLBACK_NAME = "unnamed"
+    private const val UNIQUE_HASH_CHARS = 8
     private val ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
 
     /**
@@ -15,6 +16,19 @@ object RemotePaths {
         var cleaned = ILLEGAL_CHARS.replace(name, "_").trim().trimEnd('.', ' ')
         if (cleaned.isEmpty() || cleaned.all { it == '.' }) cleaned = FALLBACK_NAME
         return truncateUtf8(cleaned)
+    }
+
+    /**
+     * Like [sanitizeSegment], but distinct inputs always give distinct outputs: when a name has to be changed,
+     * a short hash of the original name is appended (`a:b.txt` → `a_b~1f2e3d4c.txt`), so `a:b.txt` and `a?b.txt`
+     * never end up at the same NAS path. Used where a collision would replace another file.
+     */
+    fun sanitizeSegmentUnique(name: String): String {
+        val safe = sanitizeSegment(name)
+        if (safe == name) return safe
+        val suffix = "~" + Sha256.of(name.toByteArray(Charsets.UTF_8)).take(UNIQUE_HASH_CHARS)
+        val (stem, ext) = splitExtension(safe)
+        return truncateStem(stem, MAX_NAME_BYTES - utf8Size(suffix) - utf8Size(ext)) + suffix + ext
     }
 
     /** Validates a configured base directory and normalizes duplicate/trailing slashes. */
@@ -47,22 +61,27 @@ object RemotePaths {
     }
 
     private fun truncateUtf8(name: String): String {
-        if (name.toByteArray(Charsets.UTF_8).size <= MAX_NAME_BYTES) return name
+        if (utf8Size(name) <= MAX_NAME_BYTES) return name
         val (stem, ext) = splitExtension(name)
-        val budget = MAX_NAME_BYTES - ext.toByteArray(Charsets.UTF_8).size
+        return truncateStem(stem, MAX_NAME_BYTES - utf8Size(ext)).ifEmpty { FALLBACK_NAME } + ext
+    }
+
+    private fun truncateStem(stem: String, budget: Int): String {
         val sb = StringBuilder()
         var used = 0
         var i = 0
         while (i < stem.length) {
             val chars = Character.toChars(stem.codePointAt(i))
-            val bytes = String(chars).toByteArray(Charsets.UTF_8).size
+            val bytes = utf8Size(String(chars))
             if (used + bytes > budget) break
             sb.append(chars)
             used += bytes
             i += chars.size
         }
-        return sb.toString().trimEnd('.', ' ').ifEmpty { FALLBACK_NAME } + ext
+        return sb.toString().trimEnd('.', ' ')
     }
+
+    private fun utf8Size(s: String) = s.toByteArray(Charsets.UTF_8).size
 
     private fun splitExtension(name: String): Pair<String, String> {
         val dot = name.lastIndexOf('.')

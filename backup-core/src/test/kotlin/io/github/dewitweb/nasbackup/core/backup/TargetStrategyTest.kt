@@ -46,10 +46,20 @@ class TargetStrategyTest {
     }
 
     @Test
-    fun `mirror strategy sanitizes every segment`() {
+    fun `mirror strategy sanitizes every segment and marks changed names with a hash`() {
         val plan = MirrorTargetStrategy("/backup", "Down:loads")
-            .plan(TestFile("x", ByteArray(0), relativePath = "a?/b*.txt"))
-        assertEquals("/backup/Down_loads/a_/b_.txt", plan.path)
+            .plan(TestFile("x", ByteArray(0), relativePath = "ok/b*.txt"))
+        assertTrue(Regex("""/backup/Down_loads~[0-9a-f]{8}/ok/b_~[0-9a-f]{8}\.txt""").matches(plan.path), plan.path)
+    }
+
+    @Test
+    fun `regression - mirror strategy never maps different local names to the same NAS path`() {
+        val strategy = MirrorTargetStrategy("/backup", "Docs")
+        val names = listOf("a_b.txt", "a:b.txt", "a?b.txt", "report", "report.", "report ", "x".repeat(300) + "1.txt", "x".repeat(300) + "2.txt")
+        val paths = names.map { strategy.plan(TestFile(it, ByteArray(0), relativePath = it)).path }
+        assertEquals(names.size, paths.toSet().size, paths.toString())
+        paths.forEach { p -> assertTrue(p.substringAfterLast('/').toByteArray().size <= 255) }
+        assertEquals("/backup/Docs/a_b.txt", paths[0], "names that need no change stay as they are")
     }
 
     @Test
