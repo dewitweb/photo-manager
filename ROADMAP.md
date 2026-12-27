@@ -11,7 +11,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - **Eén kopie per bestand, geen versiegeschiedenis.**
   - Foto's/video's: zelfde naam met andere inhoud = andere foto → beide bewaren (`naam (1).jpg`).
   - Gekozen mappen: zelfde pad met nieuwe inhoud = nieuwere versie → vervangt de kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen).
-- **Geen cloud:** alle gegevens gaan rechtstreeks van telefoon naar NAS. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
+- **Geen cloud, tenzij je daar zelf voor kiest:** standaard gaan alle gegevens rechtstreeks van telefoon naar NAS. Een clouddienst als back-updoel (fase 8) is altijd een bewuste keuze van de gebruiker en staat standaard uit. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
 - **Indeling op de NAS:**
   - Foto's/video's: `<doelmap>/<app>/jaar/maand/bestand` (map per app, bijv. `Camera`, `WhatsApp`, `Screenshots`; uit te zetten → `<doelmap>/jaar/maand/bestand`).
   - Gekozen mappen: `<doelmap>/<mapnaam>/<zelfde structuur als op de telefoon>`.
@@ -80,6 +80,16 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 7 – Desktop (later)
 - [ ] Desktopclient (Linux/Windows) op basis van `backup-core`
+
+## Fase 8 – Alternatieve back-updoelen in de cloud (optioneel)
+- [ ] Back-updoel kiezen per installatie: NAS (standaard) of een clouddienst in plaats van de NAS; standaard uit
+- [ ] Doel-abstractie in `backup-core`, zodat upload, hervatten, SHA-256-controle en dedupe voor elk doel hetzelfde werken
+- [ ] OneDrive (Microsoft Graph API, upload-sessies met hervatten)
+- [ ] Dropbox (Dropbox API, upload-sessies met hervatten)
+- [ ] pCloud (pCloud API)
+- [ ] Google Photos (Library API): alleen uploaden; sinds 2025 ziet een app alleen de foto's die hij zelf heeft geüpload, dus geen volledige galerij of terugzetten van andere foto's
+- [ ] Optionele versleuteling vóór upload (de clouddienst kan de foto's dan niet bekijken), met de mogelijkheid de sleutel op te slaan in een wachtwoordmanager (bijv. Bitwarden of KeePass); zonder sleutel geen herstel
+- [ ] Inloggen per dienst via OAuth in de browser; tokens versleuteld opgeslagen via de Android Keystore
 
 ## Bewuste keuzes
 - **Backup, geen sync:** de NAS is de veilige kopie; de app haalt daar nooit automatisch iets weg.
