@@ -13,6 +13,10 @@ Zie [ROADMAP.md](ROADMAP.md) en [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Bouwen en testen
 
+Vereist een volledige JDK 17+ (bijv. de JBR van Android Studio) en de Android SDK met platform 37.2.
+
 ```sh
-./gradlew test
+export JAVA_HOME=/snap/android-studio/current/jbr   # of een andere JDK
+./gradlew test                 # volledige regressiesuite (kern + app)
+./gradlew :app:assembleDebug   # debug-APK
 ```

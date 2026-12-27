@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "nas-backup"
 include(":backup-core")
+include(":app")
