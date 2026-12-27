@@ -32,6 +32,7 @@ class BackupScheduler(private val workManager: WorkManager) {
             .setConstraints(constraints(settings))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .addTag(TAG)
+            .addTag(TAG_NOW)
             .build()
         workManager.enqueueUniqueWork(ONE_TIME_WORK, ExistingWorkPolicy.KEEP, request)
     }
@@ -45,6 +46,9 @@ class BackupScheduler(private val workManager: WorkManager) {
         const val PERIODIC_WORK = "backup-periodic"
         const val ONE_TIME_WORK = "backup-now"
         const val TAG = "backup"
+
+        /** Marks on-demand runs, so the UI can show that one is waiting for its conditions. */
+        const val TAG_NOW = "backup-now"
         private const val PERIODIC_HOURS = 1L
         private const val BACKOFF_MINUTES = 5L
 
