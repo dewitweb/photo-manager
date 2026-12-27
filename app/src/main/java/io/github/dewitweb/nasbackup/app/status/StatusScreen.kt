@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 
 @Composable
 fun StatusScreen(
@@ -32,6 +33,8 @@ fun StatusScreen(
     onRetryFailed: () -> Unit,
     onVerifyNas: () -> Unit,
     modifier: Modifier = Modifier,
+    /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
+    target: BackupTargetState = BackupTargetState.READY,
 ) {
     LazyColumn(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
@@ -46,7 +49,19 @@ fun StatusScreen(
                 }
             }
         }
-        if (!state.configured) {
+        if (target == BackupTargetState.NONE) {
+            item {
+                Card(Modifier.fillMaxWidth().testTag("setUpNas")) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.status_set_up_nas))
+                        Button(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+        // When the target is incomplete, the app shows its own banner.
+        if (!state.configured && target == BackupTargetState.READY) {
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

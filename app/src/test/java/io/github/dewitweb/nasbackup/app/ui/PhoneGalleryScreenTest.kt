@@ -36,7 +36,7 @@ class PhoneGalleryScreenTest {
     private val opened = mutableListOf<String>()
     private val december = YearMonth.of(2026, 12)
 
-    private fun show(state: PhoneGalleryState, permission: Boolean = true) = compose.setContent {
+    private fun show(state: PhoneGalleryState, permission: Boolean = true, showStatus: Boolean = true) = compose.setContent {
         PhoneGalleryScreen(
             state, permission,
             onRequestPermission = { opened += "permission" },
@@ -45,6 +45,7 @@ class PhoneGalleryScreenTest {
             onViewChange = { opened += "byFolder:$it" },
             onToggleSort = { opened += "sort" },
             onOpenFolder = { opened += "folder:$it" },
+            showStatus = showStatus,
         )
     }
 
@@ -61,6 +62,19 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithContentDescription("Mislukt").assertIsDisplayed()
         compose.onNodeWithTag("tile:media:2").performClick()
         assertEquals(listOf("media:2"), opened)
+    }
+
+    @Test
+    fun shows_no_backup_status_without_a_NAS() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE),
+            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, null),
+        )
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))), showStatus = false)
+
+        compose.onNodeWithTag("tile:media:1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Veilig op de NAS").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Nog te back-uppen").assertDoesNotExist()
     }
 
     @Test

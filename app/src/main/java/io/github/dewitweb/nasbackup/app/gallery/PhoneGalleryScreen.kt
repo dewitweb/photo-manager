@@ -63,6 +63,8 @@ fun PhoneGalleryScreen(
     onToggleSelected: (PhoneItem) -> Unit = {},
     onShareSelected: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
+    /** Backup status badges; off when no NAS is set up. */
+    showStatus: Boolean = true,
 ) {
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
     BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
@@ -71,6 +73,7 @@ fun PhoneGalleryScreen(
         onOpen = { item -> if (state.selection.active) onToggleSelected(item) else onOpen(item) },
         onToggleLock = onToggleLock,
         onSelect = onStartSelection,
+        showStatus = showStatus,
     )
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
@@ -88,6 +91,7 @@ private class TileActions(
     val onOpen: (PhoneItem) -> Unit,
     val onToggleLock: (PhoneItem) -> Unit,
     val onSelect: (PhoneItem) -> Unit,
+    val showStatus: Boolean,
 )
 
 @Composable
@@ -165,7 +169,7 @@ private fun Tile(item: PhoneItem, tiles: TileActions) {
         if (item.kind == MediaKind.VIDEO) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
-        StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (tiles.showStatus) StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         if (tiles.selection.active) SelectionMark(item.key in tiles.selection.keys)
     }

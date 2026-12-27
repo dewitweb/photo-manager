@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import org.junit.Assert.assertEquals
@@ -26,7 +27,7 @@ class StatusScreenTest {
 
     private val clicks = mutableListOf<String>()
 
-    private fun show(state: StatusUiState, permission: Boolean = true) = compose.setContent {
+    private fun show(state: StatusUiState, permission: Boolean = true, target: BackupTargetState = BackupTargetState.READY) = compose.setContent {
         StatusScreen(
             state = state,
             hasMediaPermission = permission,
@@ -35,7 +36,19 @@ class StatusScreenTest {
             onBackupNow = { clicks += "backup" },
             onRetryFailed = { clicks += "retry" },
             onVerifyNas = { clicks += "verify" },
+            target = target,
         )
+    }
+
+    @Test
+    fun without_a_NAS_invites_to_set_one_up_instead_of_showing_counts() {
+        show(StatusUiState(done = 10), target = BackupTargetState.NONE)
+
+        compose.onNodeWithTag("setUpNas").assertIsDisplayed()
+        compose.onNodeWithTag("countDone").assertDoesNotExist()
+        compose.onNodeWithTag("backupNow").assertDoesNotExist()
+        compose.onNodeWithText("Naar instellingen").performClick()
+        assertEquals(listOf("settings"), clicks)
     }
 
     @Test

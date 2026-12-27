@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
@@ -20,10 +21,13 @@ import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
@@ -94,6 +98,11 @@ class AppContainer(private val context: Context) {
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Whether a NAS is set up; null until the settings are loaded. [BackupTargetState.NONE] makes the app local-only. */
+    val backupTarget: StateFlow<BackupTargetState?> by lazy {
+        settings.settings.map { it.targetState }.distinctUntilChanged().stateIn(appScope, SharingStarted.Eagerly, null)
+    }
 
     /** Shared NAS connection for the gallery (browsing and thumbnails). */
     val nasSessions: NasSessionProvider by lazy {

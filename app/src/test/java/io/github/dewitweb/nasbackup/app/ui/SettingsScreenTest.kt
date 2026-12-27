@@ -100,9 +100,15 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun missing_fields_are_explained() {
-        show(SettingsUiState(loaded = true))
+    fun missing_fields_are_explained_once_a_NAS_is_being_set_up() {
+        show(SettingsUiState(loaded = true, form = SettingsForm(username = "wouter")))
         compose.onNodeWithText("Vul minstens één NAS-adres in.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun an_empty_form_without_a_NAS_shows_no_problems() {
+        show(SettingsUiState(loaded = true))
+        compose.onNodeWithText("Vul minstens één NAS-adres in.").assertDoesNotExist()
     }
 
     @Test
@@ -176,6 +182,20 @@ class SettingsScreenTest {
         compose.onNodeWithTag("deleteMode:ASK").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(PhoneDeleteMode.ASK, state.form.phoneSwipeDelete)
+    }
+
+    @Test
+    fun without_a_NAS_the_gallery_page_shows_a_hint_instead_of_delete_modes() {
+        compose.setContent {
+            SettingsScreen(
+                state = SettingsUiState(loaded = true, form = SettingsForm(phoneSwipeDelete = PhoneDeleteMode.ASK)),
+                onEdit = {}, onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {}, onConfirmHostKey = {}, onDismissTestResult = {},
+                initialPage = SettingsPage.GALLERY,
+                localOnly = true,
+            )
+        }
+        compose.onNodeWithTag("swipeDeleteLocalOnly").assertIsDisplayed()
+        PhoneDeleteMode.entries.forEach { compose.onNodeWithTag("deleteMode:${it.name}").assertDoesNotExist() }
     }
 
     @Test

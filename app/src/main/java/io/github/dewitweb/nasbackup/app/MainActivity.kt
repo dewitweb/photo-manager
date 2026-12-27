@@ -14,13 +14,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -29,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
@@ -37,9 +44,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -57,6 +67,7 @@ import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
+import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
@@ -103,7 +114,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         val scheduler = remember { BackupScheduler(this) }
-        var tab by rememberSaveable { mutableStateOf(Tab.STATUS) }
+        // Null until the backup target is known; then the start tab is chosen once.
+        var tab by rememberSaveable { mutableStateOf<Tab?>(null) }
+        val target by container.backupTarget.collectAsStateWithLifecycle()
+        val shownTab = target?.let { tabFor(tab, it) }
+        LaunchedEffect(shownTab) { if (shownTab != null) tab = shownTab }
+        LaunchedEffect(target) { if (target == BackupTargetState.NONE) scheduler.cancelAll() }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
         val manageMediaDeclined by container.settings.manageMediaDeclined.collectAsStateWithLifecycle(initialValue = true)
@@ -169,84 +185,95 @@ class MainActivity : ComponentActivity() {
         }
 
         Scaffold(
-            bottomBar = { MainNavigationBar(tab, onSelect = { tab = it }) },
+            bottomBar = {
+                val t = target
+                if (t != null && shownTab != null) MainNavigationBar(shownTab, t, onSelect = { tab = it })
+            },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            val modifier = Modifier.padding(padding)
-            when (tab) {
-                Tab.PHONE -> PhoneGalleryScreen(
-                    state = phoneVm.state.collectAsStateWithLifecycle().value,
-                    hasMediaPermission = hasMediaPermission,
-                    onRequestPermission = requestPermission,
-                    onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
-                    onToggleLock = phoneVm::toggleLock,
-                    onViewChange = phoneVm::showByFolder,
-                    onToggleSort = phoneVm::toggleFolderSort,
-                    onOpenFolder = phoneVm::openFolder,
-                    onCloseFolder = phoneVm::closeFolder,
-                    onStartSelection = { phoneVm.startSelection(it.key) },
-                    onToggleSelected = { phoneVm.toggleSelected(it.key) },
-                    onShareSelected = {
-                        share.sharePhone(phoneVm.state.value.selectedItems)
-                        phoneVm.clearSelection()
-                    },
-                    onCancelSelection = phoneVm::clearSelection,
-                    modifier = modifier,
-                )
-                Tab.NAS -> NasGalleryScreen(
-                    state = nasVm.state.collectAsStateWithLifecycle().value,
-                    onOpenFolder = nasVm::open,
-                    onUp = nasVm::up,
-                    onRetry = nasVm::retry,
-                    onOpenSettings = { tab = Tab.SETTINGS },
-                    onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
-                    modifier = modifier,
-                    onLoadMore = nasVm::loadMore,
-                    onToggleLock = { nasVm.toggleLock(it.path) },
-                    onViewChange = nasVm::showContinuous,
-                    onToggleSort = nasVm::toggleFolderSort,
-                    onStartSelection = { nasVm.startSelection(it.path) },
-                    onToggleSelected = { nasVm.toggleSelected(it.path) },
-                    onShareSelected = {
-                        share.shareNas(nasVm.state.value.selectedMedia)
-                        nasVm.clearSelection()
-                    },
-                    onCancelSelection = nasVm::clearSelection,
-                )
-                Tab.RESTORE -> RestoreScreen(
-                    browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,
-                    state = restoreVm.state.collectAsStateWithLifecycle().value,
-                    onOpenFolder = restoreBrowseVm::open,
-                    onUp = restoreBrowseVm::up,
-                    onRetry = restoreBrowseVm::retry,
-                    onOpenSettings = { tab = Tab.SETTINGS },
-                    onToggle = { restoreVm.toggle(it.path) },
-                    onSelectFolder = restoreVm::selectFolder,
-                    onClear = restoreVm::clear,
-                    onStart = restoreVm::start,
-                    modifier = modifier,
-                )
-                Tab.STATUS -> StatusScreen(
-                    state = statusVm.state.collectAsStateWithLifecycle().value,
-                    hasMediaPermission = hasMediaPermission,
-                    onRequestPermission = requestPermission,
-                    onOpenSettings = { tab = Tab.SETTINGS },
-                    onBackupNow = statusVm::backupNow,
-                    onRetryFailed = statusVm::retryFailedFiles,
-                    onVerifyNas = statusVm::verifyNas,
-                    modifier = modifier,
-                )
-                Tab.SETTINGS -> SettingsScreen(
-                    state = settingsVm.state.collectAsStateWithLifecycle().value,
-                    onEdit = settingsVm::edit,
-                    onAddFolder = { folderPicker.launch(null) },
-                    onRemoveFolder = settingsVm::removeFolder,
-                    onSave = settingsVm::save,
-                    onTest = settingsVm::test,
-                    onConfirmHostKey = settingsVm::confirmHostKey,
-                    onDismissTestResult = settingsVm::dismissTestResult,
-                    modifier = modifier,
-                )
+            val localOnly = target == BackupTargetState.NONE
+            Column(Modifier.padding(padding)) {
+                if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { tab = Tab.SETTINGS })
+                val modifier = Modifier.weight(1f)
+                when (shownTab) {
+                    null -> {}
+                    Tab.PHONE -> PhoneGalleryScreen(
+                        state = phoneVm.state.collectAsStateWithLifecycle().value,
+                        hasMediaPermission = hasMediaPermission,
+                        onRequestPermission = requestPermission,
+                        onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
+                        onToggleLock = phoneVm::toggleLock,
+                        onViewChange = phoneVm::showByFolder,
+                        onToggleSort = phoneVm::toggleFolderSort,
+                        onOpenFolder = phoneVm::openFolder,
+                        onCloseFolder = phoneVm::closeFolder,
+                        onStartSelection = { phoneVm.startSelection(it.key) },
+                        onToggleSelected = { phoneVm.toggleSelected(it.key) },
+                        onShareSelected = {
+                            share.sharePhone(phoneVm.state.value.selectedItems)
+                            phoneVm.clearSelection()
+                        },
+                        onCancelSelection = phoneVm::clearSelection,
+                        modifier = modifier,
+                        showStatus = !localOnly,
+                    )
+                    Tab.NAS -> NasGalleryScreen(
+                        state = nasVm.state.collectAsStateWithLifecycle().value,
+                        onOpenFolder = nasVm::open,
+                        onUp = nasVm::up,
+                        onRetry = nasVm::retry,
+                        onOpenSettings = { tab = Tab.SETTINGS },
+                        onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
+                        modifier = modifier,
+                        onLoadMore = nasVm::loadMore,
+                        onToggleLock = { nasVm.toggleLock(it.path) },
+                        onViewChange = nasVm::showContinuous,
+                        onToggleSort = nasVm::toggleFolderSort,
+                        onStartSelection = { nasVm.startSelection(it.path) },
+                        onToggleSelected = { nasVm.toggleSelected(it.path) },
+                        onShareSelected = {
+                            share.shareNas(nasVm.state.value.selectedMedia)
+                            nasVm.clearSelection()
+                        },
+                        onCancelSelection = nasVm::clearSelection,
+                    )
+                    Tab.RESTORE -> RestoreScreen(
+                        browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,
+                        state = restoreVm.state.collectAsStateWithLifecycle().value,
+                        onOpenFolder = restoreBrowseVm::open,
+                        onUp = restoreBrowseVm::up,
+                        onRetry = restoreBrowseVm::retry,
+                        onOpenSettings = { tab = Tab.SETTINGS },
+                        onToggle = { restoreVm.toggle(it.path) },
+                        onSelectFolder = restoreVm::selectFolder,
+                        onClear = restoreVm::clear,
+                        onStart = restoreVm::start,
+                        modifier = modifier,
+                    )
+                    Tab.STATUS -> StatusScreen(
+                        state = statusVm.state.collectAsStateWithLifecycle().value,
+                        hasMediaPermission = hasMediaPermission,
+                        onRequestPermission = requestPermission,
+                        onOpenSettings = { tab = Tab.SETTINGS },
+                        onBackupNow = statusVm::backupNow,
+                        onRetryFailed = statusVm::retryFailedFiles,
+                        onVerifyNas = statusVm::verifyNas,
+                        modifier = modifier,
+                        target = target ?: BackupTargetState.NONE,
+                    )
+                    Tab.SETTINGS -> SettingsScreen(
+                        state = settingsVm.state.collectAsStateWithLifecycle().value,
+                        onEdit = settingsVm::edit,
+                        onAddFolder = { folderPicker.launch(null) },
+                        onRemoveFolder = settingsVm::removeFolder,
+                        onSave = settingsVm::save,
+                        onTest = settingsVm::test,
+                        onConfirmHostKey = settingsVm::confirmHostKey,
+                        onDismissTestResult = settingsVm::dismissTestResult,
+                        modifier = modifier,
+                        localOnly = localOnly,
+                    )
+                }
             }
         }
         viewer?.let { request ->
@@ -267,20 +294,31 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun MainNavigationBar(selected: Tab, onSelect: (Tab) -> Unit) {
+    private fun MainNavigationBar(selected: Tab, target: BackupTargetState, onSelect: (Tab) -> Unit) {
         NavigationBar {
-            Tab.entries.forEach { tab ->
+            visibleTabs(target).forEach { tab ->
                 NavigationBarItem(
                     selected = tab == selected,
                     onClick = { onSelect(tab) },
-                    icon = { Icon(tab.icon, null) },
+                    icon = { Icon(if (tab == Tab.STATUS && target == BackupTargetState.NONE) Icons.Default.Info else tab.icon, null) },
                     label = { Text(stringResource(tab.label)) },
+                    modifier = Modifier.testTag("tab:${tab.name}"),
                 )
             }
         }
     }
 
-    private enum class Tab(val icon: ImageVector, val label: Int) {
+    @Composable
+    private fun CheckSettingsBanner(onOpenSettings: () -> Unit) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("checkNasSettings")) {
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.check_nas_settings), Modifier.weight(1f))
+                TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+            }
+        }
+    }
+
+    internal enum class Tab(val icon: ImageVector, val label: Int) {
         PHONE(Icons.Default.PhotoLibrary, R.string.tab_phone),
         NAS(Icons.Default.Storage, R.string.tab_nas),
         RESTORE(Icons.Default.CloudDownload, R.string.tab_restore),
@@ -317,6 +355,17 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_RESUME_RESTORE = "io.github.dewitweb.nasbackup.RESUME_RESTORE"
+
+        /** Without a NAS the NAS and restore tabs are hidden. */
+        internal fun visibleTabs(target: BackupTargetState): List<Tab> =
+            if (target == BackupTargetState.NONE) Tab.entries - setOf(Tab.NAS, Tab.RESTORE) else Tab.entries
+
+        /** The tab to show: the start tab when none was chosen yet, the phone tab when [current] is no longer shown. */
+        internal fun tabFor(current: Tab?, target: BackupTargetState): Tab = when {
+            current == null -> if (target == BackupTargetState.NONE) Tab.PHONE else Tab.STATUS
+            current !in visibleTabs(target) -> Tab.PHONE
+            else -> current
+        }
 
         /** NAS folder name for a SAF tree document id such as `primary:Download/WhatsApp` → `WhatsApp`. */
         fun folderName(treeDocumentId: String): String =

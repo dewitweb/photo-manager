@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Icon
@@ -72,11 +73,13 @@ fun SettingsScreen(
     onDismissTestResult: () -> Unit,
     modifier: Modifier = Modifier,
     initialPage: SettingsPage = SettingsPage.MAIN,
+    /** No NAS is set up (stored settings): the gallery page shows no NAS delete options. */
+    localOnly: Boolean = false,
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     if (page == SettingsPage.MAIN) {
-        MainMenu(state, onOpen = { page = it }, modifier)
+        MainMenu(state, localOnly, onOpen = { page = it }, modifier)
         return
     }
     val form = state.form
@@ -93,11 +96,11 @@ fun SettingsScreen(
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
             SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder)
-            SettingsPage.GALLERY -> GalleryFields(state, onEdit)
+            SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
             SettingsPage.MAIN -> Unit
         }
 
-        state.problems.filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+        state.shownProblems().filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onSave, enabled = state.loaded && state.canSave && state.dirty, modifier = Modifier.testTag("save")) {
@@ -122,6 +125,10 @@ fun SettingsScreen(
     }
 }
 
+/** An empty form is a valid choice (no NAS), so it shows no problems. */
+private fun SettingsUiState.shownProblems() =
+    if (form.toSettings().targetState == BackupTargetState.NONE) emptyList() else problems
+
 private fun SettingsPage.title() = when (this) {
     SettingsPage.CONNECTION -> R.string.settings_connection
     SettingsPage.BACKUP -> R.string.settings_backup
@@ -130,10 +137,10 @@ private fun SettingsPage.title() = when (this) {
 }
 
 @Composable
-private fun MainMenu(state: SettingsUiState, onOpen: (SettingsPage) -> Unit, modifier: Modifier) {
+private fun MainMenu(state: SettingsUiState, localOnly: Boolean, onOpen: (SettingsPage) -> Unit, modifier: Modifier) {
     val form = state.form
     val notSet = stringResource(R.string.settings_not_set)
-    val problemPages = state.problems.map { it.page() }.toSet()
+    val problemPages = state.shownProblems().map { it.page() }.toSet()
     Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         MenuEntry(
             SettingsPage.CONNECTION, Icons.Default.Lan,
@@ -141,14 +148,14 @@ private fun MainMenu(state: SettingsUiState, onOpen: (SettingsPage) -> Unit, mod
             hasProblem = SettingsPage.CONNECTION in problemPages, onOpen = onOpen,
         )
         MenuEntry(
-            SettingsPage.BACKUP, Icons.Default.CloudUpload,
+            SettingsPage.BACKUP, if (localOnly) Icons.Default.Folder else Icons.Default.CloudUpload,
             summary = form.photoBaseDir.ifBlank { notSet } +
                 if (form.photoFolderPerApp && form.photoBaseDir.isNotBlank()) " · " + stringResource(R.string.settings_summary_per_app) else "",
             hasProblem = SettingsPage.BACKUP in problemPages, onOpen = onOpen,
         )
         MenuEntry(
             SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
-            summary = stringResource(form.phoneSwipeDelete.label()),
+            summary = stringResource(if (localOnly) PhoneDeleteMode.PHONE_ONLY.label() else form.phoneSwipeDelete.label()),
             hasProblem = false, onOpen = onOpen,
         )
     }
@@ -250,8 +257,13 @@ private fun BackupFields(
 }
 
 @Composable
-private fun GalleryFields(state: SettingsUiState, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
+private fun GalleryFields(state: SettingsUiState, localOnly: Boolean, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
     Section(stringResource(R.string.settings_swipe_delete_title))
+    if (localOnly) {
+        Text(stringResource(R.string.settings_swipe_delete_local_only), Modifier.testTag("swipeDeleteLocalOnly"))
+        Text(stringResource(R.string.settings_gallery_view_hint_local_only))
+        return
+    }
     Column(Modifier.selectableGroup()) {
         PhoneDeleteMode.entries.forEach { mode ->
             Row(

@@ -76,6 +76,8 @@
     <string name="gallery_nas_retry">Opnieuw proberen</string>
     <string name="gallery_nas_up">Terug</string>
     <string name="gallery_nas_refresh">Vernieuwen</string>
+    <string name="status_set_up_nas">Stel een NAS in om je foto\'s te back-uppen</string>
+    <string name="check_nas_settings">Controleer de NAS-instellingen</string>
     <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>
@@ -132,6 +134,8 @@
     <string name="settings_swipe_delete_phone_if_on_nas">Alleen van de telefoon, en alleen als hij al veilig op de NAS staat</string>
     <string name="settings_swipe_delete_phone_and_nas">Van de telefoon én van de NAS verwijderen</string>
     <string name="settings_swipe_delete_ask">Altijd vragen</string>
+    <string name="settings_swipe_delete_local_only">Naar links vegen verplaatst een foto naar de prullenbak van de telefoon. Je kunt het ongedaan maken.</string>
+    <string name="settings_gallery_view_hint_local_only">Tijdlijn of per map kies je bovenaan in de Telefoon-tab.</string>
     <string name="settings_gallery_view_hint">Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.</string>
     <string name="gallery_view_timeline">Tijdlijn</string>
     <string name="gallery_view_folders">Per map</string>
