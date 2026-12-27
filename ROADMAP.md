@@ -22,8 +22,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 ## Fase 1 – Backup-kern (`backup-core`)
 - [x] `PathPlanner`: doelmap `jaar/maand`, veilige bestandsnamen, naamconflicten (`naam (1).jpg`)
 - [x] `RemoteFs`-interface + `SftpRemoteFs` (sshj), host-key pinning (SHA256-vingerafdruk, trust-on-first-use)
-- [ ] Doelpad-strategieën: datum (foto/video) en gespiegelde mapstructuur (gekozen mappen)
-- [ ] `UploadEngine`: upload naar `.part`, hervatten na onderbreking, prefix-controle bij hervatten, grootte- en SHA-256-controle, atomaire rename; overslaan als identieke inhoud al op de NAS staat; veilig vervangen bij gewijzigde bestanden in gekozen mappen
+- [x] Doelpad-strategieën: datum (foto/video) en gespiegelde mapstructuur (gekozen mappen)
+- [x] `UploadEngine`: upload naar `.part`, hervatten na onderbreking, prefix-controle bij hervatten, grootte- en SHA-256-controle, atomaire rename; overslaan als identieke inhoud al op de NAS staat; veilig vervangen bij gewijzigde bestanden in gekozen mappen
 - [ ] `BackupRunner`: wachtrij verwerken, per-bestand foutisolatie, automatisch opnieuw verbinden met backoff, stoppen bij fatale fouten (wachtwoord, host key)
 - [ ] `RestoreEngine`: bestand van de NAS terugzetten met hervatten en SHA-256-controle
 - [ ] Integratietests tegen een embedded SFTP-server (Apache MINA SSHD)
