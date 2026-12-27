@@ -37,7 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
@@ -88,7 +90,14 @@ class MainActivity : ComponentActivity() {
             container.phoneTrash.onResult(result.resultCode == RESULT_OK)
         }
         LaunchedEffect(Unit) {
-            container.phoneTrash.requests.collect { trashLauncher.launch(IntentSenderRequest.Builder(it).build()) }
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.phoneTrash.requests.collect { request ->
+                    if (request.pending) {
+                        container.phoneTrash.launching(request)
+                        trashLauncher.launch(IntentSenderRequest.Builder(request.sender).build())
+                    }
+                }
+            }
         }
         LaunchedEffect(Unit) {
             showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
