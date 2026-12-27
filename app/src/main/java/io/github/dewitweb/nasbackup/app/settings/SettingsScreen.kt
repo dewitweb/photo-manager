@@ -1,5 +1,20 @@
 package io.github.dewitweb.nasbackup.app.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +49,13 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 
+enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY }
+
+private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
+
+private fun NasSettings.Problem.page() = if (this in CONNECTION_PROBLEMS) SettingsPage.CONNECTION else SettingsPage.BACKUP
+
+/** Settings as a main menu with one page per topic; back returns to the menu. */
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
@@ -45,102 +67,184 @@ fun SettingsScreen(
     onConfirmHostKey: (String) -> Unit,
     onDismissTestResult: () -> Unit,
     modifier: Modifier = Modifier,
+    initialPage: SettingsPage = SettingsPage.MAIN,
 ) {
+    var page by rememberSaveable { mutableStateOf(initialPage) }
+    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    if (page == SettingsPage.MAIN) {
+        MainMenu(state, onOpen = { page = it }, modifier)
+        return
+    }
     val form = state.form
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Section(stringResource(R.string.settings_connection))
-        OutlinedTextField(
-            value = form.addresses,
-            onValueChange = { v -> onEdit { it.copy(addresses = v) } },
-            label = { Text(stringResource(R.string.settings_addresses)) },
-            supportingText = {
-                val invalid = form.invalidAddresses
-                Text(
-                    if (invalid.isEmpty()) stringResource(R.string.settings_addresses_help)
-                    else stringResource(R.string.settings_invalid_addresses, invalid.joinToString()),
-                )
-            },
-            isError = form.invalidAddresses.isNotEmpty(),
-            minLines = 2,
-            enabled = state.loaded,
-            modifier = Modifier.fillMaxWidth().testTag("addresses"),
-        )
-        OutlinedTextField(
-            value = form.username,
-            onValueChange = { v -> onEdit { it.copy(username = v) } },
-            label = { Text(stringResource(R.string.settings_username)) },
-            singleLine = true,
-            enabled = state.loaded,
-            modifier = Modifier.fillMaxWidth().testTag("username"),
-        )
-        PasswordField(
-            password = form.password,
-            loaded = state.loaded,
-            onChange = { v -> onEdit { if (it.password == v) it else it.copy(password = v) } },
-        )
-        form.hostKeyFingerprint?.let {
-            Text(stringResource(R.string.settings_host_key, it), style = MaterialTheme.typography.bodySmall)
-        }
-
-        Section(stringResource(R.string.settings_targets))
-        OutlinedTextField(
-            value = form.photoBaseDir,
-            onValueChange = { v -> onEdit { it.copy(photoBaseDir = v) } },
-            label = { Text(stringResource(R.string.settings_photo_dir)) },
-            supportingText = { Text(stringResource(R.string.settings_photo_dir_help)) },
-            singleLine = true,
-            enabled = state.loaded,
-            modifier = Modifier.fillMaxWidth().testTag("photoDir"),
-        )
-        Toggle(stringResource(R.string.settings_photo_folder_per_app), form.photoFolderPerApp) { v ->
-            onEdit { it.copy(photoFolderPerApp = v) }
-        }
-        OutlinedTextField(
-            value = form.folderBaseDir,
-            onValueChange = { v -> onEdit { it.copy(folderBaseDir = v) } },
-            label = { Text(stringResource(R.string.settings_folder_dir)) },
-            supportingText = { Text(stringResource(R.string.settings_folder_dir_help)) },
-            singleLine = true,
-            enabled = state.loaded,
-            modifier = Modifier.fillMaxWidth().testTag("folderDir"),
-        )
-        Text(stringResource(R.string.settings_folders), style = MaterialTheme.typography.titleSmall)
-        form.folders.forEach { folder ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(folder.name, Modifier.weight(1f))
-                TextButton(onClick = { onRemoveFolder(folder) }) { Text(stringResource(R.string.settings_remove_folder)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { page = SettingsPage.MAIN }, modifier = Modifier.testTag("settingsBack")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.gallery_nas_up))
             }
+            Text(stringResource(page.title()), style = MaterialTheme.typography.titleLarge)
         }
-        OutlinedButton(onClick = onAddFolder, enabled = state.loaded) { Text(stringResource(R.string.settings_add_folder)) }
+        when (page) {
+            SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
+            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder)
+            SettingsPage.GALLERY -> Toggle(stringResource(R.string.settings_nas_continuous), form.nasContinuous) { v ->
+                onEdit { it.copy(nasContinuous = v) }
+            }
+            SettingsPage.MAIN -> Unit
+        }
 
-        Section(stringResource(R.string.settings_when))
-        Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
-        Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
-        Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
-        Toggle(stringResource(R.string.settings_nas_continuous), form.nasContinuous) { v -> onEdit { it.copy(nasContinuous = v) } }
-
-        state.problems.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+        state.problems.filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onSave, enabled = state.loaded && state.canSave && state.dirty, modifier = Modifier.testTag("save")) {
                 Text(stringResource(R.string.settings_save))
             }
-            OutlinedButton(onClick = onTest, enabled = state.canTest, modifier = Modifier.testTag("test")) {
-                Text(stringResource(R.string.settings_test))
+            if (page == SettingsPage.CONNECTION) {
+                OutlinedButton(onClick = onTest, enabled = state.canTest, modifier = Modifier.testTag("test")) {
+                    Text(stringResource(R.string.settings_test))
+                }
             }
         }
-        if (state.testing) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.padding(4.dp))
-                Text(stringResource(R.string.settings_testing))
+        if (page == SettingsPage.CONNECTION) {
+            if (state.testing) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.padding(4.dp))
+                    Text(stringResource(R.string.settings_testing))
+                }
             }
+            TestResultView(state.testResult, onConfirmHostKey, onDismissTestResult)
         }
-        TestResultView(state.testResult, onConfirmHostKey, onDismissTestResult)
         Spacer(Modifier.padding(24.dp))
     }
+}
+
+private fun SettingsPage.title() = when (this) {
+    SettingsPage.CONNECTION -> R.string.settings_connection
+    SettingsPage.BACKUP -> R.string.settings_backup
+    SettingsPage.GALLERY -> R.string.settings_gallery
+    SettingsPage.MAIN -> R.string.tab_settings
+}
+
+@Composable
+private fun MainMenu(state: SettingsUiState, onOpen: (SettingsPage) -> Unit, modifier: Modifier) {
+    val form = state.form
+    val notSet = stringResource(R.string.settings_not_set)
+    val problemPages = state.problems.map { it.page() }.toSet()
+    Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        MenuEntry(
+            SettingsPage.CONNECTION, Icons.Default.Lan,
+            summary = form.addresses.lines().firstOrNull { it.isNotBlank() }?.let { "${it.trim()} · ${form.username}" } ?: notSet,
+            hasProblem = SettingsPage.CONNECTION in problemPages, onOpen = onOpen,
+        )
+        MenuEntry(
+            SettingsPage.BACKUP, Icons.Default.CloudUpload,
+            summary = form.photoBaseDir.ifBlank { notSet } +
+                if (form.photoFolderPerApp && form.photoBaseDir.isNotBlank()) " · " + stringResource(R.string.settings_summary_per_app) else "",
+            hasProblem = SettingsPage.BACKUP in problemPages, onOpen = onOpen,
+        )
+        MenuEntry(
+            SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
+            summary = stringResource(if (form.nasContinuous) R.string.settings_summary_continuous else R.string.settings_summary_per_folder),
+            hasProblem = false, onOpen = onOpen,
+        )
+    }
+}
+
+@Composable
+private fun MenuEntry(page: SettingsPage, icon: ImageVector, summary: String, hasProblem: Boolean, onOpen: (SettingsPage) -> Unit) {
+    ListItem(
+        headlineContent = { Text(stringResource(page.title())) },
+        supportingContent = { Text(summary) },
+        leadingContent = { Icon(icon, null) },
+        trailingContent = {
+            if (hasProblem) Icon(Icons.Default.ErrorOutline, stringResource(R.string.settings_needs_attention), tint = MaterialTheme.colorScheme.error)
+        },
+        modifier = Modifier.clickable { onOpen(page) }.testTag("menu:${page.name}"),
+    )
+}
+
+@Composable
+private fun ConnectionFields(state: SettingsUiState, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
+    val form = state.form
+    OutlinedTextField(
+        value = form.addresses,
+        onValueChange = { v -> onEdit { it.copy(addresses = v) } },
+        label = { Text(stringResource(R.string.settings_addresses)) },
+        supportingText = {
+            val invalid = form.invalidAddresses
+            Text(
+                if (invalid.isEmpty()) stringResource(R.string.settings_addresses_help)
+                else stringResource(R.string.settings_invalid_addresses, invalid.joinToString()),
+            )
+        },
+        isError = form.invalidAddresses.isNotEmpty(),
+        minLines = 2,
+        enabled = state.loaded,
+        modifier = Modifier.fillMaxWidth().testTag("addresses"),
+    )
+    OutlinedTextField(
+        value = form.username,
+        onValueChange = { v -> onEdit { it.copy(username = v) } },
+        label = { Text(stringResource(R.string.settings_username)) },
+        singleLine = true,
+        enabled = state.loaded,
+        modifier = Modifier.fillMaxWidth().testTag("username"),
+    )
+    PasswordField(
+        password = form.password,
+        loaded = state.loaded,
+        onChange = { v -> onEdit { if (it.password == v) it else it.copy(password = v) } },
+    )
+    form.hostKeyFingerprint?.let {
+        Text(stringResource(R.string.settings_host_key, it), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun BackupFields(
+    state: SettingsUiState,
+    onEdit: ((SettingsForm) -> SettingsForm) -> Unit,
+    onAddFolder: () -> Unit,
+    onRemoveFolder: (BackupFolder) -> Unit,
+) {
+    val form = state.form
+    Section(stringResource(R.string.settings_targets))
+    OutlinedTextField(
+        value = form.photoBaseDir,
+        onValueChange = { v -> onEdit { it.copy(photoBaseDir = v) } },
+        label = { Text(stringResource(R.string.settings_photo_dir)) },
+        supportingText = { Text(stringResource(R.string.settings_photo_dir_help)) },
+        singleLine = true,
+        enabled = state.loaded,
+        modifier = Modifier.fillMaxWidth().testTag("photoDir"),
+    )
+    Toggle(stringResource(R.string.settings_photo_folder_per_app), form.photoFolderPerApp) { v ->
+        onEdit { it.copy(photoFolderPerApp = v) }
+    }
+    OutlinedTextField(
+        value = form.folderBaseDir,
+        onValueChange = { v -> onEdit { it.copy(folderBaseDir = v) } },
+        label = { Text(stringResource(R.string.settings_folder_dir)) },
+        supportingText = { Text(stringResource(R.string.settings_folder_dir_help)) },
+        singleLine = true,
+        enabled = state.loaded,
+        modifier = Modifier.fillMaxWidth().testTag("folderDir"),
+    )
+    Text(stringResource(R.string.settings_folders), style = MaterialTheme.typography.titleSmall)
+    form.folders.forEach { folder ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(folder.name, Modifier.weight(1f))
+            TextButton(onClick = { onRemoveFolder(folder) }) { Text(stringResource(R.string.settings_remove_folder)) }
+        }
+    }
+    OutlinedButton(onClick = onAddFolder, enabled = state.loaded) { Text(stringResource(R.string.settings_add_folder)) }
+
+    Section(stringResource(R.string.settings_when))
+    Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
+    Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
+    Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
 }
 
 @Composable

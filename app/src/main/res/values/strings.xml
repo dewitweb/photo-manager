@@ -55,7 +55,14 @@
     <string name="status_grant_permission">Toegang geven</string>
 
     <!-- Settings -->
-    <string name="settings_connection">Verbinding</string>
+    <string name="settings_connection">Verbinding met de NAS</string>
+    <string name="settings_backup">Back-up</string>
+    <string name="settings_gallery">Galerij</string>
+    <string name="settings_not_set">Nog niet ingesteld</string>
+    <string name="settings_needs_attention">Moet nog ingevuld worden</string>
+    <string name="settings_summary_per_app">map per app</string>
+    <string name="settings_summary_continuous">NAS-tab: doorlopende lijst</string>
+    <string name="settings_summary_per_folder">NAS-tab: per map bladeren</string>
     <string name="settings_addresses">NAS-adressen</string>
     <string name="settings_addresses_help">Eén per regel, in volgorde van proberen. Bijv. 192.168.1.10 en daarna je externe adres of VPN-adres (eventueel met :poort).</string>
     <string name="settings_invalid_addresses">Ongeldig adres: %1$s</string>

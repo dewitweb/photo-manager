@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,6 +19,7 @@ import io.github.dewitweb.nasbackup.app.MainActivity
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTestResult
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.SettingsForm
+import io.github.dewitweb.nasbackup.app.settings.SettingsPage
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsUiState
 import org.junit.Assert.assertEquals
@@ -36,7 +39,7 @@ class SettingsScreenTest {
 
     private val complete = SettingsForm(addresses = "192.168.1.10", username = "w", password = "p", photoBaseDir = "/photo/Phone")
 
-    private fun show(initial: SettingsUiState) {
+    private fun show(initial: SettingsUiState, page: SettingsPage = SettingsPage.CONNECTION) {
         var state by mutableStateOf(initial)
         compose.setContent {
             SettingsScreen(
@@ -48,6 +51,7 @@ class SettingsScreenTest {
                 onTest = { tested++ },
                 onConfirmHostKey = { confirmed += it },
                 onDismissTestResult = { dismissed++ },
+                initialPage = page,
             )
         }
     }
@@ -79,6 +83,7 @@ class SettingsScreenTest {
                 state = state,
                 onEdit = { t -> state = state.copy(form = t(state.form), dirty = true); latest = state.form },
                 onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {}, onConfirmHostKey = {}, onDismissTestResult = {},
+                initialPage = SettingsPage.CONNECTION,
             )
         }
         compose.onNodeWithTag("password").performScrollTo().performTextInput("geheim")
@@ -130,5 +135,21 @@ class SettingsScreenTest {
         assertEquals("Download", MainActivity.folderName("primary:Download"))
         assertEquals("WhatsApp", MainActivity.folderName("primary:Android/media/com.whatsapp/WhatsApp/"))
         assertEquals("Telefoon", MainActivity.folderName("primary:"))
+    }
+
+    @Test
+    fun main_menu_summarises_each_page_and_opens_it() {
+        show(
+            SettingsUiState(loaded = true, form = SettingsForm(addresses = "192.168.1.10", username = "wouter", photoBaseDir = "")),
+            page = SettingsPage.MAIN,
+        )
+        compose.onNodeWithText("192.168.1.10 · wouter").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(2)
+
+        compose.onNodeWithTag("menu:BACKUP").performClick()
+        compose.onNodeWithTag("photoDir").assertIsDisplayed()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithTag("menu:GALLERY").performClick()
+        compose.onNodeWithText("NAS-tab als één doorlopende lijst (mappen als tussenkopjes)").assertIsDisplayed()
     }
 }
