@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-colour silhouette of the launcher artwork for Android 13 themed icons -->
+    <group
+        android:scaleX="0.082"
+        android:scaleY="0.082"
+        android:translateX="12.18"
+        android:translateY="12.84">
+        <!-- Back card outline (yellow) -->
+        <group
+            android:rotation="-12"
+            android:translateX="475"
+            android:translateY="447">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillType="evenOdd"
+                android:pathData="M-160,-202H160A52,52 0 0 1 212,-150V150A52,52 0 0 1 160,202H-160A52,52 0 0 1 -212,150V-150A52,52 0 0 1 -160,-202Z M-160,-180H160A30,30 0 0 1 190,-150V150A30,30 0 0 1 160,180H-160A30,30 0 0 1 -190,150V-150A30,30 0 0 1 -160,-180Z" />
+        </group>
+        <!-- Middle card outline (coral) -->
+        <group
+            android:rotation="-21"
+            android:translateX="438"
+            android:translateY="492">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillType="evenOdd"
+                android:pathData="M-150,-197H150A52,52 0 0 1 202,-145V145A52,52 0 0 1 150,197H-150A52,52 0 0 1 -202,145V-145A52,52 0 0 1 -150,-197Z M-150,-175H150A30,30 0 0 1 180,-145V145A30,30 0 0 1 150,175H-150A30,30 0 0 1 -180,145V-145A30,30 0 0 1 -150,-175Z" />
+        </group>
+        <!-- Front card: solid, with sun and mountains as cut-outs -->
+        <group
+            android:rotation="-5"
+            android:translateX="536"
+            android:translateY="496">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillType="evenOdd"
+                android:pathData="M-167,-205H167A52,52 0 0 1 219,-153V153A52,52 0 0 1 167,205H-167A52,52 0 0 1 -219,153V-153A52,52 0 0 1 -167,-205Z M-142.9,-73.5a60,60 0 1,0 120,0a60,60 0 1,0 -120,0Z M-197,99.3L-109.9,17.5L-63.6,72.7L83.8,-51.9L197,66.4L197,183L-197,183Z" />
+        </group>
+        <!-- House badge: disc with the house cut out -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M598,688a123,123 0 1,0 246,0a123,123 0 1,0 -246,0Z M722,626L755,658V636H775V674L790,688H776V750H735V706H707V750H668V688H654Z" />
+    </group>
+</vector>

@@ -4,14 +4,71 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- NAS box with an upload arrow -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36,60h36v14a4,4 0,0 1,-4 4H40a4,4 0,0 1,-4 -4z" />
-    <path
-        android:fillColor="#1565C0"
-        android:pathData="M42,67h6v4h-6z M52,67h6v4h-6z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,28l14,14h-9v12h-10V42h-9z" />
+    <!-- Photo Manager logo, authored in 1024 px logo space and scaled into the 66 dp safe zone -->
+    <group
+        android:scaleX="0.082"
+        android:scaleY="0.082"
+        android:translateX="12.18"
+        android:translateY="12.84">
+        <!-- Back card (yellow) -->
+        <group
+            android:rotation="-12"
+            android:translateX="475"
+            android:translateY="447">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M-160,-202H160A52,52 0 0 1 212,-150V150A52,52 0 0 1 160,202H-160A52,52 0 0 1 -212,150V-150A52,52 0 0 1 -160,-202Z" />
+            <path
+                android:fillColor="#F4B942"
+                android:pathData="M-160,-180H160A30,30 0 0 1 190,-150V150A30,30 0 0 1 160,180H-160A30,30 0 0 1 -190,150V-150A30,30 0 0 1 -160,-180Z" />
+        </group>
+        <!-- Middle card (coral) -->
+        <group
+            android:rotation="-21"
+            android:translateX="438"
+            android:translateY="492">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M-150,-197H150A52,52 0 0 1 202,-145V145A52,52 0 0 1 150,197H-150A52,52 0 0 1 -202,145V-145A52,52 0 0 1 -150,-197Z" />
+            <path
+                android:fillColor="#F2735A"
+                android:pathData="M-150,-175H150A30,30 0 0 1 180,-145V145A30,30 0 0 1 150,175H-150A30,30 0 0 1 -180,145V-145A30,30 0 0 1 -150,-175Z" />
+        </group>
+        <!-- Front card (sky blue) -->
+        <group
+            android:rotation="-5"
+            android:translateX="536"
+            android:translateY="496">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M-167,-205H167A52,52 0 0 1 219,-153V153A52,52 0 0 1 167,205H-167A52,52 0 0 1 -219,153V-153A52,52 0 0 1 -167,-205Z" />
+            <path
+                android:fillColor="#3BA9D8"
+                android:pathData="M-167,-183H167A30,30 0 0 1 197,-153V153A30,30 0 0 1 167,183H-167A30,30 0 0 1 -197,153V-153A30,30 0 0 1 -167,-183Z" />
+        </group>
+        <!-- Sun -->
+        <path
+            android:fillColor="#F4B942"
+            android:pathData="M387,430a60,60 0 1,0 120,0a60,60 0 1,0 -120,0Z" />
+        <!-- Mountains -->
+        <path
+            android:fillColor="#0A5560"
+            android:pathData="M349.6,612L428,523L479,574L357,696Z" />
+        <path
+            android:fillColor="#0B6670"
+            android:pathData="M615,437L738,545L748,662L357,696Z" />
+        <path
+            android:fillColor="#0A5560"
+            android:pathData="M615,437L738,545L748,662L636,662L635,600Z" />
+        <!-- House badge: white ring, coral disc, white house (door is the coral gap) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M598,688a123,123 0 1,0 246,0a123,123 0 1,0 -246,0Z" />
+        <path
+            android:fillColor="#F2735A"
+            android:pathData="M616,688a105,105 0 1,0 210,0a105,105 0 1,0 -210,0Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M722,626L755,658V636H775V674L790,688H776V750H735V706H707V750H668V688H654Z" />
+    </group>
 </vector>
