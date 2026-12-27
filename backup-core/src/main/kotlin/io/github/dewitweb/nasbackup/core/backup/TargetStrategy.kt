@@ -41,6 +41,19 @@ class DateTargetStrategy(baseDir: String, private val zone: ZoneId = ZoneId.syst
         )
         return TargetPlan(path, ConflictPolicy.KEEP_BOTH, dedupeByContent = true)
     }
+
+    companion object {
+        /**
+         * The category folder of a photo/video at [path] under [baseDir]: the first folder below [baseDir], unless that
+         * is a year folder (`<baseDir>/yyyy/MM/<name>` has no category). Null when [path] is not inside [baseDir].
+         */
+        fun categoryOf(baseDir: String, path: String): String? {
+            val root = RemotePaths.normalizeBaseDir(baseDir).trimEnd('/') + "/"
+            if (!path.startsWith(root)) return null
+            val first = path.removePrefix(root).split('/').filter { it.isNotEmpty() }.dropLast(1).firstOrNull() ?: return null
+            return first.takeUnless { it.length == 4 && it.all(Char::isDigit) }
+        }
+    }
 }
 
 /**
