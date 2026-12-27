@@ -33,7 +33,7 @@ class NasSettingsTest {
 
     private val complete = NasSettings(
         addresses = listOf(NasAddress("192.168.1.10"), NasAddress("nas.example.org", 2222)),
-        username = "wouter",
+        username = "user",
         password = "hunter2",
         hostKeyFingerprint = "SHA256:abc",
         photoBaseDir = "/photo/Telefoon",
@@ -44,7 +44,7 @@ class NasSettingsTest {
         assertTrue(complete.problems().isEmpty())
         val configs = complete.sftpConfigs()
         assertEquals(listOf("192.168.1.10" to 22, "nas.example.org" to 2222), configs.map { it.host to it.port })
-        assertTrue(configs.all { it.username == "wouter" && it.password == "hunter2" && it.hostKeyFingerprint == "SHA256:abc" })
+        assertTrue(configs.all { it.username == "user" && it.password == "hunter2" && it.hostKeyFingerprint == "SHA256:abc" })
     }
 
     @Test
@@ -63,7 +63,7 @@ class NasSettingsTest {
     fun `chosen folders require a valid folder base dir and unique names`() {
         val download = BackupFolder("content://t/1", "Download")
         assertEquals(listOf(Problem.INVALID_FOLDER_DIR), complete.copy(folders = listOf(download)).problems())
-        val withDir = complete.copy(folderBaseDir = "/homes/wouter/Telefoon")
+        val withDir = complete.copy(folderBaseDir = "/homes/user/Telefoon")
         assertTrue(withDir.copy(folders = listOf(download)).problems().isEmpty())
         assertEquals(
             listOf(Problem.DUPLICATE_FOLDER_NAME),

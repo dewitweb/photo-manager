@@ -101,7 +101,7 @@ class SettingsScreenTest {
 
     @Test
     fun missing_fields_are_explained_once_a_NAS_is_being_set_up() {
-        show(SettingsUiState(loaded = true, form = SettingsForm(username = "wouter")))
+        show(SettingsUiState(loaded = true, form = SettingsForm(username = "user")))
         compose.onNodeWithText("Vul minstens één NAS-adres in.").performScrollTo().assertIsDisplayed()
     }
 
@@ -148,10 +148,10 @@ class SettingsScreenTest {
     @Test
     fun main_menu_summarises_each_page_and_opens_it() {
         show(
-            SettingsUiState(loaded = true, form = SettingsForm(addresses = "192.168.1.10", username = "wouter", photoBaseDir = "")),
+            SettingsUiState(loaded = true, form = SettingsForm(addresses = "192.168.1.10", username = "user", photoBaseDir = "")),
             page = SettingsPage.MAIN,
         )
-        compose.onNodeWithText("192.168.1.10 · wouter").assertIsDisplayed()
+        compose.onNodeWithText("192.168.1.10 · user").assertIsDisplayed()
         compose.onNodeWithText("Alleen van de telefoon, en alleen als hij al veilig op de NAS staat").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(2)
 

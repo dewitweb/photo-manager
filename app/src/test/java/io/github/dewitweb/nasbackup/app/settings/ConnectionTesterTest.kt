@@ -22,7 +22,7 @@ class ConnectionTesterTest {
     private val away = NasAddress("nas.example.org", 2222)
     private val settings = NasSettings(
         addresses = listOf(home, away),
-        username = "wouter",
+        username = "user",
         password = "secret",
         hostKeyFingerprint = "SHA256:x",
         photoBaseDir = "/photo/Phone",
@@ -52,7 +52,7 @@ class ConnectionTesterTest {
                     if (path.startsWith("/photo")) throw RemoteFsException("permission denied") else inner.openWrite(path, offset)
             }
         }
-        val result = ConnectionTester { readOnly() }.test(settings.copy(folderBaseDir = "/homes/wouter/Phone"))
+        val result = ConnectionTester { readOnly() }.test(settings.copy(folderBaseDir = "/homes/user/Phone"))
         assertEquals(ConnectionTestResult.Ok(home, listOf("/photo/Phone")), result)
     }
 

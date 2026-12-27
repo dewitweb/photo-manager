@@ -56,7 +56,7 @@ class SettingsViewModelTest {
     private suspend fun SettingsViewModel.awaitSaved() = state.first { !it.dirty }
 
     private fun SettingsViewModel.fillComplete() = edit {
-        it.copy(addresses = "192.168.1.10\nnas.example.org:2222", username = "wouter", password = "secret", photoBaseDir = "/photo/Phone")
+        it.copy(addresses = "192.168.1.10\nnas.example.org:2222", username = "user", password = "secret", photoBaseDir = "/photo/Phone")
     }
 
     @Test
@@ -138,10 +138,10 @@ class SettingsViewModelTest {
     fun `incomplete settings are saved but no backup is scheduled`() = scope.runTest {
         val vm = viewModel()
         vm.state.first { it.loaded }
-        vm.edit { it.copy(username = "wouter") }
+        vm.edit { it.copy(username = "user") }
         vm.save()
         vm.awaitSaved()
-        assertEquals("wouter", repository.current().username)
+        assertEquals("user", repository.current().username)
         assertTrue(saved.isEmpty())
         assertTrue(vm.state.value.problems.isNotEmpty())
     }

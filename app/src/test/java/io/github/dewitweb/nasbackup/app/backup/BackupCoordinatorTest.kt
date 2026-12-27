@@ -40,7 +40,7 @@ class BackupCoordinatorTest {
 
     private val settings = NasSettings(
         addresses = listOf(NasAddress("192.168.1.10")),
-        username = "wouter",
+        username = "user",
         password = "secret",
         hostKeyFingerprint = "SHA256:x",
         photoBaseDir = "/photo/Phone",
