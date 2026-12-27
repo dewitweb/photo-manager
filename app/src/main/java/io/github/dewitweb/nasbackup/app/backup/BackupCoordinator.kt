@@ -160,12 +160,16 @@ class BackupCoordinator(
      */
     private suspend fun relocateMedia(settings: NasSettings, strategy: TargetStrategy): Int {
         val base = RemotePaths.normalizeBaseDir(settings.photoBaseDir)
-        val moves = dao.done(MediaStoreScanner.SOURCE).mapNotNull { entity ->
-            val from = entity.remotePath ?: return@mapNotNull null
-            if (!from.startsWith("$base/")) return@mapNotNull null
-            val to = strategy.plan(openFile(entity)).path
-            if (RemotePaths.parent(from) == RemotePaths.parent(to)) null else Triple(entity, from, to)
-        }
+        // Identical photos share one NAS file (content dedupe): decide per NAS file, not per phone file.
+        val moves = dao.done(MediaStoreScanner.SOURCE)
+            .filter { it.remotePath?.startsWith("$base/") == true }
+            .groupBy { it.remotePath!! }
+            .mapNotNull { (from, sharing) ->
+                val owners = sharing.sortedBy { it.key }
+                val targets = owners.map { strategy.plan(openFile(it)).path }
+                // Already in a folder that fits one of the phone files: leave it there.
+                if (targets.any { RemotePaths.parent(it) == RemotePaths.parent(from) }) null else Triple(owners, from, targets.first())
+            }
         if (moves.isEmpty()) return 0
 
         val relocator = Relocator()
@@ -173,15 +177,15 @@ class BackupCoordinator(
         var moved = 0
         try {
             connector(settings.sftpConfigs())().use { remote ->
-                for ((entity, from, to) in moves) {
+                for ((owners, from, to) in moves) {
                     val target = relocator.move(remote, from, to)
                     if (target == null) {
-                        dao.markPending(entity.key)
+                        owners.forEach { dao.markPending(it.key) }
                         continue
                     }
-                    dao.updateRemotePath(entity.key, target)
+                    owners.forEach { dao.updateRemotePath(it.key, target) }
                     onMoved(from, target)
-                    entity.sha256?.let { index.record(it, target, entity.size) }
+                    owners.first().sha256?.let { index.record(it, target, owners.first().size) }
                     emptied += RemotePaths.parent(from)
                     moved++
                 }

@@ -267,4 +267,23 @@ class BackupCoordinatorTest {
         assertTrue(db.locks().isLocked(LockScope.NAS, "/photo/Phone/Camera/2026/03/IMG_1.jpg"))
         assertEquals(false, db.locks().isLocked(LockScope.NAS, "/photo/Phone/2026/03/IMG_1.jpg"))
     }
+
+    @Test
+    fun `regression - identical photos in two app folders share one NAS file that is not moved back and forth`() = runTest {
+        photo(1)
+        val copy = ScannedFile("media:2", "media", "content://media/2", "copy.jpg", "Download/copy.jpg", 1000, 1, march)
+        localData[copy.key] = localData.getValue("media:1")
+        mediaFiles += copy
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+
+        coordinator().run(settings)
+        val first = db.files().get("media:1")!!.remotePath
+        val second = db.files().get("media:2")!!.remotePath
+        assertEquals(first, second)
+        assertTrue(first in nas.files)
+        assertEquals(1, nas.files.size)
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertEquals(first, db.files().get("media:1")!!.remotePath)
+    }
 }
