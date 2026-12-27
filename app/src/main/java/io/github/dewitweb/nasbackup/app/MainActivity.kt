@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
                     NasGalleryViewModel(
                         rootDir = { container.settings.current().photoBaseDir },
                         browse = { path -> container.nasSessions.use { NasBrowser().list(it, path) } },
+                        continuous = { container.settings.current().nasContinuous },
+                        walk = { walker -> container.nasSessions.use { walker.next(it) } },
                     )
                 }
             },
@@ -177,6 +179,7 @@ class MainActivity : ComponentActivity() {
                     onOpenSettings = { tab = TAB_SETTINGS },
                     onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
                     modifier = Modifier.padding(padding),
+                    onLoadMore = nasVm::loadMore,
                 )
                 TAB_STATUS -> StatusScreen(
                     state = statusVm.state.collectAsStateWithLifecycle().value,

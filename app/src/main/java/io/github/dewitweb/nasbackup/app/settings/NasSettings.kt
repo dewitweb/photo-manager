@@ -54,6 +54,8 @@ data class NasSettings(
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
+    /** NAS tab shows all photos as one continuous list with folder headers instead of browsing folder by folder. */
+    val nasContinuous: Boolean = false,
     /** Extra folders (SAF trees) backed up to [folderBaseDir]/<name>. */
     val folders: List<BackupFolder> = emptyList(),
 ) {
@@ -86,7 +88,7 @@ data class NasSettings(
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
-            "includeVideos=$includeVideos, folders=$folders)"
+            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, folders=$folders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

@@ -28,6 +28,7 @@ class NasGalleryScreenTest {
     private fun show(state: NasGalleryState) = compose.setContent {
         NasGalleryScreen(
             state,
+            onLoadMore = { events += "more" },
             onOpenFolder = { events += "folder:$it" },
             onUp = { events += "up" },
             onRetry = { events += "retry" },
@@ -60,5 +61,15 @@ class NasGalleryScreenTest {
         compose.onNodeWithText("De NAS is niet bereikbaar.").assertIsDisplayed()
         compose.onNodeWithTag("nasRetry").performClick()
         assertEquals(listOf("retry"), events)
+    }
+
+    @Test
+    fun continuous_list_shows_folder_headers_and_asks_for_more_at_the_end() {
+        val section = NasFolder("/p/Camera/2026/12", emptyList(), listOf(NasMedia(entry("/p/Camera/2026/12/a.jpg", false), MediaKind.IMAGE)))
+        show(NasGalleryState(root = "/p", path = "/p", loading = false, continuous = true, sections = listOf(section)))
+        compose.onNodeWithText("Camera / 2026 / 12").assertIsDisplayed()
+        compose.onNodeWithTag("nasTile:a.jpg").assertIsDisplayed()
+        compose.waitForIdle()
+        assertEquals(listOf("more"), events)
     }
 }

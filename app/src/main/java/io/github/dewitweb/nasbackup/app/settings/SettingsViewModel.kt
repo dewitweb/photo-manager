@@ -23,6 +23,7 @@ data class SettingsForm(
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
+    val nasContinuous: Boolean = false,
     val folders: List<BackupFolder> = emptyList(),
     val hostKeyFingerprint: String? = null,
 ) {
@@ -41,6 +42,7 @@ data class SettingsForm(
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         includeVideos = includeVideos,
+        nasContinuous = nasContinuous,
         folders = folders,
     )
 
@@ -57,6 +59,7 @@ data class SettingsForm(
             wifiOnly = s.wifiOnly,
             chargingOnly = s.chargingOnly,
             includeVideos = s.includeVideos,
+            nasContinuous = s.nasContinuous,
             folders = s.folders,
             hostKeyFingerprint = s.hostKeyFingerprint,
         )

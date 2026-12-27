@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,7 @@ fun NasGalleryScreen(
     onOpenSettings: () -> Unit,
     onOpen: (NasMedia) -> Unit,
     modifier: Modifier = Modifier,
+    onLoadMore: () -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
@@ -67,7 +69,9 @@ fun NasGalleryScreen(
         }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, onOpen, onLoadMore, onRetry, onOpenSettings)
             state.error != null -> ErrorMessage(state.error, onRetry, onOpenSettings)
+            state.continuous -> Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
                 Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null -> LazyVerticalGrid(
@@ -87,6 +91,42 @@ fun NasGalleryScreen(
                     }
                 }
                 items(state.folder.media, key = { it.path }) { media -> MediaTile(media, onOpen) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinuousGrid(
+    state: NasGalleryState,
+    onOpen: (NasMedia) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(96.dp),
+        modifier = Modifier.fillMaxSize().testTag("nasGrid"),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        state.sections.forEach { section ->
+            item(key = "header:${section.path}", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    state.sectionTitle(section).ifEmpty { stringResource(R.string.tab_nas) },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+            items(section.media, key = { it.path }) { media -> MediaTile(media, onOpen) }
+        }
+        when {
+            state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { ErrorMessage(state.error, onRetry, onOpenSettings) }
+            !state.endReached -> item(key = "more:${state.sections.size}", span = { GridItemSpan(maxLineSpan) }) {
+                LaunchedEffect(state.sections.size) { onLoadMore() }
+                Box(Modifier.fillMaxWidth().padding(16.dp).testTag("nasLoadingMore"), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
             }
         }
     }

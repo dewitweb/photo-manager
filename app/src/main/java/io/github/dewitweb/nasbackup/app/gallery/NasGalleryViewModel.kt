@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.NasFolder
+import io.github.dewitweb.nasbackup.core.media.NasMedia
+import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
@@ -22,21 +24,37 @@ data class NasGalleryState(
     val loading: Boolean = true,
     val folder: NasFolder? = null,
     val error: NasError? = null,
+    /** One continuous list of all media under [root], with a header per folder. */
+    val continuous: Boolean = false,
+    val sections: List<NasFolder> = emptyList(),
+    val loadingMore: Boolean = false,
+    val endReached: Boolean = false,
 ) {
-    val canGoUp: Boolean get() = path != null && root != null && path != root
+    val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
     /** Path shown to the user, relative to the photo folder, e.g. `Camera/2026/12`. */
-    val title: String get() = if (path == null || root == null) "" else path.removePrefix(root).trim('/')
+    val title: String get() = if (continuous || path == null || root == null) "" else relative(path)
+
+    /** All media currently shown, in display order (for the viewer). */
+    val media: List<NasMedia> get() = if (continuous) sections.flatMap { it.media } else folder?.media.orEmpty()
+
+    /** Header of a section in the continuous list, e.g. `Camera / 2026 / 12`. */
+    fun sectionTitle(section: NasFolder): String = relative(section.path).replace("/", " / ")
+
+    private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
-/** Browses the photo folder on the NAS, one folder at a time. */
+/** Browses the photo folder on the NAS, one folder at a time or as one continuous list. */
 class NasGalleryViewModel(
     private val rootDir: suspend () -> String?,
     private val browse: suspend (String) -> NasFolder,
+    private val continuous: suspend () -> Boolean = { false },
+    private val walk: suspend (NasTreeWalker) -> List<NasFolder> = { emptyList() },
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     val state: StateFlow<NasGalleryState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var walker: NasTreeWalker? = null
 
     init {
         reload()
@@ -51,7 +69,15 @@ class NasGalleryViewModel(
                 _state.value = NasGalleryState(loading = false, error = NasError.NOT_CONFIGURED)
                 return@launch
             }
-            load(root, root)
+            if (continuous()) {
+                walker = NasTreeWalker(root)
+                _state.value = NasGalleryState(root = root, path = root, loading = true, continuous = true)
+                loadNextSections()
+            } else {
+                walker = null
+                _state.value = NasGalleryState(root = root)
+                load(root, root)
+            }
         }
     }
 
@@ -62,30 +88,56 @@ class NasGalleryViewModel(
         if (s.canGoUp) navigate(RemotePaths.parent(s.path!!))
     }
 
+    /** Continuous list: loads the next folders when the user scrolled near the end. */
+    fun loadMore() {
+        val s = _state.value
+        if (!s.continuous || s.loadingMore || s.loading || s.endReached || s.error != null) return
+        loadJob = viewModelScope.launch { loadNextSections() }
+    }
+
     fun retry() {
         val s = _state.value
-        if (s.root == null || s.path == null) reload() else navigate(s.path)
+        when {
+            s.root == null || s.path == null -> reload()
+            s.continuous && s.sections.isNotEmpty() -> {
+                _state.value = s.copy(error = null)
+                loadMore()
+            }
+            s.continuous -> reload()
+            else -> navigate(s.path)
+        }
     }
 
     private fun navigate(path: String) {
-        val root = _state.value.root ?: return
+        if (_state.value.root == null || _state.value.continuous) return
         loadJob?.cancel()
-        loadJob = viewModelScope.launch { load(root, path) }
+        loadJob = viewModelScope.launch { load(_state.value.root!!, path) }
     }
 
     private suspend fun load(root: String, path: String) {
         _state.value = _state.value.copy(root = root, path = path, loading = true, error = null)
         _state.value = try {
             _state.value.copy(loading = false, folder = browse(path))
-        } catch (_: NasNotConfiguredException) {
-            _state.value.copy(loading = false, folder = null, error = NasError.NOT_CONFIGURED)
-        } catch (e: IOException) {
-            val error = if (e is AuthenticationFailedException || e is UnknownHostKeyException || e is HostKeyMismatchException) {
-                NasError.NEEDS_USER
-            } else {
-                NasError.UNREACHABLE
-            }
-            _state.value.copy(loading = false, folder = null, error = error)
+        } catch (e: Exception) {
+            _state.value.copy(loading = false, folder = null, error = e.toNasError() ?: throw e)
         }
+    }
+
+    private suspend fun loadNextSections() {
+        val w = walker ?: return
+        _state.value = _state.value.copy(loadingMore = true, error = null)
+        _state.value = try {
+            val more = walk(w)
+            _state.value.copy(loading = false, loadingMore = false, sections = _state.value.sections + more, endReached = w.isDone)
+        } catch (e: Exception) {
+            _state.value.copy(loading = false, loadingMore = false, error = e.toNasError() ?: throw e)
+        }
+    }
+
+    private fun Exception.toNasError(): NasError? = when (this) {
+        is NasNotConfiguredException -> NasError.NOT_CONFIGURED
+        is AuthenticationFailedException, is UnknownHostKeyException, is HostKeyMismatchException -> NasError.NEEDS_USER
+        is IOException -> NasError.UNREACHABLE
+        else -> null
     }
 }

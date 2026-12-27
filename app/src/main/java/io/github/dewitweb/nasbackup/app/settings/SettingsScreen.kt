@@ -120,6 +120,7 @@ fun SettingsScreen(
         Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
         Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
         Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
+        Toggle(stringResource(R.string.settings_nas_continuous), form.nasContinuous) { v -> onEdit { it.copy(nasContinuous = v) } }
 
         state.problems.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
 

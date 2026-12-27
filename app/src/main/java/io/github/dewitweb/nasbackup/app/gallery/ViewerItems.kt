@@ -8,7 +8,7 @@ fun PhoneGalleryState.viewerRequest(opened: PhoneItem): ViewerRequest {
 }
 
 fun NasGalleryState.viewerRequest(opened: NasMedia): ViewerRequest {
-    val items = folder?.media.orEmpty()
+    val items = media
     return ViewerRequest(items.map { it.toViewerItem() }, items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0))
 }
 

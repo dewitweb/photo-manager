@@ -29,9 +29,13 @@ class NasGalleryViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    private var continuous = false
+
     private fun vm() = NasGalleryViewModel(
         rootDir = { root },
         browse = { path -> failure?.let { throw it } ?: nas.connect().use { NasBrowser().list(it, path) } },
+        continuous = { continuous },
+        walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
     )
 
     @Test
@@ -73,5 +77,36 @@ class NasGalleryViewModelTest {
         vm.retry()
         assertEquals(null, vm.state.value.error)
         assertTrue(vm.state.value.folder!!.media.isNotEmpty())
+    }
+
+    @Test
+    fun `continuous list shows all folders as sections and loads more while scrolling`() = runTest {
+        continuous = true
+        nas.put("/photo/Phone/Camera/2026/12/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/Camera/2026/11/b.jpg", byteArrayOf(1))
+        val vm = vm()
+        assertEquals(listOf("Camera / 2026 / 12"), vm.state.value.sections.map(vm.state.value::sectionTitle))
+        assertFalse(vm.state.value.canGoUp)
+
+        vm.loadMore()
+        assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name })
+        vm.loadMore()
+        assertTrue(vm.state.value.endReached)
+    }
+
+    @Test
+    fun `regression - a failure while scrolling keeps what was loaded and retries the rest`() = runTest {
+        continuous = true
+        nas.put("/photo/Phone/Camera/2026/12/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/Camera/2026/11/b.jpg", byteArrayOf(1))
+        val vm = vm()
+        failure = RemoteFsException("timeout")
+        vm.loadMore()
+        assertEquals(NasError.UNREACHABLE, vm.state.value.error)
+        assertEquals(1, vm.state.value.sections.size)
+
+        failure = null
+        vm.retry()
+        assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.media.map { it.name })
     }
 }

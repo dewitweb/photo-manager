@@ -74,6 +74,7 @@
     <string name="settings_wifi_only">Alleen via wifi</string>
     <string name="settings_charging_only">Alleen tijdens opladen</string>
     <string name="settings_include_videos">Video\'s meenemen</string>
+    <string name="settings_nas_continuous">NAS-tab als één doorlopende lijst (mappen als tussenkopjes)</string>
     <string name="settings_save">Opslaan</string>
     <string name="settings_test">Verbinding testen</string>
     <string name="settings_testing">Bezig met testen…</string>
