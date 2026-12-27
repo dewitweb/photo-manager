@@ -171,17 +171,20 @@ class UploadEngine(
     ): Long {
         var position = offset
         progress(position, size)
-        localIo(file) { file.open() }.use { input ->
-            localIo(file) { input.skipExactly(offset) }
-            remote.openWrite(part, offset).use { out ->
-                val buffer = ByteArray(Sha256.BUFFER_SIZE)
-                while (true) {
-                    val n = localIo(file) { input.read(buffer) }
-                    if (n < 0) break
-                    if (position + n > size) throw LocalFileException("${file.name} grew while uploading")
-                    out.write(buffer, 0, n)
-                    position += n
-                    progress(position, size)
+        // Wrapping the whole block also maps errors from closing the local stream; NAS errors pass through unchanged.
+        localIo(file) {
+            file.open().use { input ->
+                input.skipExactly(offset)
+                remote.openWrite(part, offset).use { out ->
+                    val buffer = ByteArray(Sha256.BUFFER_SIZE)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (position + n > size) throw LocalFileException("${file.name} grew while uploading")
+                        out.write(buffer, 0, n)
+                        position += n
+                        progress(position, size)
+                    }
                 }
             }
         }
@@ -202,8 +205,13 @@ class UploadEngine(
         block()
     } catch (e: LocalFileException) {
         throw e
+    } catch (e: RemoteFsException) {
+        throw e
     } catch (e: IOException) {
         throw LocalFileException("Cannot read ${file.name}: ${e.message}", e)
+    } catch (e: SecurityException) {
+        // Android: read permission revoked or the file is no longer accessible.
+        throw LocalFileException("No access to ${file.name}: ${e.message}", e)
     }
 
     companion object {

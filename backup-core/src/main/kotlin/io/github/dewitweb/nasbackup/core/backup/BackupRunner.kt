@@ -121,10 +121,8 @@ class BackupRunner(
                         failed += item to e
                         listener.onItemFailed(item, e, willRetry = false)
                         break
-                    } catch (e: IllegalArgumentException) {
-                        failed += item to e
-                        listener.onItemFailed(item, e, willRetry = false)
-                        break
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: RemoteFsException) {
                         if (needsUser(e)) return report(index, StopReason.NeedsUser(e))
                         val willRetry = attempt < retry.maxAttemptsPerFile
@@ -137,6 +135,13 @@ class BackupRunner(
                             break
                         }
                         delay(retry.backoff(attempt))
+                    } catch (e: Exception) {
+                        // Unexpected error for this file (e.g. a library bug or an unusual path): record it and go on.
+                        failed += item to e
+                        listener.onItemFailed(item, e, willRetry = false)
+                        connection?.closeQuietly()
+                        connection = null
+                        break
                     }
                 }
             }

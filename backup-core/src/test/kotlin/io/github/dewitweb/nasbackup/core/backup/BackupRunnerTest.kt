@@ -18,6 +18,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.ZoneId
 import kotlin.random.Random
 
@@ -65,6 +69,40 @@ class BackupRunnerTest {
         assertTrue(report.failed.single().second is LocalFileException)
         assertNull(report.stopReason)
         assertTrue(!report.isComplete)
+    }
+
+    @Test
+    fun `regression - unexpected errors fail only that file and the run continues`() = runTest {
+        val noAccess = BackupItem(object : LocalFile by TestFile("denied.jpg", ByteArray(10)) {
+            override fun open(): InputStream = throw SecurityException("permission revoked")
+        }, photos.plan(TestFile("denied.jpg", ByteArray(10))))
+        val badClose = BackupItem(object : LocalFile by TestFile("close.jpg", ByteArray(10)) {
+            private var opens = 0
+            override fun open(): InputStream = object : ByteArrayInputStream(ByteArray(10)) {
+                override fun close() {
+                    if (++opens > 1) throw IOException("close failed")
+                }
+            }
+        }, photos.plan(TestFile("close.jpg", ByteArray(10))))
+        val libraryBug = item("bug.jpg")
+        val connect = {
+            val inner = nas.connect()
+            object : RemoteFs by inner {
+                override fun mkdirs(path: String) = inner.mkdirs(path)
+                override fun openWrite(path: String, offset: Long): OutputStream =
+                    if (path.contains(Sha256.of((libraryBug.file as TestFile).data).take(16))) throw IllegalStateException("library bug")
+                    else inner.openWrite(path, offset)
+            }
+        }
+        val ok = item("ok.jpg")
+
+        val report = BackupRunner(connect, UploadEngine(), retry).run(listOf(noAccess, badClose, libraryBug, ok))
+
+        assertEquals(listOf(ok), report.uploaded.map { it.first })
+        assertEquals(listOf(noAccess, badClose, libraryBug), report.failed.map { it.first })
+        assertTrue(report.failed[0].second is LocalFileException)
+        assertTrue(report.failed[1].second is LocalFileException)
+        assertNull(report.stopReason)
     }
 
     @Test
