@@ -14,6 +14,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readBytes
@@ -174,6 +175,16 @@ class SftpRemoteFsTest {
     @Test
     fun `reading a missing file raises RemoteFsException`() {
         assertThrows<RemoteFsException> { fs.openRead("/nope.jpg") }
+    }
+
+    @Test
+    fun `regression - keep-alive keeps an idle connection open`() {
+        TestSftpServer(root, tmp, idleTimeout = Duration.ofSeconds(2)).use { strict ->
+            SftpRemoteFs.connect(strict.config(keepAliveSeconds = 1)).use { idle ->
+                Thread.sleep(3_500)
+                assertTrue(idle.list("/").isEmpty())
+            }
+        }
     }
 
     @Test

@@ -6,17 +6,20 @@ import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory
 import org.apache.sshd.server.SshServer
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 import org.apache.sshd.sftp.server.SftpSubsystemFactory
+import org.apache.sshd.core.CoreModuleProperties
 import java.nio.file.Path
+import java.time.Duration
 import java.security.PublicKey
 
 /** Embedded SFTP server rooted at [root], standing in for the NAS in tests. */
-class TestSftpServer(val root: Path, keyDir: Path) : AutoCloseable {
+class TestSftpServer(val root: Path, keyDir: Path, idleTimeout: Duration? = null) : AutoCloseable {
     private val server: SshServer = SshServer.setUpDefaultServer().apply {
         port = 0
         keyPairProvider = SimpleGeneratorHostKeyProvider(keyDir.resolve("hostkey.ser"))
         setPasswordAuthenticator { user, pass, _ -> user == USER && pass == PASSWORD }
         subsystemFactories = listOf(SftpSubsystemFactory())
         fileSystemFactory = VirtualFileSystemFactory(root)
+        idleTimeout?.let { CoreModuleProperties.IDLE_TIMEOUT.set(this, it) }
         start()
     }
 
@@ -29,6 +32,7 @@ class TestSftpServer(val root: Path, keyDir: Path) : AutoCloseable {
     fun config(
         password: String = PASSWORD,
         fingerprint: String? = this.fingerprint,
+        keepAliveSeconds: Int = 15,
     ) = SftpConfig(
         host = "127.0.0.1",
         port = port,
@@ -37,6 +41,7 @@ class TestSftpServer(val root: Path, keyDir: Path) : AutoCloseable {
         hostKeyFingerprint = fingerprint,
         connectTimeoutMillis = 5_000,
         socketTimeoutMillis = 10_000,
+        keepAliveSeconds = keepAliveSeconds,
     )
 
     fun stop() = server.stop(true)

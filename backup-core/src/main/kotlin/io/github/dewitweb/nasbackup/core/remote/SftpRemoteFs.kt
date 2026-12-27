@@ -155,6 +155,8 @@ class SftpRemoteFs private constructor(
             ssh.addHostKeyVerifier(verifier)
             ssh.connectTimeout = config.connectTimeoutMillis
             ssh.timeout = config.socketTimeoutMillis
+            // sshj only starts the keep-alive thread during connect(), so this must be set beforehand.
+            ssh.connection.keepAlive.keepAliveInterval = config.keepAliveSeconds
             try {
                 try {
                     ssh.connect(config.host, config.port)
@@ -168,7 +170,6 @@ class SftpRemoteFs private constructor(
                         else -> throw e
                     }
                 }
-                ssh.connection.keepAlive.keepAliveInterval = config.keepAliveSeconds
                 try {
                     ssh.authPassword(config.username, config.password)
                 } catch (e: UserAuthException) {
