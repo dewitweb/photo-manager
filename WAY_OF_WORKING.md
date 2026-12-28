@@ -2,6 +2,21 @@
 
 Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 
+## AI-supervisor en subworkers
+- **Supervisor:** Opus 5.5 met standaard effort. De supervisor plant, delegeert en verifieert, maar schrijft geen code, tekst of configuratie en voert geen builds uit. De supervisor is verantwoordelijk voor het werk van de subworkers.
+- **Implementatieworkers:** Haiku voor normale taken. Opus 5.5 met standaard effort voor complexe taken, zoals concurrency, gegevensintegriteit, database-migraties, platform-API's en wijzigingen over veel bestanden.
+- **Reviewers en mechanische controles:** Opus 5.5 met standaard effort.
+- **Technische reviewers:** Opus 5.5 met extra/max effort, afhankelijk van de complexiteit. Alleen voor ontwerpcontrole en kritische review van resultaten die slagen of bijna slagen. Geef alleen korte samenvattingsbestanden, geen webtoegang, en vraag een vast antwoordformaat van maximaal 300 woorden.
+- **Modelkeuze:** stel bij elke subagent-aanroep het model expliciet in volgens deze rollen. De assistent kiest niet zelfstandig een ander model.
+- **Eerst plannen:** de supervisor noemt alle benodigde bestanden. De worker leest die in een ronde voordat hij iets wijzigt.
+- **Uitvoering:** subworkers doen alle edits en draaien daarna de tests eenmaal voor de complete wijziging. Bij noodzakelijke herstelwijzigingen volgt opnieuw de vereiste testcontrole.
+- **Review na wijzigingen:** start na elke afgeronde bestandswijziging een aparte reviewer met minimale context en een frisse blik, voordat de wijziging wordt afgerond.
+- **Ontwerpcontrole vooraf:** laat bij fixes aan concurrency, timeouts of gegevensintegriteit eerst een technische reviewer het ontwerp controleren, voordat de worker implementeert.
+- **Gerichte edits:** behoud de bestaande structuur en het regelpatroon van een bestand. Wijzig alleen de inhoud die de taak vereist.
+- **Wachtrij:** houd alle taken bij als todos. Voeg nieuwe verzoeken en correcties achteraan toe; onderbreek lopend werk daarvoor niet. Stop pas wanneer de volledige wachtrij is afgehandeld.
+- **Uitzondering:** bij een wijziging aan een enkel document zonder code werkt de supervisor zelf, zonder implementatieworker. Een reviewerpass is dan optioneel.
+- **Communicatie:** houd antwoorden kort en duidelijk volgens Simplified Technical English (ASD-STE100). Noem de volgende actie. Gebruik nergens em-dash-tekens, ook niet in code, commentaar of commitberichten.
+
 ## Code best practices
 - **Kleine, gerichte units:** één verantwoordelijkheid per klasse; pure logica gescheiden van I/O, zodat die goed te testen is.
 - **Platformscheiding:** `backup-core` is pure Kotlin/JVM en bevat geen Android-code. Android-specifieke code hoort alleen in `app`. Zo blijft de kern herbruikbaar voor een desktopclient.
