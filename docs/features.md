@@ -20,6 +20,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **Photos and videos by date**: stored as `year/month/filename` on the NAS.
 - **Optional folder per app**: group by source app (Camera, WhatsApp, Screenshots) with `app/year/month/filename` (default: on; can be turned off).
 - **Custom folders**: selected folders from your phone are stored separately under their own target path on the NAS, with folder names as subfolders (not merged into the photos by-date structure).
+- **Target folders on the NAS**: the configured backup folders do not have to exist beforehand. **Test connection** creates them with any missing parent folders, and uploads create missing folders when needed. The NAS user account needs permission to create folders and write in them. These are normal folders, not Synology DSM shared folders; create a shared folder in DSM first if you need one. This applies to the current SFTP connection only.
 
 ### Media management from the gallery
 - **NAS gallery view**: browse year/month folders on the NAS; tap to preview photos and videos.

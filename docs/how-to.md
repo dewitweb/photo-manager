@@ -20,6 +20,8 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
 5. On first connection, the app shows the NAS **host key fingerprint**. Compare it with the fingerprint on your NAS (or ask your NAS admin). Tap **This is my NAS** only if they match.
 6. Tap **Save** to store the connection settings.
 
+**Note on backup folders:** The backup folders set under [Choose backup target](#choose-backup-target) do not have to exist on the NAS beforehand. **Test connection** creates each folder and any missing parent folders. Uploads create missing folders again when needed. The NAS user account must be allowed to create folders and to write in them. These are normal folders, not Synology DSM shared folders: create the shared folder in DSM (**Control Panel** > **Shared Folder**) first if you need one. This applies to the current SFTP connection only.
+
 ### Choose backup target
 1. In Settings, tap **Backup** to open backup settings.
 2. Enter **Folder for photos and videos** on the NAS (where photos and videos will be stored; example: `/photo/Phone`). Files go into subfolders `year/month`.
