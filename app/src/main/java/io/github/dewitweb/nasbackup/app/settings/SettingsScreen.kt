@@ -52,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
@@ -78,13 +81,16 @@ fun SettingsScreen(
     initialPage: SettingsPage = SettingsPage.MAIN,
     /** No NAS is set up (stored settings): the gallery page shows no NAS delete options. */
     localOnly: Boolean = false,
+    /** The app language, shown on the main menu; a choice takes effect at once (no save needed). */
+    language: AppLanguage = AppLanguage.NL,
+    onLanguageChange: (AppLanguage) -> Unit = {},
     /** Status and actions of the database backup, shown on the backup page under its switch. */
     dbBackup: @Composable () -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     if (page == SettingsPage.MAIN) {
-        MainMenu(state, localOnly, onOpen = { page = it }, modifier)
+        MainMenu(state, localOnly, language, onLanguageChange, onOpen = { page = it }, modifier)
         return
     }
     val form = state.form
@@ -142,7 +148,14 @@ private fun SettingsPage.title() = when (this) {
 }
 
 @Composable
-private fun MainMenu(state: SettingsUiState, localOnly: Boolean, onOpen: (SettingsPage) -> Unit, modifier: Modifier) {
+private fun MainMenu(
+    state: SettingsUiState,
+    localOnly: Boolean,
+    language: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
+    onOpen: (SettingsPage) -> Unit,
+    modifier: Modifier,
+) {
     val form = state.form
     val notSet = stringResource(R.string.settings_not_set)
     val problemPages = state.shownProblems().map { it.page() }.toSet()
@@ -163,6 +176,34 @@ private fun MainMenu(state: SettingsUiState, localOnly: Boolean, onOpen: (Settin
             summary = stringResource(if (localOnly) PhoneDeleteMode.PHONE_ONLY.label() else form.phoneSwipeDelete.label()),
             hasProblem = false, onOpen = onOpen,
         )
+        LanguageChoice(language, onLanguageChange)
+    }
+}
+
+@Composable
+private fun LanguageChoice(language: AppLanguage, onChange: (AppLanguage) -> Unit) {
+    Text(
+        stringResource(R.string.settings_language),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+    Column(Modifier.selectableGroup()) {
+        AppLanguage.entries.forEach { option ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .selectable(selected = language == option, role = Role.RadioButton, onClick = { onChange(option) })
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("language:${option.name}"),
+            ) {
+                RadioButton(selected = language == option, onClick = null)
+                // Each language name is written in its own language and marked so, so screen readers pronounce it well.
+                Text(
+                    AnnotatedString(stringResource(option.label), SpanStyle(localeList = LocaleList(option.tag))),
+                    Modifier.padding(start = 8.dp),
+                )
+            }
+        }
     }
 }
 

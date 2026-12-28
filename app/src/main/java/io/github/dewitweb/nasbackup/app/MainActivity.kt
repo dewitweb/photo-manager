@@ -4,11 +4,13 @@
 package io.github.dewitweb.nasbackup.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -70,6 +72,7 @@ import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
+import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
@@ -85,6 +88,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
+
+    /** Every screen, the risk warning included, uses the app language chosen in the settings (Dutch by default). */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        val language = (newBase.applicationContext as NasBackupApp).appLanguage
+        LocaleList.setDefault(LocaleList(language.locale))
+        applyOverrideConfiguration(language.configuration())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,6 +135,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    /** Saves the language and recreates the screen in it; view models, the open tab and unsaved edits are kept. */
+    private fun changeLanguage(language: AppLanguage) {
+        val app = application as NasBackupApp
+        if (language == app.appLanguage) return
+        app.setAppLanguage(language)
+        recreate()
     }
 
     /**
@@ -315,6 +334,8 @@ class MainActivity : ComponentActivity() {
                         onDismissTestResult = settingsVm::dismissTestResult,
                         modifier = modifier,
                         localOnly = localOnly,
+                        language = (application as NasBackupApp).appLanguage,
+                        onLanguageChange = ::changeLanguage,
                         dbBackup = {
                             DbBackupSection(dbState, onBackupNow = dbVm::backupNow, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
                         },

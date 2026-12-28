@@ -156,6 +156,9 @@
     <string name="settings_swipe_delete_ask">Altijd vragen</string>
     <string name="settings_swipe_delete_local_only">Naar links vegen verplaatst een foto naar de prullenbak van de telefoon. Je kunt het ongedaan maken.</string>
     <string name="settings_gallery_view_hint_local_only">Tijdlijn of per map kies je bovenaan in de Telefoon-tab.</string>
+    <string name="settings_language">Taal</string>
+    <string name="language_nl" translatable="false">Nederlands</string>
+    <string name="language_en" translatable="false">English</string>
     <string name="settings_gallery_view_hint">Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.</string>
     <string name="gallery_view_timeline">Tijdlijn</string>
     <string name="gallery_view_folders">Per map</string>

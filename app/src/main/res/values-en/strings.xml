@@ -156,6 +156,7 @@
     <string name="settings_swipe_delete_ask">Always ask</string>
     <string name="settings_swipe_delete_local_only">Swiping left moves a photo to the phone\'s trash. You can undo it.</string>
     <string name="settings_gallery_view_hint_local_only">Choose timeline or by folder at the top of the Phone tab.</string>
+    <string name="settings_language">Language</string>
     <string name="settings_gallery_view_hint">Choose timeline or by folder at the top of the Phone and NAS tabs.</string>
     <string name="gallery_view_timeline">Timeline</string>
     <string name="gallery_view_folders">By folder</string>

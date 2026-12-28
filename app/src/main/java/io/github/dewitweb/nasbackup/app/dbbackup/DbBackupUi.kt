@@ -49,6 +49,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 
 /**
  * The database backups found on the NAS; [offer]: found on connecting, so declining is remembered for this NAS.
@@ -220,7 +221,7 @@ class DbBackupViewModel(
 
 private val timeFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
 
-private fun Instant.local(): String = timeFormat.format(atZone(ZoneId.systemDefault()))
+private fun Instant.local(): String = timeFormat.withLocale(Locale.getDefault()).format(atZone(ZoneId.systemDefault()))
 
 /** Settings section under the database backup switch: last result and the manual actions. */
 @Composable
