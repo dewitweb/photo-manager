@@ -15,6 +15,7 @@ import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupResult
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
 import io.github.dewitweb.nasbackup.app.dbbackup.RestoreGate
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -23,8 +24,13 @@ import kotlinx.coroutines.withContext
  * Runs one backup as a foreground (data sync) job and maps the outcome to a WorkManager result.
  * [riskAccepted] tells whether the user accepted the risk warning; WorkManager uses the app's own check.
  */
-class BackupWorker(context: Context, params: WorkerParameters, private val riskAccepted: suspend () -> Boolean) :
-    CoroutineWorker(context, params) {
+class BackupWorker(
+    context: Context,
+    params: WorkerParameters,
+    private val riskAccepted: suspend () -> Boolean,
+    /** Whether the Wi-Fi / charging rules hold now; see [BackupScheduler.conditionsMet]. */
+    private val conditionsMet: (NasSettings) -> Boolean = { BackupScheduler.conditionsMet(context, it) },
+) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) :
         this(context, params, { (context.applicationContext as NasBackupApp).container.awaitRiskAccepted() })
 
@@ -49,6 +55,8 @@ class BackupWorker(context: Context, params: WorkerParameters, private val riskA
             return@withContext Result.retry()
         }
         ticket.use {
+            // Scheduled with older rules (e.g. before restored settings): skipped, not retried; the next periodic run checks again.
+            if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
             dbBackup.runLock.withLock { backUp(dbBackup) }
@@ -57,6 +65,8 @@ class BackupWorker(context: Context, params: WorkerParameters, private val riskA
 
     private suspend fun backUp(dbBackup: DbBackupService): Result {
         val settings = container.settings.current()
+        // Checked again with the settings this run uses, before any connection: they may have changed while it waited.
+        if (!conditionsMet(settings)) return conditionsNotMet()
         if (settings.problems().isEmpty()) {
             when (val gate = dbBackup.gate(settings)) {
                 RestoreGate.Decided -> Unit
@@ -95,12 +105,17 @@ class BackupWorker(context: Context, params: WorkerParameters, private val riskA
             container.nasVerifier().verify(settings)
             val db = dbBackup.backupIfDueLocked(settings)
             if (db is DbBackupResult.Failed) notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_backup_failed_notification))
+            if (db is DbBackupResult.ConfigFailed || db is DbBackupResult.PublishedWithoutConfig) {
+                notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.config_backup_failed_notification))
+            }
         }
         attentionText(applicationContext, outcome)?.let { notify(BackupNotifications.ID_ATTENTION, it) }
         return toResult(outcome)
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0, null)
+
+    private fun conditionsNotMet() = Result.failure(workDataOf(KEY_OUTCOME to OUTCOME_CONDITIONS_NOT_MET))
 
     private fun foregroundInfo(done: Int, total: Int, name: String?) = ForegroundInfo(
         BackupNotifications.ID_PROGRESS,
@@ -122,6 +137,9 @@ class BackupWorker(context: Context, params: WorkerParameters, private val riskA
         const val KEY_OUTCOME = "outcome"
         const val OUTCOME_RESTORE_CHOICE = "RestoreChoice"
         const val OUTCOME_RISK_NOT_ACCEPTED = "RiskNotAccepted"
+
+        /** The Wi-Fi / charging rules of the settings did not hold: nothing was done. */
+        const val OUTCOME_CONDITIONS_NOT_MET = "ConditionsNotMet"
         private const val PROGRESS_INTERVAL_MS = 1_000L
 
         /** Unreachable NAS → retry later with backoff; problems needing the user → failure; otherwise success. */

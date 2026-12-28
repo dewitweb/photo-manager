@@ -4,12 +4,20 @@
 package io.github.dewitweb.nasbackup.app.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
+import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -182,5 +190,119 @@ class SettingsViewModelTest {
         assertEquals(1, vm.state.value.form.folders.size)
         vm.removeFolder(BackupFolder("content://t/1", "Download"))
         assertTrue(vm.state.value.form.folders.isEmpty())
+    }
+
+    @Test
+    fun `an open form with edits does not overwrite restored settings and a clean form shows them`() = scope.runTest {
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.fillComplete()
+        val restored = ConfigRestore.snapshotOf(NasSettings(username = "restored"), AppLanguage.NL, true)
+        repository.applyConfig(restored, setOf(ConfigGroup.CONNECTION), repository.versioned.first().generation)
+        vm.save()
+        vm.state.first { it.conflict }
+        assertEquals("restored", repository.current().username)
+        assertTrue(saved.isEmpty())
+
+        vm.reload()
+        vm.state.first { !it.dirty && it.form.username == "restored" }
+        repository.save(NasSettings(username = "elsewhere"))
+        vm.state.first { it.form.username == "elsewhere" }
+    }
+
+    @Test
+    fun `a restored folder name gets a folder on this phone`() = scope.runTest {
+        repository.save(NasSettings(pendingFolders = listOf("Camera")))
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.mapFolder("Camera", BackupFolder("content://t/2", "DCIM"))
+        assertEquals(listOf(BackupFolder("content://t/2", "Camera")), vm.state.value.form.folders)
+        assertTrue(vm.state.value.form.pendingFolders.isEmpty())
+        vm.save()
+        vm.awaitSaved()
+        assertEquals(listOf(BackupFolder("content://t/2", "Camera")), repository.current().folders)
+        assertTrue(repository.current().pendingFolders.isEmpty())
+    }
+
+    @Test
+    fun `a picked folder keeps its access until its form saves or closes, and is not saved without access`() = scope.runTest {
+        val released = mutableListOf<String>()
+        val lost = mutableSetOf<String>()
+        val grants = FolderGrants(repository, release = { released += it }, held = { it !in lost })
+        val store = ViewModelStore()
+        val vm = SettingsViewModel(repository, { nextResult }, { saved += it }, dispatcher, grants)
+        val closed = ViewModelProvider(store, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>) = SettingsViewModel(repository, { nextResult }, { }, dispatcher, grants) as T
+        })[SettingsViewModel::class.java]
+        vm.state.first { it.loaded }
+        vm.takeFolder("content://t/kept") { }
+        vm.addFolder(BackupFolder("content://t/kept", "Kept"))
+        closed.takeFolder("content://t/closed") { }
+        grants.releaseUnused()
+        assertTrue(released.isEmpty())
+
+        // Access gone, e.g. after the app was stopped: nothing is saved and the user is told.
+        lost += "content://t/kept"
+        vm.save()
+        vm.state.first { it.folderAccessMissing == listOf("Kept") }
+        assertTrue(repository.current().folders.isEmpty())
+        lost.clear()
+        vm.save()
+        vm.awaitSaved()
+        assertEquals(listOf(BackupFolder("content://t/kept", "Kept")), repository.current().folders)
+
+        // The other form closes unsaved: only its folder's access is given back.
+        store.clear()
+        grants.releaseUnused()
+        assertEquals(listOf("content://t/closed"), released)
+        assertTrue(repository.pendingGrantReleases().isEmpty())
+    }
+
+    @Test
+    fun `a folder picked and an edit made while saving stay, unsaved, and the next save stores them`() = scope.runTest {
+        val a = "content://t/a"
+        val b = "content://t/b"
+        val released = mutableListOf<String>()
+        val lost = mutableSetOf<String>()
+        lateinit var vm: SettingsViewModel
+        var pick: Job? = null
+        val grants = FolderGrants(repository, release = { released += it }, held = { uri ->
+            // While the save holds the lock: the user edits and picks another folder, which waits for the lock.
+            if (pick == null) {
+                vm.edit { it.copy(username = "late") }
+                pick = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.takeFolder(b) { } }
+            }
+            uri !in lost
+        })
+        vm = SettingsViewModel(repository, { nextResult }, { saved += it }, dispatcher, grants)
+        vm.state.first { it.loaded }
+        vm.takeFolder(a) { }
+        vm.addFolder(BackupFolder(a, "A"))
+        val before = vm.state.value.generation
+        vm.save()
+        vm.state.first { it.generation != before }
+        pick!!.join()
+        assertTrue(vm.state.value.dirty)
+        assertEquals("late", vm.state.value.form.username)
+        assertEquals(listOf(BackupFolder(a, "A")), repository.current().folders)
+        vm.addFolder(BackupFolder(b, "B"))
+        grants.releaseUnused()
+        assertTrue(released.isEmpty())
+
+        // A failed save keeps every reservation.
+        lost += b
+        vm.save()
+        vm.state.first { it.folderAccessMissing == listOf("B") }
+        grants.releaseUnused()
+        assertTrue(released.isEmpty())
+        lost.clear()
+        vm.save()
+        vm.awaitSaved()
+        assertEquals(listOf(BackupFolder(a, "A"), BackupFolder(b, "B")), repository.current().folders)
+        assertEquals("late", repository.current().username)
+        grants.releaseUnused()
+        assertTrue(released.isEmpty())
+        assertTrue(repository.pendingGrantReleases().isEmpty())
     }
 }

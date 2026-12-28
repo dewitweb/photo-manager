@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,9 +35,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
+import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
+import io.github.dewitweb.nasbackup.app.settings.SettingsConflictException
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.label
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,9 +65,36 @@ data class SnapshotChoice(val snapshots: List<SnapshotEntry>, val offer: Boolean
 
 sealed interface DbBackupMessage {
     data object BackedUp : DbBackupMessage
+
+    /** The database backup was published together with the settings. */
+    data object BackedUpWithConfig : DbBackupMessage
+
+    /** The database backup was published, the settings not. */
+    data class BackedUpWithoutConfig(val error: String) : DbBackupMessage
+
+    /** Only the settings were saved (database backup off). */
+    data object ConfigBackedUp : DbBackupMessage
+    data class ConfigBackupFailed(val error: String) : DbBackupMessage
+
+    /** Database and settings backup are both off: nothing was saved. */
+    data object BackupDisabled : DbBackupMessage
     data class BackupFailed(val error: String) : DbBackupMessage
     data object NotDecided : DbBackupMessage
     data object NoneFound : DbBackupMessage
+    data object NoConfigsFound : DbBackupMessage
+    data class ConfigListFailed(val error: String) : DbBackupMessage
+    data class ConfigReadFailed(val error: String) : DbBackupMessage
+
+    /** The saved settings come from a newer app version. */
+    data object ConfigNewer : DbBackupMessage
+    data class ConfigRestored(val result: ConfigImportResult) : DbBackupMessage
+
+    /** The settings were saved or restored meanwhile: nothing changed; review again. */
+    data object ConfigConflict : DbBackupMessage
+
+    /** A backup kept running; nothing changed. */
+    data object ConfigBusy : DbBackupMessage
+    data class ConfigRestoreFailed(val error: String) : DbBackupMessage
     data class Restored(val result: ImportResult, val waiting: Int) : DbBackupMessage
     data class RestoreFailed(val error: String) : DbBackupMessage
 
@@ -74,11 +106,29 @@ sealed interface DbBackupMessage {
     data object OfferNeedsUser : DbBackupMessage
 }
 
+/** Saved settings read from the NAS and compared with this phone's ([changes]), as they were at [generation]. */
+data class ConfigReview(
+    val entry: ConfigBackupEntry,
+    val parsed: ParsedConfigSnapshot,
+    val changes: List<ConfigChange>,
+    val generation: Long,
+)
+
 data class DbBackupUiState(
     val status: DbBackupStatus = DbBackupStatus(),
+    /** The last settings backups; a database backup with settings counts for both. */
+    val configStatus: DbBackupStatus = DbBackupStatus(),
     val configured: Boolean = false,
+    /** The database or the settings backup is on; with both off "back up now" has nothing to save. */
+    val snapshotsEnabled: Boolean = true,
     val busy: Boolean = false,
     val choice: SnapshotChoice? = null,
+    /** The saved settings on the NAS to choose from. */
+    val configChoice: List<ConfigBackupEntry>? = null,
+    /** Chosen saved settings shown to the user; nothing changes until the user restores selected parts. */
+    val configReview: ConfigReview? = null,
+    /** Restoring settings waits for a running backup. */
+    val waiting: Boolean = false,
     /** Looking for backups on connecting failed: unknown, so uploads wait. Closing it chooses nothing. */
     val offerFailed: String? = null,
     /** The NAS may have backups and the user did not choose yet: no uploads until then. */
@@ -102,8 +152,13 @@ class DbBackupViewModel(
     private val ui = MutableStateFlow(DbBackupUiState())
     private val imports = combine(service.unmatchedFlow(), service.unsettledCount()) { unmatched, unsettled -> unmatched to unsettled }
 
-    val state: StateFlow<DbBackupUiState> = combine(ui, repository.dbBackupStatus, repository.settings, imports) { s, status, settings, (unmatched, unsettled) ->
-        s.copy(status = status, configured = settings.problems().isEmpty(), unmatched = unmatched, unsettled = unsettled)
+    val state: StateFlow<DbBackupUiState> = combine(
+        ui, repository.dbBackupStatus, repository.configBackupStatus, repository.settings, imports,
+    ) { s, status, configStatus, settings, (unmatched, unsettled) ->
+        s.copy(
+            status = status, configStatus = configStatus, configured = settings.problems().isEmpty(),
+            snapshotsEnabled = settings.dbBackupEnabled || settings.configBackupEnabled, unmatched = unmatched, unsettled = unsettled,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DbBackupUiState())
 
     /** On connecting to a NAS (also at each app start): offers its database backups until the user chose. */
@@ -183,13 +238,65 @@ class DbBackupViewModel(
     }
 
     fun backupNow() = work {
-        val message = when (val result = service.backupNow(repository.current())) {
-            DbBackupResult.Published -> DbBackupMessage.BackedUp
+        val settings = repository.current()
+        val message = when (val result = service.backupNow(settings)) {
+            DbBackupResult.Published -> if (settings.configBackupEnabled) DbBackupMessage.BackedUpWithConfig else DbBackupMessage.BackedUp
+            is DbBackupResult.PublishedWithoutConfig -> DbBackupMessage.BackedUpWithoutConfig(describe(result.error))
+            DbBackupResult.ConfigPublished -> DbBackupMessage.ConfigBackedUp
+            is DbBackupResult.ConfigFailed -> DbBackupMessage.ConfigBackupFailed(describe(result.error))
             DbBackupResult.NotDecided -> DbBackupMessage.NotDecided
+            DbBackupResult.Disabled -> DbBackupMessage.BackupDisabled
             is DbBackupResult.Failed -> DbBackupMessage.BackupFailed(describe(result.error))
         }
         ui.update { it.copy(message = message) }
     }
+
+    /** Settings: lists the saved settings on the NAS to choose one. Nothing changes yet. */
+    fun chooseConfig() = work {
+        val list = try {
+            service.listConfigs(repository.current())
+        } catch (e: IOException) {
+            ui.update { it.copy(message = DbBackupMessage.ConfigListFailed(describe(e))) }
+            return@work
+        }
+        ui.update { if (list.isEmpty()) it.copy(message = DbBackupMessage.NoConfigsFound) else it.copy(configChoice = list) }
+    }
+
+    /** Reads the chosen saved settings and shows how they differ from this phone's. Nothing changes yet. */
+    fun reviewConfig(entry: ConfigBackupEntry) = work {
+        try {
+            val parsed = service.readConfig(repository.current(), entry)
+            val (changes, generation) = service.configChanges(parsed.snapshot)
+            ui.update { it.copy(configChoice = null, configReview = ConfigReview(entry, parsed, changes, generation)) }
+        } catch (_: NewerConfigSnapshotException) {
+            ui.update { it.copy(message = DbBackupMessage.ConfigNewer) }
+        } catch (e: IOException) {
+            ui.update { it.copy(message = DbBackupMessage.ConfigReadFailed(describe(e))) }
+        }
+    }
+
+    /** Restores only the [groups] the user selected. On any problem nothing changes and the reason is shown. */
+    fun restoreConfig(groups: Set<ConfigGroup>) = work {
+        val review = ui.value.configReview ?: return@work
+        val message = try {
+            val result = service.importConfig(review.parsed.snapshot, groups, review.generation) { ui.update { it.copy(waiting = true) } }
+            ui.update { it.copy(configReview = null) }
+            DbBackupMessage.ConfigRestored(result)
+        } catch (_: UpdatePendingException) {
+            DbBackupMessage.UpdatePending
+        } catch (_: SettingsConflictException) {
+            ui.update { it.copy(configReview = null) }
+            DbBackupMessage.ConfigConflict
+        } catch (_: ConfigImportBusyException) {
+            DbBackupMessage.ConfigBusy
+        } catch (e: IOException) {
+            DbBackupMessage.ConfigRestoreFailed(describe(e))
+        }
+        ui.update { it.copy(waiting = false, message = message) }
+    }
+
+    /** Closes the choice or review of saved settings; nothing changes. */
+    fun closeConfig() = ui.update { it.copy(configChoice = null, configReview = null) }
 
     /** The user's choice for the files shown ([unmatched]) that may match an exclusion from the restored backup. */
     fun resolveUnmatched(unmatched: List<UnmatchedExclusion>, exclude: Boolean) = work {
@@ -231,7 +338,13 @@ private fun Instant.local(): String = timeFormat.withLocale(Locale.getDefault())
 
 /** Settings section under the database backup switch: last result and the manual actions. */
 @Composable
-fun DbBackupSection(state: DbBackupUiState, onBackupNow: () -> Unit, onRestore: () -> Unit, onCompareAnyStorage: () -> Unit) {
+fun DbBackupSection(
+    state: DbBackupUiState,
+    onBackupNow: () -> Unit,
+    onRestore: () -> Unit,
+    onCompareAnyStorage: () -> Unit,
+    onRestoreConfig: () -> Unit = {},
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val status = state.status
         if (state.undecided) {
@@ -259,14 +372,33 @@ fun DbBackupSection(state: DbBackupUiState, onBackupNow: () -> Unit, onRestore: 
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val configStatus = state.configStatus
+        Text(
+            configStatus.lastSuccessAt?.let { stringResource(R.string.config_backup_last_success, Instant.ofEpochMilli(it).local()) }
+                ?: stringResource(R.string.config_backup_never),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (configStatus.lastFailureAt != null) {
+            Text(
+                stringResource(R.string.config_backup_last_failure, Instant.ofEpochMilli(configStatus.lastFailureAt).local(), configStatus.lastError.orEmpty()),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (!state.snapshotsEnabled) {
+            Text(stringResource(R.string.db_backup_disabled), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("dbBackupDisabled"))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onBackupNow, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbBackupNow")) {
+            OutlinedButton(onClick = onBackupNow, enabled = state.configured && state.snapshotsEnabled && !state.busy, modifier = Modifier.testTag("dbBackupNow")) {
                 Text(stringResource(R.string.db_backup_now))
             }
             OutlinedButton(onClick = onRestore, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbRestore")) {
                 Text(stringResource(R.string.db_restore))
             }
             if (state.busy) CircularProgressIndicator(Modifier.heightIn(max = 24.dp))
+        }
+        OutlinedButton(onClick = onRestoreConfig, enabled = state.configured && !state.busy, modifier = Modifier.testTag("configRestore")) {
+            Text(stringResource(R.string.config_restore))
         }
     }
 }
@@ -282,9 +414,14 @@ fun DbBackupDialogs(
     onOpenSettings: () -> Unit,
     onResolveUnmatched: (List<UnmatchedExclusion>, exclude: Boolean) -> Unit,
     onDismissMessage: () -> Unit,
+    onReviewConfig: (ConfigBackupEntry) -> Unit = {},
+    onRestoreConfig: (Set<ConfigGroup>) -> Unit = {},
+    onCloseConfig: () -> Unit = {},
 ) {
     val choice = state.choice
     val message = state.message
+    val configChoice = state.configChoice
+    val configReview = state.configReview
     when {
         // A message first: after a failed restore the choice shows again behind it.
         message != null -> AlertDialog(
@@ -293,6 +430,8 @@ fun DbBackupDialogs(
             confirmButton = { TextButton(onClick = onDismissMessage) { Text(stringResource(android.R.string.ok)) } },
         )
         choice != null -> SnapshotChoiceDialog(choice, state.busy, onRestore, onDecline, onCloseOffer)
+        configReview != null -> ConfigReviewDialog(configReview, state.busy, state.waiting, onRestoreConfig, onCloseConfig)
+        configChoice != null -> ConfigChoiceDialog(configChoice, state.busy, onReviewConfig, onCloseConfig)
         state.offerFailed != null && !state.busy -> AlertDialog(
             onDismissRequest = onCloseOffer,
             title = { Text(stringResource(R.string.db_restore_offer_title)) },
@@ -331,6 +470,26 @@ fun DbBackupDialogs(
 @Composable
 private fun messageText(message: DbBackupMessage): String = when (message) {
     DbBackupMessage.BackedUp -> stringResource(R.string.db_backup_done)
+    DbBackupMessage.BackedUpWithConfig -> stringResource(R.string.db_backup_done_with_config)
+    is DbBackupMessage.BackedUpWithoutConfig -> stringResource(R.string.db_backup_done_without_config, message.error)
+    DbBackupMessage.ConfigBackedUp -> stringResource(R.string.config_backup_done)
+    is DbBackupMessage.ConfigBackupFailed -> stringResource(R.string.config_backup_failed, message.error)
+    DbBackupMessage.BackupDisabled -> stringResource(R.string.db_backup_disabled)
+    DbBackupMessage.NoConfigsFound -> stringResource(R.string.config_restore_none)
+    is DbBackupMessage.ConfigListFailed -> stringResource(R.string.config_restore_list_failed, message.error)
+    is DbBackupMessage.ConfigReadFailed -> stringResource(R.string.config_restore_read_failed, message.error)
+    DbBackupMessage.ConfigNewer -> stringResource(R.string.config_restore_newer)
+    DbBackupMessage.ConfigConflict -> stringResource(R.string.config_restore_conflict)
+    DbBackupMessage.ConfigBusy -> stringResource(R.string.config_restore_busy)
+    is DbBackupMessage.ConfigRestoreFailed -> stringResource(R.string.config_restore_failed, message.error)
+    is DbBackupMessage.ConfigRestored -> buildList {
+        add(stringResource(R.string.config_restore_done))
+        if (message.result.accountCleared) add(stringResource(R.string.config_restore_account_cleared))
+        if (message.result.pendingFolders.isNotEmpty()) {
+            add(stringResource(R.string.config_restore_pending_folders, message.result.pendingFolders.joinToString(", ")))
+        }
+        if (message.result.languageFailed) add(stringResource(R.string.config_restore_language_failed))
+    }.joinToString("\n\n")
     is DbBackupMessage.BackupFailed -> stringResource(R.string.db_backup_failed, message.error)
     DbBackupMessage.NotDecided -> stringResource(R.string.db_backup_not_decided)
     DbBackupMessage.NoneFound -> stringResource(R.string.db_restore_none)
@@ -389,6 +548,10 @@ private fun SnapshotChoiceDialog(
                                     stringResource(if (it.origin == choice.installId) R.string.db_snapshot_this_phone else R.string.db_snapshot_other_phone),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                Text(
+                                    stringResource(if (it.config != null) R.string.db_snapshot_with_config else R.string.db_snapshot_without_config),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
                             Text(
                                 when (entry.compatibility) {
@@ -417,6 +580,151 @@ private fun SnapshotChoiceDialog(
             }
         },
     )
+}
+
+@Composable
+private fun ConfigChoiceDialog(entries: List<ConfigBackupEntry>, busy: Boolean, onReview: (ConfigBackupEntry) -> Unit, onClose: () -> Unit) {
+    var selected by remember(entries) { mutableStateOf(entries.firstOrNull { it.usable }) }
+    val chosen = selected
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text(stringResource(R.string.config_restore_choose_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.config_restore_choose))
+                entries.forEach { entry ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = entry.usable) { selected = entry }.testTag("config:${entry.base}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = entry == chosen, onClick = { selected = entry }, enabled = entry.usable)
+                        Column {
+                            Text(entry.createdAt.local())
+                            Text(
+                                stringResource(
+                                    when {
+                                        !entry.usable -> R.string.db_snapshot_unusable
+                                        entry.kind == ConfigBackupEntry.Kind.PAIRED -> R.string.config_kind_paired
+                                        else -> R.string.config_kind_standalone
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (busy) CircularProgressIndicator(Modifier.heightIn(max = 24.dp))
+                TextButton(onClick = { chosen?.let(onReview) }, enabled = chosen != null && !busy, modifier = Modifier.testTag("configReview")) {
+                    Text(stringResource(R.string.config_restore_review))
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/**
+ * The differences per group; the user selects what to restore. Groups that change the NAS or where files go
+ * ([ConfigGroup.dangerous]) start unselected, so they are only restored when the user selects them.
+ */
+@Composable
+private fun ConfigReviewDialog(review: ConfigReview, busy: Boolean, waiting: Boolean, onRestore: (Set<ConfigGroup>) -> Unit, onClose: () -> Unit) {
+    val groups = review.changes.map { it.field.group }.distinct()
+    var selected by remember(review) { mutableStateOf(groups.filterNot { it.dangerous }.toSet()) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text(stringResource(R.string.config_restore_review_title, review.entry.createdAt.local())) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.config_restore_connection_notice), style = MaterialTheme.typography.bodySmall)
+                if (review.parsed.ignoredFields.isNotEmpty()) {
+                    Text(stringResource(R.string.config_restore_ignored, review.parsed.ignoredFields.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
+                }
+                if (groups.isEmpty()) Text(stringResource(R.string.config_restore_same))
+                groups.forEach { group ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !busy) { selected = selected.toggle(group) }.testTag("configGroup:${group.name}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = group in selected, onCheckedChange = { selected = selected.toggle(group) }, enabled = !busy)
+                        Text(stringResource(group.label()), style = MaterialTheme.typography.titleSmall)
+                    }
+                    group.warning()?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    review.changes.filter { it.field.group == group }.forEach { change ->
+                        Text(
+                            stringResource(R.string.config_restore_change, stringResource(change.field.label()), valueText(change.current), valueText(change.saved)),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (waiting) Text(stringResource(R.string.config_restore_waiting))
+            }
+        },
+        confirmButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (busy) CircularProgressIndicator(Modifier.heightIn(max = 24.dp))
+                TextButton(onClick = { onRestore(selected) }, enabled = selected.isNotEmpty() && !busy, modifier = Modifier.testTag("configRestoreConfirm")) {
+                    Text(stringResource(R.string.config_restore_selected))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose, enabled = !busy, modifier = Modifier.testTag("configRestoreDecline")) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+private fun Set<ConfigGroup>.toggle(group: ConfigGroup) = if (group in this) this - group else this + group
+
+private fun ConfigGroup.label() = when (this) {
+    ConfigGroup.CONNECTION -> R.string.config_group_connection
+    ConfigGroup.TARGETS -> R.string.config_group_targets
+    ConfigGroup.FOLDERS -> R.string.settings_folders
+    ConfigGroup.BACKUP -> R.string.config_group_backup
+    ConfigGroup.GALLERY -> R.string.config_group_gallery
+    ConfigGroup.LANGUAGE -> R.string.settings_language
+    ConfigGroup.UPDATES -> R.string.update_auto_check
+}
+
+private fun ConfigGroup.warning() = when (this) {
+    ConfigGroup.CONNECTION -> R.string.config_group_connection_warning
+    ConfigGroup.TARGETS -> R.string.config_group_targets_warning
+    ConfigGroup.FOLDERS -> R.string.config_group_folders_warning
+    else -> null
+}
+
+private fun ConfigField.label() = when (this) {
+    ConfigField.ADDRESSES -> R.string.settings_addresses
+    ConfigField.USERNAME -> R.string.settings_username
+    ConfigField.PHOTO_BASE_DIR -> R.string.settings_photo_dir
+    ConfigField.PHOTO_FOLDER_PER_APP -> R.string.config_field_folder_per_app
+    ConfigField.FOLDER_BASE_DIR -> R.string.settings_folder_dir
+    ConfigField.FOLDERS -> R.string.settings_folders
+    ConfigField.WIFI_ONLY -> R.string.settings_wifi_only
+    ConfigField.CHARGING_ONLY -> R.string.settings_charging_only
+    ConfigField.INCLUDE_VIDEOS -> R.string.settings_include_videos
+    ConfigField.DB_BACKUP_ENABLED -> R.string.config_field_db_backup
+    ConfigField.CONFIG_BACKUP_ENABLED -> R.string.settings_config_backup_enabled
+    ConfigField.NAS_CONTINUOUS -> R.string.config_field_nas_continuous
+    ConfigField.PHONE_BY_FOLDER -> R.string.config_field_phone_by_folder
+    ConfigField.FOLDER_SORT_DESCENDING -> R.string.gallery_sort_descending
+    ConfigField.PHONE_SWIPE_DELETE -> R.string.settings_swipe_delete_title
+    ConfigField.LANGUAGE -> R.string.settings_language
+    ConfigField.DAILY_UPDATE_CHECK -> R.string.update_auto_check
+}
+
+@Composable
+private fun valueText(value: Any): String = when (value) {
+    is Boolean -> stringResource(if (value) R.string.config_value_on else R.string.config_value_off)
+    is AppLanguage -> stringResource(value.label)
+    is PhoneDeleteMode -> stringResource(value.label())
+    is List<*> -> value.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: stringResource(R.string.config_value_none)
+    is String -> value.ifEmpty { stringResource(R.string.config_value_none) }
+    else -> value.toString()
 }
 
 private const val MAX_LISTED = 20

@@ -158,6 +158,26 @@ class ConfigSnapshotTest {
     }
 
     @Test
+    fun `the settings backup toggle is optional, but strictly true or false when present`() {
+        val off = ConfigSnapshot.from(settings.copy(configBackupEnabled = false), AppLanguage.EN, dailyUpdateCheck = false)
+        assertEquals(false, parse(off.toJson()).snapshot.configBackupEnabled)
+        assertEquals(true, parse(snapshot.toJson()).snapshot.configBackupEnabled)
+
+        // Saved before the toggle was part of it: restoring keeps this phone's choice instead of inventing one.
+        val old = parse(replace("\"dbBackupEnabled\": false,", "\"dbBackupEnabled\": false").replaceFirst("\"configBackupEnabled\": true", ""))
+        assertEquals(snapshot.copy(configBackupEnabled = null), old.snapshot)
+        assertEquals(emptyList<String>(), old.ignoredFields)
+        val phone = NasSettings(configBackupEnabled = false)
+        assertFalse(ConfigRestore.apply(phone, old.snapshot, setOf(ConfigGroup.BACKUP)).configBackupEnabled)
+        assertTrue(ConfigRestore.changes(phone, AppLanguage.EN, false, old.snapshot).none { it.field == ConfigField.CONFIG_BACKUP_ENABLED })
+        assertTrue(ConfigRestore.apply(phone, snapshot, setOf(ConfigGroup.BACKUP)).configBackupEnabled)
+        assertTrue(ConfigRestore.changes(phone, AppLanguage.EN, false, snapshot).any { it.field == ConfigField.CONFIG_BACKUP_ENABLED })
+
+        assertInvalid(replace("\"configBackupEnabled\": true", "\"configBackupEnabled\": \"true\""))
+        assertInvalid(replace("\"configBackupEnabled\": true", "\"configBackupEnabled\": null"))
+    }
+
+    @Test
     fun `too large input and too many items are rejected`() {
         val padding = " ".repeat(ConfigSnapshot.MAX_JSON_BYTES)
         assertInvalid(snapshot.toJson() + padding)

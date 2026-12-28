@@ -107,6 +107,21 @@ class BackupWorkerTest {
     }
 
     @Test
+    fun `when the restored Wi-Fi or charging rules do not hold a backup starts nothing and reports it`() {
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                BackupWorker(appContext, workerParameters, riskAccepted = { true }, conditionsMet = { false })
+        }
+        val operations = (context.applicationContext as NasBackupApp).container.operations
+        val result = runBlocking { worker(factory).doWork() }
+
+        assertTrue(result is Result.Failure)
+        assertEquals(BackupWorker.OUTCOME_CONDITIONS_NOT_MET, result.outputData.getString(BackupWorker.KEY_OUTCOME))
+        assertEquals(0, foregroundStarts)
+        assertFalse(operations.busy)
+    }
+
+    @Test
     fun `host key change message does not tell the user to just accept it`() {
         val text = BackupWorker.attentionText(context, BackupOutcome.NeedsUser.HostKeyChanged("a", "b"))!!
         assertEquals(true, text.contains("gestopt"))

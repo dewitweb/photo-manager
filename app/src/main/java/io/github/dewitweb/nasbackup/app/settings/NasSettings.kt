@@ -75,6 +75,16 @@ data class NasSettings(
     val folders: List<BackupFolder> = emptyList(),
     /** Once a day after a backup, saves a copy of the app's database on the NAS (see the `dbbackup` package). */
     val dbBackupEnabled: Boolean = true,
+    /**
+     * Once a day, saves the portable settings on the NAS: with the database backup, or alone when that is off. Turning
+     * it off stops new copies only; copies already on the NAS are kept.
+     */
+    val configBackupEnabled: Boolean = true,
+    /**
+     * NAS names of extra folders from restored settings that have no folder on this phone yet. Nothing is backed up
+     * for them until the user picks a folder for each; see [io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore].
+     */
+    val pendingFolders: List<String> = emptyList(),
 ) {
     enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME }
 
@@ -86,7 +96,7 @@ data class NasSettings(
         if (!isValidDir(photoBaseDir)) add(Problem.INVALID_PHOTO_DIR)
         if ((folderBaseDir.isNotEmpty() || folders.isNotEmpty()) && !isValidDir(folderBaseDir)) add(Problem.INVALID_FOLDER_DIR)
         // Two folders with the same NAS name would back up into (and replace files in) the same NAS folder.
-        if (folders.map { RemotePaths.sanitizeSegmentUnique(it.name).lowercase() }.let { it.size != it.toSet().size }) {
+        if ((folders.map { it.name } + pendingFolders).map { RemotePaths.sanitizeSegmentUnique(it).lowercase() }.let { it.size != it.toSet().size }) {
             add(Problem.DUPLICATE_FOLDER_NAME)
         }
     }
@@ -98,7 +108,7 @@ data class NasSettings(
     val targetState: BackupTargetState
         get() = when {
             addresses.isEmpty() && username.isBlank() && password.isEmpty() && photoBaseDir.isBlank() &&
-                folderBaseDir.isBlank() && folders.isEmpty() -> BackupTargetState.NONE
+                folderBaseDir.isBlank() && folders.isEmpty() && pendingFolders.isEmpty() -> BackupTargetState.NONE
             canConnect && isValidDir(photoBaseDir) -> BackupTargetState.READY
             else -> BackupTargetState.INCOMPLETE
         }
@@ -115,7 +125,7 @@ data class NasSettings(
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
             "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders, " +
-            "dbBackupEnabled=$dbBackupEnabled)"
+            "dbBackupEnabled=$dbBackupEnabled, configBackupEnabled=$configBackupEnabled, pendingFolders=$pendingFolders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

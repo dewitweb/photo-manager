@@ -40,4 +40,8 @@ object LanguageStore {
     fun save(context: Context, language: AppLanguage) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, language.tag).apply()
     }
+
+    /** Writes to disk before it returns (blocking); false when that failed. For restored settings, see [SettingsRepository.replayPendingLanguage]. */
+    fun commit(context: Context, language: AppLanguage): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, language.tag).commit()
 }

@@ -88,7 +88,8 @@ class UpdatePrefs(private val store: DataStore<Preferences>) {
         )
     }
 
-    private companion object {
+    internal companion object {
+        /** Also restored by [io.github.dewitweb.nasbackup.app.settings.SettingsRepository.applyConfig]. */
         val AUTO_CHECK = booleanPreferencesKey("update_auto_check")
         val LAST_CHECK_AT = longPreferencesKey("update_last_check_at")
         val LAST_PROBLEM = stringPreferencesKey("update_last_problem")

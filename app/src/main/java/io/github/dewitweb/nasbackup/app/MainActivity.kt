@@ -39,6 +39,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,9 +76,11 @@ import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
+import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupMessage
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
@@ -87,8 +90,10 @@ import io.github.dewitweb.nasbackup.app.update.UpdateDialog
 import io.github.dewitweb.nasbackup.app.update.UpdateSettings
 import androidx.core.net.toUri
 import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
@@ -97,8 +102,17 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
         val language = (newBase.applicationContext as NasBackupApp).appLanguage
+        shownLanguage = language
         LocaleList.setDefault(LocaleList(language.locale))
         applyOverrideConfiguration(language.configuration())
+    }
+
+    /** The language this screen was made in; see [recreateIfLanguageChanged]. */
+    private var shownLanguage: AppLanguage? = null
+
+    /** Shows the screen in the app language once that was changed elsewhere (e.g. restored settings); else nothing. */
+    private fun recreateIfLanguageChanged() {
+        if ((application as NasBackupApp).appLanguage != shownLanguage) recreate()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -221,6 +235,34 @@ class MainActivity : ComponentActivity() {
             })
         }
         val dbState by dbVm.state.collectAsStateWithLifecycle()
+        val languageFailedText = stringResource(R.string.settings_language_replay_failed)
+        val scheduleFailedText = stringResource(R.string.settings_schedule_refresh_failed)
+        val tryAgainText = stringResource(R.string.settings_try_again)
+        // Restored backup rules (Wi-Fi, charging) also apply to the planned backup; its next run time is kept.
+        val refreshSchedule: () -> Unit = {
+            scope.launch {
+                while (true) {
+                    try {
+                        withContext(Dispatchers.IO) { scheduler.refreshPeriodic(container.settings.current()) }
+                        break
+                    } catch (e: Exception) {
+                        Log.w(SCHEDULE_TAG, "Cannot update the backup schedule", e)
+                        if (snackbar.showSnackbar(scheduleFailedText, tryAgainText) != SnackbarResult.ActionPerformed) break
+                    }
+                }
+            }
+        }
+        // Also after a stop right after restoring settings.
+        LaunchedEffect(Unit) { refreshSchedule() }
+        LaunchedEffect(dbState.message) { if (dbState.message is DbBackupMessage.ConfigRestored) refreshSchedule() }
+        LaunchedEffect(Unit) { container.replayedLanguage.collect { if (it != null) recreateIfLanguageChanged() } }
+        LaunchedEffect(Unit) {
+            container.languageReplayFailed.collect { failed ->
+                if (failed && snackbar.showSnackbar(languageFailedText, tryAgainText) == SnackbarResult.ActionPerformed) {
+                    container.replayPendingLanguage()
+                }
+            }
+        }
         // Before the first upload to a NAS, its database backups are offered for restore (the backup waits for this).
         LaunchedEffect(target) { if (target == BackupTargetState.READY) dbVm.checkOffer() }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -228,8 +270,29 @@ class MainActivity : ComponentActivity() {
             if (hasMediaPermission) phoneVm.refresh()
         }
         val requestPermission = { permissionLauncher.launch(requestedPermissions()) }
+        var mappingFolder by rememberSaveable { mutableStateOf<String?>(null) }
+        val folderAddedText = stringResource(R.string.settings_folder_already_added)
+        val folderFailedText = stringResource(R.string.settings_folder_access_failed)
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            uri?.let { settingsVm.addFolder(takeFolder(it)) }
+            val name = mappingFolder
+            mappingFolder = null
+            if (uri == null) return@rememberLauncherForActivityResult
+            val form = settingsVm.state.value.form
+            // Checked before access is taken: a refused folder leaves no new grant behind.
+            if (form.folders.any { it.treeUri == uri.toString() } || (name != null && name !in form.pendingFolders)) {
+                scope.launch { snackbar.showSnackbar(folderAddedText) }
+                return@rememberLauncherForActivityResult
+            }
+            scope.launch {
+                val folder = try {
+                    takeFolder(settingsVm, uri)
+                } catch (e: Exception) {
+                    Log.w(FOLDER_TAG, "Cannot keep access to the folder", e)
+                    snackbar.showSnackbar(folderFailedText)
+                    return@launch
+                }
+                if (name != null) settingsVm.mapFolder(name, folder) else settingsVm.addFolder(folder)
+            }
         }
         var shownTrashRequest by rememberSaveable { mutableStateOf<Long?>(null) }
         val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -375,7 +438,7 @@ class MainActivity : ComponentActivity() {
                     Tab.SETTINGS -> SettingsScreen(
                         state = settingsVm.state.collectAsStateWithLifecycle().value,
                         onEdit = settingsVm::edit,
-                        onAddFolder = { folderPicker.launch(null) },
+                        onAddFolder = { mappingFolder = null; folderPicker.launch(null) },
                         onRemoveFolder = settingsVm::removeFolder,
                         onSave = settingsVm::save,
                         onTest = settingsVm::test,
@@ -386,8 +449,17 @@ class MainActivity : ComponentActivity() {
                         language = (application as NasBackupApp).appLanguage,
                         onLanguageChange = ::changeLanguage,
                         dbBackup = {
-                            DbBackupSection(dbState, onBackupNow = dbVm::backupNow, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
+                            DbBackupSection(
+                                dbState,
+                                onBackupNow = dbVm::backupNow,
+                                onRestore = dbVm::chooseBackup,
+                                onCompareAnyStorage = dbVm::compareAnyStorage,
+                                onRestoreConfig = dbVm::chooseConfig,
+                            )
                         },
+                        onMapFolder = { name -> mappingFolder = name; folderPicker.launch(null) },
+                        onDropPendingFolder = settingsVm::dropPendingFolder,
+                        onReload = settingsVm::reload,
                         updates = {
                             updateStored?.let { stored ->
                                 UpdateSettings(
@@ -442,7 +514,15 @@ class MainActivity : ComponentActivity() {
             onCloseOffer = dbVm::closeOffer,
             onOpenSettings = { selectTab(Tab.SETTINGS) },
             onResolveUnmatched = dbVm::resolveUnmatched,
-            onDismissMessage = dbVm::dismissMessage,
+            onDismissMessage = {
+                val message = dbState.message
+                dbVm.dismissMessage()
+                // Restored settings with another language: show the screen in it now.
+                if (message is DbBackupMessage.ConfigRestored) recreateIfLanguageChanged()
+            },
+            onReviewConfig = dbVm::reviewConfig,
+            onRestoreConfig = dbVm::restoreConfig,
+            onCloseConfig = dbVm::closeConfig,
         )
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
         val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
@@ -506,9 +586,12 @@ class MainActivity : ComponentActivity() {
         SETTINGS(Icons.Default.Settings, R.string.tab_settings),
     }
 
-    /** Keeps read access to the chosen folder across reboots and derives its name for the NAS. */
-    private fun takeFolder(uri: Uri): BackupFolder {
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /**
+     * Keeps read access to the chosen folder across reboots and derives its name for the NAS. The settings form
+     * reserves the folder first, so no cleanup gives the access back before the form is saved, reloaded or closed.
+     */
+    private suspend fun takeFolder(settingsVm: SettingsViewModel, uri: Uri): BackupFolder {
+        settingsVm.takeFolder(uri.toString()) { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         return BackupFolder(uri.toString(), folderName(DocumentsContract.getTreeDocumentId(uri)))
     }
 
@@ -540,6 +623,8 @@ class MainActivity : ComponentActivity() {
         private const val MISSING_TAG = "NasBackupMissing"
         private const val CONSENT_TAG = "NasBackupConsent"
         private const val UPDATE_TAG = "NasBackupUpdate"
+        private const val FOLDER_TAG = "NasBackupSettings"
+        private const val SCHEDULE_TAG = "NasBackupSchedule"
 
         /** Without a NAS the NAS tab is hidden. */
         internal fun visibleTabs(target: BackupTargetState): List<Tab> =

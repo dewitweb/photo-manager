@@ -31,7 +31,7 @@ data class ParsedConfigSnapshot(val snapshot: ConfigSnapshot, val ignoredFields:
 /**
  * The portable app preferences, as a whitelist of explicit values. Holds no secrets, permission grants or runtime data:
  * no password, host key fingerprint, folder tree URIs, risk consent, installation ID, backup results or dismissed messages.
- * Every field is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
+ * Every field but [configBackupEnabled] is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
  */
 data class ConfigSnapshot(
     val addresses: List<NasAddress>,
@@ -56,6 +56,11 @@ data class ConfigSnapshot(
     val language: AppLanguage,
     /** The user's choice to check once a day for a new app version. */
     val dailyUpdateCheck: Boolean,
+    /**
+     * The settings backup itself; the only optional field, as snapshots made before it was added lack it. Null: not
+     * saved, so restoring keeps this phone's choice. When present it must be true or false.
+     */
+    val configBackupEnabled: Boolean? = null,
 ) {
     init {
         problem()?.let { throw IllegalArgumentException(it) }
@@ -85,6 +90,7 @@ data class ConfigSnapshot(
             w.name(CHARGING_ONLY).value(chargingOnly)
             w.name(INCLUDE_VIDEOS).value(includeVideos)
             w.name(DB_BACKUP_ENABLED).value(dbBackupEnabled)
+            configBackupEnabled?.let { w.name(CONFIG_BACKUP_ENABLED).value(it) }
             w.endObject()
             w.name(GALLERY).beginObject()
             w.name(NAS_CONTINUOUS).value(nasContinuous)
@@ -144,6 +150,7 @@ data class ConfigSnapshot(
         private const val CHARGING_ONLY = "chargingOnly"
         private const val INCLUDE_VIDEOS = "includeVideos"
         private const val DB_BACKUP_ENABLED = "dbBackupEnabled"
+        private const val CONFIG_BACKUP_ENABLED = "configBackupEnabled"
         private const val GALLERY = "gallery"
         private const val NAS_CONTINUOUS = "nasContinuous"
         private const val PHONE_BY_FOLDER = "phoneByFolder"
@@ -171,6 +178,7 @@ data class ConfigSnapshot(
             chargingOnly = settings.chargingOnly,
             includeVideos = settings.includeVideos,
             dbBackupEnabled = settings.dbBackupEnabled,
+            configBackupEnabled = settings.configBackupEnabled,
             nasContinuous = settings.nasContinuous,
             phoneByFolder = settings.phoneByFolder,
             folderSortDescending = settings.folderSortDescending,
@@ -233,7 +241,8 @@ data class ConfigSnapshot(
                     wifiOnly = backup.bool(WIFI_ONLY),
                     chargingOnly = backup.bool(CHARGING_ONLY),
                     includeVideos = backup.bool(INCLUDE_VIDEOS),
-                    dbBackupEnabled = backup.finish(backup.bool(DB_BACKUP_ENABLED)),
+                    dbBackupEnabled = backup.bool(DB_BACKUP_ENABLED),
+                    configBackupEnabled = backup.finish(backup.optionalBool(CONFIG_BACKUP_ENABLED)),
                     nasContinuous = gallery.bool(NAS_CONTINUOUS),
                     phoneByFolder = gallery.bool(PHONE_BY_FOLDER),
                     folderSortDescending = gallery.finish(gallery.bool(FOLDER_SORT_DESCENDING)),
@@ -297,6 +306,9 @@ data class ConfigSnapshot(
         fun string(key: String): String = raw(key) as? String ?: throw InvalidConfigSnapshotException("${at(key)} is not text")
 
         fun bool(key: String): Boolean = raw(key) as? Boolean ?: throw InvalidConfigSnapshotException("${at(key)} is not true or false")
+
+        /** Null only when [key] is absent; a present value (also null) must be true or false. */
+        fun optionalBool(key: String): Boolean? = if (values.containsKey(key)) bool(key) else null
 
         fun int(key: String, range: IntRange): Int {
             val text = (raw(key) as? StrictJson.Number)?.text ?: throw InvalidConfigSnapshotException("${at(key)} is not a number")

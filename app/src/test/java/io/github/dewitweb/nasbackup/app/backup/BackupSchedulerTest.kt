@@ -56,6 +56,29 @@ class BackupSchedulerTest {
     }
 
     @Test
+    fun `restored rules change only an existing periodic backup and keep its next run`() {
+        val scheduler = BackupScheduler(workManager)
+        val periodic = { workManager.getWorkInfosForUniqueWork(BackupScheduler.PERIODIC_WORK).get() }
+        assertFalse(scheduler.refreshPeriodic(NasSettings(wifiOnly = false)))
+        assertTrue(periodic().isEmpty())
+
+        scheduler.schedulePeriodic(NasSettings(wifiOnly = true))
+        val before = periodic().single()
+        assertTrue(scheduler.refreshPeriodic(NasSettings(wifiOnly = false, chargingOnly = true)))
+        val after = periodic().single()
+        assertEquals(before.id, after.id)
+        assertEquals(before.nextScheduleTimeMillis, after.nextScheduleTimeMillis)
+        assertEquals(NetworkType.CONNECTED, after.constraints.requiredNetworkType)
+        assertTrue(after.constraints.requiresCharging())
+        assertFalse(scheduler.refreshPeriodic(NasSettings(wifiOnly = false, chargingOnly = true)))
+
+        // Turned off meanwhile: stays off.
+        scheduler.cancelAll()
+        assertFalse(scheduler.refreshPeriodic(NasSettings(wifiOnly = true)))
+        assertTrue(periodic().all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
     fun `run now does not start a second backup while one is queued`() {
         val scheduler = BackupScheduler(workManager)
         scheduler.runNow(NasSettings())

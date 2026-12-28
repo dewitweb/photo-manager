@@ -90,6 +90,10 @@ fun SettingsScreen(
     /** App updates page; takes effect at once (no save needed). Its summary is shown on the main menu. */
     updates: @Composable () -> Unit = {},
     updatesSummary: String = "",
+    /** Picks a folder on this phone for a restored folder name; see [SettingsViewModel.mapFolder]. */
+    onMapFolder: (String) -> Unit = {},
+    onDropPendingFolder: (String) -> Unit = {},
+    onReload: () -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
@@ -110,7 +114,7 @@ fun SettingsScreen(
         }
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
-            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup)
+            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup, onMapFolder, onDropPendingFolder)
             SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
             SettingsPage.UPDATES -> updates()
             SettingsPage.MAIN -> Unit
@@ -121,6 +125,17 @@ fun SettingsScreen(
         }
 
         state.shownProblems().filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+        if (state.conflict) {
+            Text(stringResource(R.string.settings_conflict), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settingsConflict"))
+            OutlinedButton(onClick = onReload, modifier = Modifier.testTag("reloadSettings")) { Text(stringResource(R.string.settings_reload)) }
+        }
+        if (state.folderAccessMissing.isNotEmpty()) {
+            Text(
+                stringResource(R.string.settings_folder_access_missing, state.folderAccessMissing.joinToString(", ")),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("folderAccessMissing"),
+            )
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onSave, enabled = state.loaded && state.canSave && state.dirty, modifier = Modifier.testTag("save")) {
@@ -180,7 +195,7 @@ private fun MainMenu(
             SettingsPage.BACKUP, if (localOnly) Icons.Default.Folder else Icons.Default.CloudUpload,
             summary = form.photoBaseDir.ifBlank { notSet } +
                 if (form.photoFolderPerApp && form.photoBaseDir.isNotBlank()) " · " + stringResource(R.string.settings_summary_per_app) else "",
-            hasProblem = SettingsPage.BACKUP in problemPages, onOpen = onOpen,
+            hasProblem = SettingsPage.BACKUP in problemPages || form.pendingFolders.isNotEmpty(), onOpen = onOpen,
         )
         MenuEntry(
             SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
@@ -276,6 +291,8 @@ private fun BackupFields(
     onAddFolder: () -> Unit,
     onRemoveFolder: (BackupFolder) -> Unit,
     dbBackup: @Composable () -> Unit,
+    onMapFolder: (String) -> Unit,
+    onDropPendingFolder: (String) -> Unit,
 ) {
     val form = state.form
     Section(stringResource(R.string.settings_targets))
@@ -307,6 +324,18 @@ private fun BackupFields(
             TextButton(onClick = { onRemoveFolder(folder) }) { Text(stringResource(R.string.settings_remove_folder)) }
         }
     }
+    if (form.pendingFolders.isNotEmpty()) {
+        Text(stringResource(R.string.settings_pending_folders), color = MaterialTheme.colorScheme.error)
+        form.pendingFolders.forEach { name ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { onMapFolder(name) }, enabled = state.loaded, modifier = Modifier.testTag("mapFolder:$name")) {
+                    Text(stringResource(R.string.settings_map_folder))
+                }
+                TextButton(onClick = { onDropPendingFolder(name) }) { Text(stringResource(R.string.settings_remove_folder)) }
+            }
+        }
+    }
     OutlinedButton(onClick = onAddFolder, enabled = state.loaded) { Text(stringResource(R.string.settings_add_folder)) }
 
     Section(stringResource(R.string.settings_when))
@@ -316,6 +345,10 @@ private fun BackupFields(
 
     Section(stringResource(R.string.settings_db_backup))
     Toggle(stringResource(R.string.settings_db_backup_enabled), form.dbBackupEnabled) { v -> onEdit { it.copy(dbBackupEnabled = v) } }
+    Toggle(stringResource(R.string.settings_config_backup_enabled), form.configBackupEnabled, Modifier.testTag("configBackupEnabled")) { v ->
+        onEdit { it.copy(configBackupEnabled = v) }
+    }
+    Text(stringResource(R.string.settings_config_backup_notice), style = MaterialTheme.typography.bodySmall)
     dbBackup()
 }
 
@@ -348,7 +381,7 @@ private fun GalleryFields(state: SettingsUiState, localOnly: Boolean, onEdit: ((
     Text(stringResource(R.string.settings_gallery_view_hint))
 }
 
-private fun PhoneDeleteMode.label() = when (this) {
+internal fun PhoneDeleteMode.label() = when (this) {
     PhoneDeleteMode.PHONE_ONLY -> R.string.settings_swipe_delete_phone_only
     PhoneDeleteMode.PHONE_IF_ON_NAS -> R.string.settings_swipe_delete_phone_if_on_nas
     PhoneDeleteMode.PHONE_AND_NAS -> R.string.settings_swipe_delete_phone_and_nas
@@ -377,10 +410,10 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(label: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, modifier = modifier)
     }
 }
 

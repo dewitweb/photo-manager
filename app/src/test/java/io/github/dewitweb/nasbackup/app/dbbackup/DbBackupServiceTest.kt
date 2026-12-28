@@ -19,15 +19,22 @@ import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.settings.AppLanguage
+import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
+import io.github.dewitweb.nasbackup.app.settings.FolderAccessMissingException
+import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
+import io.github.dewitweb.nasbackup.app.settings.SettingsConflictException
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.core.media.DB_BACKUP_DIR
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -87,6 +94,13 @@ class DbBackupServiceTest {
     /** Thrown when connecting, as a NAS with a wrong password or unknown host key would. */
     private var connectError: IOException? = null
 
+    /** Folder access the service gave back; [stuckGrant] cannot be given back, [lostGrants] are no longer held. */
+    private val released = mutableListOf<String>()
+    private var stuckGrant: String? = null
+    private val lostGrants = mutableSetOf<String>()
+    private var onRelease: (String) -> Unit = {}
+    private lateinit var grants: FolderGrants
+
     @Before
     fun setUp() {
         old = Room.databaseBuilder(context, BackupDatabase::class.java, "old-${System.nanoTime()}.db").allowMainThreadQueries().build()
@@ -98,6 +112,11 @@ class DbBackupServiceTest {
         }
         repo = repository()
         oldRepo = repository()
+        grants = FolderGrants(
+            repo,
+            release = { onRelease(it); if (it == stuckGrant) throw SecurityException("busy") else released += it },
+            held = { it !in lostGrants },
+        )
         Dispatchers.setMain(UnconfinedTestDispatcher(scope.testScheduler))
     }
 
@@ -142,6 +161,7 @@ class DbBackupServiceTest {
             onSettled = { s -> s.moved.forEach { (from, to) -> db.locks().move(LockScope.PHONE, from, to) } },
         ),
         clock = { now },
+        grants = if (settings === repo) grants else FolderGrants(settings),
     )
 
     /** The old phone's database, published on the NAS like a daily backup. */
@@ -350,10 +370,170 @@ class DbBackupServiceTest {
         assertEquals(DbBackupResult.Published, service.backupNow(settings))
 
         val dir = "/photo/$DB_BACKUP_DIR"
-        assertEquals(6, nas.files.keys.count { it.startsWith("$dir/") })
+        // Database, settings and manifest per backup: the settings backup is on by default.
+        assertEquals(9, nas.files.keys.count { it.startsWith("$dir/") })
         assertEquals(3, service.list(settings).size)
         assertEquals(now, repo.dbBackupStatus.first().lastSuccessAt)
         assertTrue(tmp.root.resolve("create").list()!!.isEmpty())
+    }
+
+    @Test
+    fun `settings go with the database backup, or alone once a day when it is off, never as a database backup`() = scope.runTest {
+        val service = service()
+        service.decide(settings)
+        assertEquals(DbBackupResult.Published, service.backupNow(settings))
+        assertEquals(listOf(ConfigBackupEntry.Kind.PAIRED), service.listConfigs(settings).map { it.kind })
+        assertEquals(now, repo.configBackupStatus.first().lastSuccessAt)
+        val dbStatus = repo.dbBackupStatus.first()
+
+        val configOnly = settings.copy(dbBackupEnabled = false)
+        now += 1_000
+        assertNull(service.backupIfDueLocked(configOnly))
+        now += DbBackupService.INTERVAL_MS
+        assertEquals(DbBackupResult.ConfigPublished, service.backupIfDueLocked(configOnly))
+        assertNull(service.backupIfDueLocked(configOnly))
+        now += 1_000
+        assertEquals(DbBackupResult.ConfigPublished, service.backupNow(configOnly))
+        assertEquals(now, repo.configBackupStatus.first().lastSuccessAt)
+        assertEquals(dbStatus, repo.dbBackupStatus.first())
+        assertEquals(1, service.list(settings).size)
+
+        nas.failConnects = 1
+        assertTrue(service.backupNow(configOnly) is DbBackupResult.ConfigFailed)
+        assertEquals("NAS unreachable", repo.configBackupStatus.first().lastError)
+        assertEquals(dbStatus, repo.dbBackupStatus.first())
+
+        // Both off: nothing daily. Settings backup off: the database alone, like versions made before settings were saved.
+        assertNull(service.backupIfDueLocked(settings.copy(dbBackupEnabled = false, configBackupEnabled = false)))
+        val files = nas.files.keys.toSet()
+        connectError = IOException("must not connect")
+        assertEquals(DbBackupResult.Disabled, service.backupNow(settings.copy(dbBackupEnabled = false, configBackupEnabled = false)))
+        assertEquals(files, nas.files.keys.toSet())
+        assertEquals(dbStatus, repo.dbBackupStatus.first())
+        connectError = null
+        now += 1_000
+        assertEquals(DbBackupResult.Published, service.backupNow(settings.copy(configBackupEnabled = false)))
+        val versions = service.list(settings).sortedBy { it.createdAt }
+        assertEquals(listOf(true, false), versions.map { it.manifest?.config != null })
+        assertEquals(
+            listOf(ConfigBackupEntry.Kind.STANDALONE, ConfigBackupEntry.Kind.STANDALONE, ConfigBackupEntry.Kind.PAIRED),
+            service.listConfigs(settings).map { it.kind },
+        )
+    }
+
+    @Test
+    fun `restoring settings never connects or counts as a restore choice and keeps them on a conflict or a wrong file`() = scope.runTest {
+        repo.save(settings)
+        val generation = repo.versioned.first().generation
+        val saved = ConfigRestore.snapshotOf(settings.copy(username = "other", wifiOnly = false), AppLanguage.NL, true)
+        connectError = IOException("must not connect")
+
+        val result = service().importConfig(saved, setOf(ConfigGroup.CONNECTION, ConfigGroup.BACKUP), generation)
+
+        assertTrue(result.accountCleared)
+        val current = repo.current()
+        assertEquals("other", current.username)
+        assertEquals("", current.password)
+        assertNull(current.hostKeyFingerprint)
+        assertFalse(current.wifiOnly)
+        assertFalse(service().isDecided(current))
+        assertEquals(DbBackupStatus(), repo.dbBackupStatus.first())
+
+        val stale = runCatching { service().importConfig(saved.copy(username = "third"), setOf(ConfigGroup.CONNECTION), generation) }
+        assertTrue(stale.exceptionOrNull() is SettingsConflictException)
+        assertEquals(current, repo.current())
+
+        val busy = service()
+        busy.runLock.lock()
+        var waited = false
+        val blocked = runCatching { busy.importConfig(saved, setOf(ConfigGroup.BACKUP), repo.versioned.first().generation) { waited = true } }
+        assertTrue(blocked.exceptionOrNull() is ConfigImportBusyException)
+        assertTrue(waited)
+        assertEquals(current, repo.current())
+
+        connectError = null
+        val base = SnapshotNames.base(Instant.parse("2026-01-01T00:00:00Z"), "0000000b")
+        nas.put("/photo/$DB_BACKUP_DIR/${SnapshotNames.configOnly(base)}", "{\"type\":".toByteArray())
+        val entry = service().listConfigs(settings).single { it.base == base }
+        assertTrue(runCatching { service().readConfig(settings, entry) }.exceptionOrNull() is InvalidConfigSnapshotException)
+        assertEquals(current, repo.current())
+    }
+
+    @Test
+    fun `restored folders give back only grants no settings use, also after a stop or a conflict`() = scope.runTest {
+        val a = BackupFolder("content://tree/a", "A")
+        val b = BackupFolder("content://tree/b", "B")
+        repo.save(settings.copy(folders = listOf(a, b)))
+        // A folder picked in an open form, then a conflict: its grant was recorded before it was taken.
+        repo.markGrant("content://tree/new")
+        val stale = runCatching { service().importConfig(ConfigRestore.snapshotOf(settings, AppLanguage.NL, true), setOf(ConfigGroup.FOLDERS), 0) }
+        assertTrue(stale.exceptionOrNull() is SettingsConflictException)
+        assertEquals(listOf(a, b), repo.current().folders)
+        assertEquals(emptyList<String>(), released)
+
+        // Restoring other folder names replaces both; the grants are given back once nothing uses them.
+        val saved = ConfigRestore.snapshotOf(settings.copy(folders = listOf(BackupFolder("", "C"))), AppLanguage.NL, true)
+        service().importConfig(saved, setOf(ConfigGroup.FOLDERS), repo.versioned.first().generation)
+        assertEquals(emptyList<BackupFolder>(), repo.current().folders)
+        assertEquals(listOf("C"), repo.current().pendingFolders)
+        assertEquals(setOf(a.treeUri, b.treeUri, "content://tree/new"), released.toSet())
+        assertEquals(emptySet<String>(), repo.pendingGrantReleases())
+
+        // Still reserved by an open form, or failed to give back: kept for a later pass (e.g. the next start).
+        released.clear()
+        val form = Any()
+        grants.take(form, "content://tree/shown") { }
+        repo.markGrant("content://tree/stuck")
+        stuckGrant = "content://tree/stuck"
+        service().releaseUnusedGrants()
+        assertEquals(emptyList<String>(), released)
+        assertEquals(setOf("content://tree/shown", "content://tree/stuck"), repo.pendingGrantReleases())
+        stuckGrant = null
+        grants.unreserve(form)
+        service().releaseUnusedGrants()
+        assertEquals(setOf("content://tree/shown", "content://tree/stuck"), released.toSet())
+        assertEquals(emptySet<String>(), repo.pendingGrantReleases())
+    }
+
+    @Test
+    fun `a folder picked while a cleanup waits for a backup keeps its access, also when it was already held`() = scope.runTest {
+        val picked = "content://tree/picked"
+        val service = service()
+        // Left from a stop before saving, while this app still holds the access; the user picks the same folder again.
+        repo.markGrant(picked)
+        service.runLock.lock()
+        val cleanup = backgroundScope.launch { service.releaseUnusedGrants() }
+        val form = Any()
+        var taken = false
+        grants.take(form, picked) { taken = true }
+        service.runLock.unlock()
+        cleanup.join()
+        assertTrue(taken)
+        assertEquals(emptyList<String>(), released)
+        assertEquals(setOf(picked), repo.pendingGrantReleases())
+
+        grants.saving(listOf(picked)) { repo.save(settings.copy(folders = listOf(BackupFolder(picked, "P")))) }
+        grants.unreserve(form)
+        service.releaseUnusedGrants()
+        assertEquals(emptyList<String>(), released)
+        assertEquals(emptySet<String>(), repo.pendingGrantReleases())
+
+        // A pick that waits for a running cleanup is recorded and taken after it: the access stays.
+        repo.markGrant("content://tree/old")
+        val order = mutableListOf<String>()
+        var pick: Job? = null
+        onRelease = { uri -> order += "release $uri"; pick = backgroundScope.launch { grants.take(form, uri) { order += "take $uri" } } }
+        service.releaseUnusedGrants()
+        pick!!.join()
+        assertEquals(listOf("release content://tree/old", "take content://tree/old"), order)
+        assertEquals(setOf("content://tree/old"), repo.pendingGrantReleases())
+
+        // Saving needs the access: gone (e.g. after the app was stopped), nothing is saved.
+        lostGrants += picked
+        val generation = repo.versioned.first().generation
+        val missing = runCatching { grants.saving(listOf(picked)) { repo.save(settings, generation) } }
+        assertEquals(listOf(picked), (missing.exceptionOrNull() as FolderAccessMissingException).treeUris)
+        assertEquals(generation, repo.versioned.first().generation)
     }
 
     @Test

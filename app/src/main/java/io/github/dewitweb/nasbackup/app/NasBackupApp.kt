@@ -29,6 +29,8 @@ class NasBackupApp : Application(), SingletonImageLoader.Factory {
         LocaleList.setDefault(LocaleList(appLanguage.locale))
         container = AppContainer(this)
         container.cleanupShares()
+        container.replayPendingLanguage()
+        container.releaseUnusedGrants()
         BackupNotifications.createChannels(this)
     }
 
@@ -46,6 +48,14 @@ class NasBackupApp : Application(), SingletonImageLoader.Factory {
         LanguageStore.save(this, newLanguage)
         LocaleList.setDefault(LocaleList(newLanguage.locale))
         BackupNotifications.createChannels(this)
+    }
+
+    /** Like [setAppLanguage], but written to disk before it returns (blocking: call off the main thread); false when that failed. */
+    fun commitAppLanguage(newLanguage: AppLanguage): Boolean {
+        if (!LanguageStore.commit(this, newLanguage)) return false
+        LocaleList.setDefault(LocaleList(newLanguage.locale))
+        BackupNotifications.createChannels(this)
+        return true
     }
 
     /**

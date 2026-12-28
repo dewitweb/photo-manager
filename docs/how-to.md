@@ -147,6 +147,24 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
    - **Back up anyway**: remove the exclusion and allow uploads.
 6. After restore, re-backing-up or restoring files is offered if needed.
 
+## Settings backup
+
+### Enable or disable
+1. Open **Settings** > **Backup**.
+2. Toggle **Save the settings to NAS daily** (on by default). Turning it off makes no new copies and deletes no old ones.
+3. The settings contain the connection details (NAS addresses, ports and username) and NAS folders, but never the password.
+4. With the database backup on, the settings are saved together with each database backup. With it off, the settings are saved alone, at most once per day. **Back up database now** then saves the settings only. With both off, the button is disabled; the photo backup goes on.
+
+### Restore settings
+1. In Settings > **Backup**, tap **Restore settings**.
+2. Choose a version and tap **Review**. You see each change first.
+3. Check the parts to restore. Connection and NAS folders start unchecked; check them only when you want them.
+4. Tap **Restore selected**. If a backup runs, the app waits for it (at most one minute) and otherwise restores nothing.
+5. With a different NAS address, port or username, enter the password and test the connection again. Nothing connects or backs up by itself.
+6. For restored phone folders, tap **Choose folder** under **Backup**. Until then, nothing is backed up from them. The app gives back its access to the phone folders that were replaced. If saving says the app has no access any more to a folder, remove the folder and choose it again.
+7. If the settings screen shows that settings were saved or restored meanwhile, tap **Load saved settings**.
+8. If a message says the language or the backup schedule could not be updated, tap **Try again**.
+
 ## Language and consent
 
 ### Change language

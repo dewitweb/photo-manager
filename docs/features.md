@@ -45,6 +45,13 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **Restore from NAS**: on first connection to a NAS with existing backups, the app offers to restore one; nothing uploads until you choose.
 - **Additive restore**: restored data is merged by SHA-256 hash with current app data; nothing is overwritten. Files matching excluded files from the backup offer a choice: keep excluded or back up anyway.
 
+### Settings backup and restore
+- **Daily settings copy**: with **Save the settings to NAS daily** (on by default, separate from the database toggle) each database backup also saves the settings next to it. When the database backup is off, the app saves the settings alone, at most once per day after a successful backup. Turning it off makes no new copies and deletes no old ones; no version is ever deleted.
+- **What is in it**: NAS addresses, ports, username, NAS folders, language, backup, gallery and delete choices, folder names and the daily update check. Never the password, the confirmed host key, phone folder access, the risk consent or app state.
+- **Older versions**: database versions made before this feature have no settings; the list says so.
+- **Explicit restore**: choose a version, see what changes and choose which parts to restore. Connection and NAS folder changes start unchecked. A different NAS address, port or username removes the password and the confirmed host key. Nothing connects, backs up or counts as a database restore by itself. Restored phone folders wait until you choose a folder on this phone; the app gives back its access to the replaced phone folders. If the settings were saved meanwhile, nothing is restored. Restored Wi-Fi and charging rules apply to the planned backup at once (its time stays the same), and each backup checks them before it connects. The setting **Save the settings to NAS daily** is restored too when the version contains it.
+- **Both off**: with the database and the settings backup off, **Back up database now** is disabled and nothing is saved; the photo backup goes on.
+
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.
 - **Notifications**: when backup needs attention (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable), a notification shows "Backup needs attention".

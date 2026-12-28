@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
@@ -20,6 +21,7 @@ import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
+import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
@@ -78,6 +80,8 @@ import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupViewModel
 import io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler
 import io.github.dewitweb.nasbackup.app.dbbackup.SnapshotCreator
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
+import io.github.dewitweb.nasbackup.app.settings.AppLanguage
+import io.github.dewitweb.nasbackup.app.settings.LanguageStore
 import io.github.dewitweb.nasbackup.app.restore.AndroidPhoneMediaStore
 import io.github.dewitweb.nasbackup.app.restore.PhoneRestorer
 import io.github.dewitweb.nasbackup.app.restore.RestoreProgress
@@ -164,7 +168,55 @@ class AppContainer(private val context: Context) {
                 mediaScanLock = mediaScanLock,
             ),
             operations = operations,
+            language = { LanguageStore.load(context) },
+            saveLanguage = { (context as NasBackupApp).commitAppLanguage(it) },
+            grants = folderGrants,
         )
+    }
+
+    /** This app's read access to phone folders; see [FolderGrants]. Cleanups wait for a running backup. */
+    val folderGrants: FolderGrants by lazy {
+        FolderGrants(
+            settings,
+            release = { uri ->
+                try {
+                    context.contentResolver.releasePersistableUriPermission(uri.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                    // Not held (any more): nothing to give back.
+                }
+            },
+            held = { uri -> context.contentResolver.persistedUriPermissions.any { it.uri.toString() == uri && it.isReadPermission } },
+            queueCleanup = { releaseUnusedGrants() },
+        )
+    }
+
+    /** True while a restored language could not be stored ([replayPendingLanguage]); it stays pending until it is. */
+    val languageReplayFailed = MutableStateFlow(false)
+
+    /** A restored language stored by [replayPendingLanguage]: an open screen shows it once it differs. */
+    val replayedLanguage = MutableStateFlow<AppLanguage?>(null)
+
+    /**
+     * Stores a restored language that was not stored yet (the app stopped in between); see
+     * [SettingsRepository.replayPendingLanguage]. Called once per start, and again when the user retries.
+     */
+    fun replayPendingLanguage() {
+        languageReplayFailed.value = false
+        appScope.launch(Dispatchers.IO) {
+            try {
+                settings.replayPendingLanguage { (context as NasBackupApp).commitAppLanguage(it) }?.let { replayedLanguage.value = it }
+            } catch (e: IOException) {
+                Log.w("NasBackupSettings", "Restored language not stored yet", e)
+                languageReplayFailed.value = true
+            }
+        }
+    }
+
+    /** Gives back folder grants no settings use any more, e.g. after a stop right after restoring settings. */
+    fun releaseUnusedGrants() {
+        appScope.launch(Dispatchers.IO) {
+            runCatching { dbBackup.releaseUnusedGrants() }.onFailure { Log.w("NasBackupSettings", "Folder grants not given back yet", it) }
+        }
     }
 
     fun dbBackupViewModel(onDecided: (NasSettings) -> Unit) = DbBackupViewModel(dbBackup, settings, onDecided)
@@ -538,6 +590,7 @@ class AppContainer(private val context: Context) {
             repository = settings,
             testConnection = ConnectionTester(connect = { config -> requireRiskAccepted(); SftpRemoteFs.connect(config) })::test,
             onSaved = onSaved,
+            grants = folderGrants,
         )
 
     fun statusViewModel(scheduler: BackupScheduler): StatusViewModel {

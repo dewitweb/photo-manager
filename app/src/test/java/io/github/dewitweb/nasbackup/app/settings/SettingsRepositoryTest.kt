@@ -6,6 +6,8 @@ package io.github.dewitweb.nasbackup.app.settings
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
+import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -19,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import javax.crypto.KeyGenerator
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -143,5 +146,97 @@ class SettingsRepositoryTest {
         repo.save(clean)
         repo.update { it.copy(hostKeyFingerprint = null, wifiOnly = true) }
         assertEquals(clean.copy(hostKeyFingerprint = null, wifiOnly = true), repo.current())
+    }
+
+    @Test
+    fun `settings backup is on by default, can be turned off apart from the database backup and has its own status`() = scope.runTest {
+        assertTrue(repo().current().configBackupEnabled)
+        repo().save(NasSettings(configBackupEnabled = false))
+        assertFalse(repo().current().configBackupEnabled)
+        assertTrue(repo().current().dbBackupEnabled)
+        repo().recordConfigBackupSuccess(7)
+        assertEquals(DbBackupStatus(7, null, null), repo().configBackupStatus.first())
+        assertEquals(DbBackupStatus(), repo().dbBackupStatus.first())
+    }
+
+    @Test
+    fun `restoring settings of the same account keeps password, host key and runtime data`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings)
+        repo.recordDbBackupSuccess(9)
+        repo.addRestoreDecided("a")
+        val saved = ConfigRestore.snapshotOf(settings.copy(wifiOnly = true, nasContinuous = false), AppLanguage.EN, false)
+        repo.applyConfig(saved, ConfigGroup.entries.toSet(), repo.versioned.first().generation)
+        val now = repo.current()
+        assertEquals("hunter2", now.password)
+        assertEquals("SHA256:abc", now.hostKeyFingerprint)
+        assertTrue(now.wifiOnly)
+        assertFalse(now.nasContinuous)
+        assertEquals(settings.folders.map { it.treeUri }, now.folders.map { it.treeUri })
+        assertEquals(DbBackupStatus(9, null, null), repo.dbBackupStatus.first())
+        assertEquals(setOf("a"), repo.restoreDecided.first())
+        assertEquals(AppLanguage.EN, repo.pendingLanguage())
+        assertFalse(repo.dailyUpdateCheck())
+    }
+
+    @Test
+    fun `restoring another address or username removes password and host key in the same step`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings)
+        val saved = ConfigRestore.snapshotOf(settings.copy(username = "other", photoBaseDir = "/photo/Other"), AppLanguage.NL, true)
+        repo.applyConfig(saved, setOf(ConfigGroup.CONNECTION), repo.versioned.first().generation)
+        val now = repo.current()
+        assertEquals("other", now.username)
+        assertEquals("", now.password)
+        assertEquals(null, now.hostKeyFingerprint)
+        assertEquals("/photo/Telefoon", now.photoBaseDir)
+
+        repo.save(settings)
+        val moved = ConfigRestore.snapshotOf(settings.copy(addresses = listOf(NasAddress("other.example.org"))), AppLanguage.NL, true)
+        repo.applyConfig(moved, setOf(ConfigGroup.CONNECTION), repo.versioned.first().generation)
+        assertEquals("", repo.current().password)
+        assertEquals(null, repo.current().hostKeyFingerprint)
+    }
+
+    @Test
+    fun `a restore or save based on settings changed meanwhile changes nothing`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings)
+        val stale = repo.versioned.first().generation
+        repo.save(settings.copy(wifiOnly = true))
+        val saved = ConfigRestore.snapshotOf(settings.copy(username = "other"), AppLanguage.EN, false)
+        assertTrue(runCatching { repo.applyConfig(saved, ConfigGroup.entries.toSet(), stale) }.exceptionOrNull() is SettingsConflictException)
+        assertTrue(runCatching { repo.save(settings, stale) }.exceptionOrNull() is SettingsConflictException)
+        val now = repo.current()
+        assertEquals("user", now.username)
+        assertEquals("hunter2", now.password)
+        assertTrue(now.wifiOnly)
+        assertEquals(null, repo.pendingLanguage())
+        assertTrue(repo.dailyUpdateCheck())
+    }
+
+    @Test
+    fun `restored folder names unlink this phone's folders and wait for a folder`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings)
+        val saved = ConfigRestore.snapshotOf(settings.copy(folders = listOf(BackupFolder("x", "Camera"))), AppLanguage.NL, true)
+        repo.applyConfig(saved, setOf(ConfigGroup.FOLDERS), repo.versioned.first().generation)
+        assertEquals(emptyList<BackupFolder>(), repo().current().folders)
+        assertEquals(listOf("Camera"), repo().current().pendingFolders)
+        assertEquals(listOf("Camera"), ConfigRestore.snapshotOf(repo().current(), AppLanguage.NL, true).folderNames)
+    }
+
+    @Test
+    fun `a restored language stays pending until it is stored and a failure is reported`() = scope.runTest {
+        val repo = repo()
+        val saved = ConfigRestore.snapshotOf(NasSettings(), AppLanguage.EN, true)
+        repo.applyConfig(saved, setOf(ConfigGroup.LANGUAGE), repo.versioned.first().generation)
+        assertTrue(runCatching { repo.replayPendingLanguage { false } }.exceptionOrNull() is IOException)
+        assertEquals(AppLanguage.EN, repo().pendingLanguage())
+        val stored = mutableListOf<AppLanguage>()
+        assertEquals(AppLanguage.EN, repo().replayPendingLanguage { stored += it; true })
+        assertEquals(listOf(AppLanguage.EN), stored)
+        assertEquals(null, repo().pendingLanguage())
+        assertEquals(null, repo().replayPendingLanguage { error("nothing pending") })
     }
 }
