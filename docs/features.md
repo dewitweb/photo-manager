@@ -36,6 +36,12 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 
 ### Restore to phone
 - **From NAS gallery**: the NAS tab shows each photo with a small icon indicating its status on the phone (present, missing, unknown, or being restored).
+- **Why a question mark**: the icon comes from the last phone scan and the app's backup records. A question mark means the app cannot prove whether the phone has the file, for example when the file was never backed up by this app (put on the NAS by another device), when access to photos or videos is missing, or when a memory card is not available.
+- **Search on phone**: the full-screen NAS viewer shows the status with its reason under the file name. For a question mark it offers **Search on phone**. The app then reads the gallery of the phone again in full, compares the content (SHA-256) of each phone file of exactly the same size with the NAS file, and shows the bytes compared. The NAS file is read only when a phone file of the same size exists. The result replaces the question mark in the viewer and on the tile:
+  - **Found on the phone**: a phone file has the same content. When exactly one phone file matches and its record is free, the app saves this, so later scans know it too. Otherwise the result stays until the next phone check.
+  - **Not found in phone gallery**: the app saw the whole gallery and no phone file has the same content.
+  - **Unknown, with a reason**: the app could not see or read everything (for example no access, videos off, no permission for original files, memory card not available, the phone still saving files, a phone file not readable, the phone or the NAS file changed during the search, or a NAS error). The app never shows "not found" in these cases.
+- The search only reads. It does not delete, restore or upload anything. It runs one file at a time and stops when you close the viewer or swipe to another file. Results stay until the next phone scan.
 - **Single item restore**: long-press a photo or video and choose **Restore to phone**.
 - **Folder restore**: long-press a folder and choose **Restore folder to phone** (includes subfolders).
 - **Selection restore**: long-press a photo, tap **Select**, then tap other photos/videos to add them. Tap **Restore** in the selection bar.

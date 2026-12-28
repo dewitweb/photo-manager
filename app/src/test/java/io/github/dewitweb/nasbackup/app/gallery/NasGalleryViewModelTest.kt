@@ -62,7 +62,11 @@ class NasGalleryViewModelTest {
         restoring = restoring,
         finishedRestores = finishedRestores,
         collectFolder = { path -> failure?.let { throw it } ?: nas.files.keys.filter { it.startsWith("$path/") } },
+        searchPhone = { media, progress -> progress(SearchProgress(1, 2)); searches.getValue(media.path).await() },
     )
+
+    /** Results of "Search on phone" by NAS path, completed by the test. */
+    private val searches = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<PhoneSearchResult>>()
 
     /** Phone presence: the files of the older tests are known to be missing from the phone. */
     private val presence = kotlinx.coroutines.flow.MutableStateFlow<PhonePresenceIndex?>(
@@ -345,6 +349,53 @@ class NasGalleryViewModelTest {
 
         finishedRestores.value = finishedRestores.value + work
         assertEquals(NasRestoreRequest(), vm.state.value.restore)
+    }
+
+    @Test
+    fun `search result replaces the unknown presence until the next phone scan`() = runTest {
+        nas.put("/photo/Phone/u.jpg", byteArrayOf(1))
+        val u = "/photo/Phone/u.jpg"
+        searches[u] = kotlinx.coroutines.CompletableDeferred()
+        val vm = vm()
+        assertEquals(PresenceInfo(PhonePresence.UNKNOWN, PresenceReason.SCAN), vm.state.value.presenceInfo(u))
+
+        vm.searchOnPhone(u)
+        assertEquals(u, vm.state.value.search?.path)
+        assertEquals(SearchProgress(1, 2), vm.state.value.search?.progress)
+        searches.getValue(u).complete(PhoneSearchResult(PhonePresence.PRESENT, PresenceReason.FOUND))
+
+        assertEquals(null, vm.state.value.search)
+        assertEquals(PhonePresence.PRESENT, vm.state.value.presenceOf(u))
+        assertEquals(PresenceInfo(PhonePresence.PRESENT, PresenceReason.FOUND), vm.state.value.presenceInfo(u))
+
+        presence.value = PhonePresenceIndex(present = emptySet(), absent = setOf("/photo/Phone/other.jpg"))
+        assertEquals(PresenceInfo(PhonePresence.UNKNOWN, PresenceReason.SCAN), vm.state.value.presenceInfo(u))
+    }
+
+    @Test
+    fun `a cancelled search or one for another file shows nothing`() = runTest {
+        nas.put("/photo/Phone/u.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/v.jpg", byteArrayOf(1))
+        val u = "/photo/Phone/u.jpg"
+        val v = "/photo/Phone/v.jpg"
+        searches[u] = kotlinx.coroutines.CompletableDeferred()
+        searches[v] = kotlinx.coroutines.CompletableDeferred()
+        val vm = vm()
+
+        vm.searchOnPhone(u)
+        vm.cancelSearch()
+        assertEquals(null, vm.state.value.search)
+        searches.getValue(u).complete(PhoneSearchResult(PhonePresence.ABSENT, PresenceReason.NOT_FOUND))
+        assertEquals(PhonePresence.UNKNOWN, vm.state.value.presenceOf(u))
+
+        searches[u] = kotlinx.coroutines.CompletableDeferred()
+        vm.searchOnPhone(u)
+        vm.searchOnPhone(v)
+        assertEquals(v, vm.state.value.search?.path)
+        searches.getValue(u).complete(PhoneSearchResult(PhonePresence.ABSENT, PresenceReason.NOT_FOUND))
+        assertEquals(PhonePresence.UNKNOWN, vm.state.value.presenceOf(u))
+        searches.getValue(v).complete(PhoneSearchResult(PhonePresence.ABSENT, PresenceReason.NOT_FOUND))
+        assertEquals(PresenceInfo(PhonePresence.ABSENT, PresenceReason.NOT_FOUND), vm.state.value.presenceInfo(v))
     }
 
     @Test

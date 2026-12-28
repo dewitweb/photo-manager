@@ -243,6 +243,36 @@ interface BackupFileDao {
     suspend fun countNotDone(source: String): Int
 
     /**
+     * "Search on phone" found that the phone file [file] has the content [sha256] of the NAS file [remotePath]. Saves it as
+     * backed up only for a row without a backup: none yet, or waiting (PENDING/FAILED) with no hash and no NAS path, and
+     * unchanged since [file] was scanned (URI, size, modification time). Never changes another row, and saves nothing
+     * while an imported database backup still waits to be compared or holds an exclusion that may be this file.
+     * Call with the scan lock held. Returns whether it was saved.
+     */
+    @Transaction
+    suspend fun saveFound(file: ScannedFile, sha256: String, remotePath: String): Boolean {
+        if (importHolds(sha256, file.size) > 0) return false
+        if (get(file.key) == null) {
+            upsert(listOf(file.toEntity().copy(status = BackupStatus.DONE, sha256 = sha256, remotePath = remotePath)))
+            return true
+        }
+        return setFound(file.key, sha256, remotePath, file.uri, file.size, file.modifiedAt) > 0
+    }
+
+    @Query(
+        "UPDATE backup_files SET status = 'DONE', sha256 = :sha256, remote_path = :remotePath, attempts = 0, last_error = NULL " +
+            "WHERE `key` = :key AND status IN ('PENDING', 'FAILED') AND sha256 IS NULL AND remote_path IS NULL " +
+            "AND uri = :uri AND size = :size AND modified_at = :modifiedAt",
+    )
+    suspend fun setFound(key: String, sha256: String, remotePath: String, uri: String, size: Long, modifiedAt: Long): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM backup_files WHERE `key` LIKE '$IMPORTED_PREFIX%' AND (last_error = '$IMPORT_UNSETTLED' " +
+            "OR status = 'EXCLUDED' AND (sha256 = :sha256 OR sha256 IS NULL AND size = :size))",
+    )
+    suspend fun importHolds(sha256: String, size: Long): Int
+
+    /**
      * Second step of [settleMoves]: a [Move] whose rows are unchanged since they were read hands the backup record of the
      * missing file to the found file; a missing file in [gone] that is unchanged gets its gone status.
      * Returns the moved keys (old to new).

@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,7 +101,7 @@ fun NasGalleryScreen(
         onToggleLock = onToggleLock,
         onSelect = onStartSelection,
         onRestore = onRestore,
-        presence = { media -> if (media.path in state.restoring) null else state.presenceOf(media.path) },
+        presence = { media -> state.presenceInfo(media.path) },
     )
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
@@ -196,7 +197,7 @@ private fun MediaTile(media: NasMedia, locked: Boolean, tiles: NasTileActions) {
         onClick = { tiles.onOpen(media) },
         onSelect = { tiles.onSelect(media) },
         // The phone has it: a restore would only be skipped.
-        onRestore = tiles.onRestore?.takeIf { presence != PhonePresence.PRESENT }?.let { restore -> { restore(media) } },
+        onRestore = tiles.onRestore?.takeIf { presence.presence != PhonePresence.PRESENT }?.let { restore -> { restore(media) } },
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("nasTile:${media.name}"),
     ) {
         NasMediaThumbnail(media)
@@ -213,25 +214,49 @@ private class NasTileActions(
     val onToggleLock: (NasMedia) -> Unit,
     val onSelect: (NasMedia) -> Unit,
     val onRestore: ((NasMedia) -> Unit)?,
-    /** Whether the phone has the file; null while it is in a restore that is not finished. */
-    val presence: (NasMedia) -> PhonePresence?,
+    /** Whether the phone has the file, with the reason; presence null while it is in a restore that is not finished. */
+    val presence: (NasMedia) -> PresenceInfo,
 )
 
 /** Small icon telling whether the phone has the original of a NAS file, with the reason for screen readers. */
 @Composable
-private fun PhonePresenceBadge(presence: PhonePresence?, modifier: Modifier = Modifier) {
-    val (icon, text) = when (presence) {
-        PhonePresence.PRESENT -> Icons.Default.PhoneAndroid to R.string.presence_on_phone
-        PhonePresence.ABSENT -> Icons.Default.MobileOff to R.string.presence_not_on_phone
-        PhonePresence.UNKNOWN -> Icons.Default.QuestionMark to R.string.presence_unknown
-        null -> Icons.Default.Downloading to R.string.presence_restoring
+internal fun PhonePresenceBadge(info: PresenceInfo, modifier: Modifier = Modifier) {
+    val icon = when (info.presence) {
+        PhonePresence.PRESENT -> Icons.Default.PhoneAndroid
+        PhonePresence.ABSENT -> Icons.Default.MobileOff
+        PhonePresence.UNKNOWN -> Icons.Default.QuestionMark
+        null -> Icons.Default.Downloading
     }
     Icon(
         icon,
-        contentDescription = stringResource(text),
+        contentDescription = stringResource(presenceText(info)),
         tint = Color.White,
         modifier = modifier.size(20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(3.dp),
     )
+}
+
+/** Text telling the phone presence and why. */
+@StringRes
+internal fun presenceText(info: PresenceInfo): Int = when (info.reason) {
+    PresenceReason.SCAN -> when (info.presence) {
+        PhonePresence.PRESENT -> R.string.presence_on_phone
+        PhonePresence.ABSENT -> R.string.presence_not_on_phone
+        PhonePresence.UNKNOWN -> R.string.presence_unknown
+        null -> R.string.presence_restoring
+    }
+    PresenceReason.FOUND -> R.string.presence_found
+    PresenceReason.FOUND_NOT_SAVED -> R.string.presence_found_not_saved
+    PresenceReason.NOT_FOUND -> R.string.presence_not_found
+    PresenceReason.NO_ACCESS -> R.string.presence_unknown_no_access
+    PresenceReason.VIDEOS_OFF -> R.string.presence_unknown_videos_off
+    PresenceReason.NO_ORIGINAL -> R.string.presence_unknown_no_original
+    PresenceReason.NOT_MOUNTED -> R.string.presence_unknown_not_mounted
+    PresenceReason.PENDING -> R.string.presence_unknown_pending
+    PresenceReason.SCAN_FAILED -> R.string.presence_unknown_scan_failed
+    PresenceReason.UNREADABLE -> R.string.presence_unknown_unreadable
+    PresenceReason.PHONE_CHANGED -> R.string.presence_unknown_phone_changed
+    PresenceReason.NAS_CHANGED -> R.string.presence_unknown_nas_changed
+    PresenceReason.NAS_ERROR -> R.string.presence_unknown_nas_error
 }
 
 /** Folder in the NAS tab: a tap opens it, a long press offers restoring all of it when [onRestore] is set. */

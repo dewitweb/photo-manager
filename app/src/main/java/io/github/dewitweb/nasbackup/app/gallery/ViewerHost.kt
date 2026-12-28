@@ -126,6 +126,14 @@ fun ViewerHost(
                 LockScope.NAS -> share.shareNas(nasState.media.filter { it.path == item.id })
             }
         },
+        presenceOf = if (request.lockScope == LockScope.NAS && nas.canSearchPhone) {
+            { item -> nasState.presenceInfo(item.id) }
+        } else {
+            null
+        },
+        search = nasState.search.takeIf { request.lockScope == LockScope.NAS },
+        onSearchOnPhone = { item -> if (request.lockScope == LockScope.NAS) nas.searchOnPhone(item.id) },
+        onCancelSearch = { if (request.lockScope == LockScope.NAS) nas.cancelSearch() },
     )
 
     when (val d = dialog) {

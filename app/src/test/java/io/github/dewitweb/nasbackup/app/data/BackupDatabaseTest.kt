@@ -390,4 +390,40 @@ class BackupDatabaseTest {
         assertEquals(42L, db.contentIndex().knownCapturedAt("dateless", "/p/a.jpg"))
         assertNull(db.contentIndex().knownCapturedAt("none", "/p/none.jpg"))
     }
+
+    @Test
+    fun `search match is saved only for a free record with the same file`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3), scanned(4), scanned(5)))
+        dao.markExcluded("media:2")
+        dao.markDone("media:3", "other", "/p/elsewhere.jpg", at = 9)
+        dao.upsert(listOf(dao.get("media:4")!!.copy(status = BackupStatus.NAS_GONE)))
+
+        assertEquals(true, dao.saveFound(scanned(1), "abc", "/p/a.jpg"))
+        assertEquals(false, dao.saveFound(scanned(2), "abc", "/p/a.jpg"))
+        assertEquals(false, dao.saveFound(scanned(3), "abc", "/p/a.jpg"))
+        assertEquals(false, dao.saveFound(scanned(4), "abc", "/p/a.jpg"))
+        // The phone file changed after it was hashed.
+        assertEquals(false, dao.saveFound(scanned(5, modified = 2_000), "abc", "/p/a.jpg"))
+        // Not yet scanned: a new record.
+        assertEquals(true, dao.saveFound(scanned(6), "abc", "/p/a.jpg"))
+
+        val saved = dao.get("media:1")!!
+        assertEquals(BackupStatus.DONE, saved.status)
+        assertEquals("abc", saved.sha256)
+        assertEquals("/p/a.jpg", saved.remotePath)
+        assertEquals(BackupStatus.EXCLUDED, dao.get("media:2")!!.status)
+        assertEquals("/p/elsewhere.jpg", dao.get("media:3")!!.remotePath)
+        assertEquals(BackupStatus.NAS_GONE, dao.get("media:4")!!.status)
+        assertEquals(BackupStatus.PENDING, dao.get("media:5")!!.status)
+        assertEquals(BackupStatus.DONE, dao.get("media:6")!!.status)
+    }
+
+    @Test
+    fun `search match is not saved while an import holds the content`() = runTest {
+        dao.applyScan("media", listOf(scanned(1), scanned(9)))
+        dao.upsert(listOf(dao.get("media:9")!!.copy(key = "${IMPORTED_PREFIX}9", status = BackupStatus.EXCLUDED, sha256 = "abc")))
+
+        assertEquals(false, dao.saveFound(scanned(1), "abc", "/p/a.jpg"))
+        assertEquals(BackupStatus.PENDING, dao.get("media:1")!!.status)
+    }
 }

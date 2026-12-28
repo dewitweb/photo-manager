@@ -91,8 +91,18 @@ data class NasGalleryState(
     val presence: PhonePresenceIndex? = null,
     /** NAS paths in a restore list that is not finished yet. */
     val restoring: Set<String> = emptySet(),
+    /** Results of "Search on phone" by NAS path, for the files as shown; every new phone scan clears them. */
+    val searched: Map<String, PhoneSearchResult> = emptyMap(),
+    /** The search that runs now, if any. */
+    val search: PhoneSearchRun? = null,
 ) {
-    fun presenceOf(path: String): PhonePresence = presence?.of(path) ?: PhonePresence.UNKNOWN
+    fun presenceOf(path: String): PhonePresence = searched[path]?.presence ?: presence?.of(path) ?: PhonePresence.UNKNOWN
+
+    /** Presence of the file at [path] with its reason, for the viewer. */
+    fun presenceInfo(path: String): PresenceInfo = when {
+        path in restoring -> PresenceInfo(null, PresenceReason.SCAN)
+        else -> searched[path]?.let { PresenceInfo(it.presence, it.reason) } ?: PresenceInfo(presenceOf(path), PresenceReason.SCAN)
+    }
 
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
@@ -126,7 +136,20 @@ data class NasGalleryState(
     private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
-private data class RestoreView(val request: NasRestoreRequest, val presence: PhonePresenceIndex?, val restoring: Set<String>)
+private data class RestoreView(
+    val request: NasRestoreRequest,
+    val presence: PhonePresenceIndex?,
+    val restoring: Set<String>,
+    val search: SearchView,
+)
+
+/** A "Search on phone" for [path] that runs now; [progress] once bytes are compared. */
+data class PhoneSearchRun(val path: String, val progress: SearchProgress? = null, internal val id: Long = 0)
+
+/** A search result for the NAS file as it was listed ([size], [modifiedAt]): it is dropped once the file changed. */
+private data class Found(val result: PhoneSearchResult, val size: Long, val modifiedAt: java.time.Instant?)
+
+private data class SearchView(val found: Map<String, Found> = emptyMap(), val run: PhoneSearchRun? = null)
 
 /** The request without its "queued" message once that restore ended: its result is shown instead. */
 private fun NasRestoreRequest.shown(finished: Set<UUID>): NasRestoreRequest =
@@ -162,18 +185,34 @@ class NasGalleryViewModel(
     finishedRestores: Flow<Set<UUID>> = flowOf(emptySet()),
     /** All photos/videos in a NAS folder and its subfolders. */
     private val collectFolder: suspend (String) -> List<String> = { emptyList() },
+    /** "Search on phone" for one file of unknown presence; null when this view cannot search. */
+    private val searchPhone: (suspend (NasMedia, (SearchProgress) -> Unit) -> PhoneSearchResult)? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     private val selection = MutableStateFlow(Selection())
     private val restore = MutableStateFlow(NasRestoreRequest())
-    private val restoreView = combine(restore, presence, restoring, finishedRestores) { r, p, q, done -> RestoreView(r.shown(done), p, q) }
+    private val search = MutableStateFlow(SearchView())
+    private var searchJob: Job? = null
+    private var searchIds = 0L
+
+    /** Counts the phone scans seen; a search result from before the last one is not shown. */
+    @Volatile
+    private var presenceEpoch = 0L
+    private val restoreView = combine(restore, presence, restoring, finishedRestores, search) { r, p, q, done, s ->
+        RestoreView(r.shown(done), p, q, s)
+    }
     val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection, restoreView) { s, h, descending, picked, r ->
         s.without(h).sortedFolders(descending).let { shown ->
+            val entries = shown.media.associateBy { it.path }
             shown.copy(
-                selection = picked.within(shown.media.mapTo(HashSet()) { it.path }),
+                selection = picked.within(entries.keys),
                 restore = r.request,
                 presence = r.presence,
                 restoring = r.restoring,
+                searched = r.search.found.filter { (path, f) ->
+                    entries[path]?.entry?.let { it.size == f.size && it.modifiedAt == f.modifiedAt } == true
+                }.mapValues { it.value.result },
+                search = r.search.run,
             )
         }
     }
@@ -184,8 +223,53 @@ class NasGalleryViewModel(
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
         viewModelScope.launch { deleted.collect { path -> _state.update { it.without(setOf(path)) } } }
+        // A new phone scan (MediaStore changed, app started again, access may have changed) makes search results old.
+        viewModelScope.launch {
+            presence.collect {
+                presenceEpoch++
+                search.update { it.copy(found = emptyMap()) }
+            }
+        }
         reload()
     }
+
+    /**
+     * Searches the phone for the shown file at [path] whose presence is unknown; see [PhoneSearch]. One search runs at a
+     * time: a new one ends the old one. The result is kept for the file as shown until the next phone scan.
+     */
+    fun searchOnPhone(path: String) {
+        val searchPhone = searchPhone ?: return
+        val s = state.value
+        val media = s.media.firstOrNull { it.path == path } ?: return
+        if (path in s.restoring || s.presenceOf(path) != PhonePresence.UNKNOWN) return
+        searchJob?.cancel()
+        val id = ++searchIds
+        val epoch = presenceEpoch
+        search.update { it.copy(run = PhoneSearchRun(path, id = id)) }
+        searchJob = viewModelScope.launch {
+            try {
+                val result = searchPhone(media) { p ->
+                    search.update { v -> v.run?.takeIf { it.id == id }?.let { v.copy(run = it.copy(progress = p)) } ?: v }
+                }
+                val shown = if (presenceEpoch == epoch) result else PhoneSearchResult(PhonePresence.UNKNOWN, PresenceReason.PHONE_CHANGED)
+                search.update { v ->
+                    if (v.run?.id != id) v else SearchView(v.found + (path to Found(shown, media.entry.size, media.entry.modifiedAt)), run = null)
+                }
+            } finally {
+                search.update { v -> if (v.run?.id == id) v.copy(run = null) else v }
+            }
+        }
+    }
+
+    /** Ends the running search, e.g. when the viewer closes or shows another file; nothing of it is shown. */
+    fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        search.update { it.copy(run = null) }
+    }
+
+    /** Whether this view can search the phone for files of unknown presence. */
+    val canSearchPhone: Boolean get() = searchPhone != null
 
     /** Switches between the continuous list and browsing per folder; the choice is remembered. */
     fun showContinuous(continuous: Boolean) {

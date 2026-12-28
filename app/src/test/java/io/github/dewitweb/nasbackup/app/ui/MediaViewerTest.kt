@@ -21,6 +21,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
 import io.github.dewitweb.nasbackup.app.gallery.NasVideo
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.gallery.PhoneSearchRun
+import io.github.dewitweb.nasbackup.app.gallery.PresenceInfo
+import io.github.dewitweb.nasbackup.app.gallery.PresenceReason
+import io.github.dewitweb.nasbackup.app.gallery.SearchProgress
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.dewitweb.nasbackup.app.gallery.VideoSource
 import io.github.dewitweb.nasbackup.app.gallery.ViewerItem
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
@@ -202,5 +210,47 @@ class MediaViewerTest {
         compose.setContent { MediaViewer(ViewerRequest(items, startIndex = 1), onClose = {}, onShare = { shared += it.id }) }
         compose.onNodeWithTag("viewerShare:id2").performClick()
         assertEquals(listOf("id2"), shared)
+    }
+
+    @Test
+    fun search_on_phone_is_offered_only_for_unknown_presence_and_ends_on_page_change() {
+        val presence = mapOf(
+            "id1" to PresenceInfo(PhonePresence.UNKNOWN, PresenceReason.SCAN),
+            "id2" to PresenceInfo(PhonePresence.ABSENT, PresenceReason.NOT_FOUND),
+        )
+        val searched = mutableListOf<String>()
+        var cancelled = 0
+        var run by mutableStateOf<PhoneSearchRun?>(null)
+        compose.setContent {
+            MediaViewer(
+                ViewerRequest(items, startIndex = 0),
+                onClose = {},
+                presenceOf = { presence[it.id] ?: PresenceInfo(PhonePresence.PRESENT, PresenceReason.FOUND) },
+                search = run,
+                onSearchOnPhone = { searched += it.id },
+                onCancelSearch = { cancelled++ },
+            )
+        }
+        compose.onNodeWithTag("viewerSearch:id1").performClick()
+        assertEquals(listOf("id1"), searched)
+
+        run = PhoneSearchRun("id1", SearchProgress(1_000, 2_000))
+        // The page is one clickable that merges its texts; the progress text is its own node only in the unmerged tree.
+        compose.onNodeWithTag("viewerSearchProgress:id1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("viewerSearchCancel:id1").performClick()
+        assertEquals(1, cancelled)
+        run = null
+
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithText("Niet gevonden in de galerij van de telefoon").assertIsDisplayed()
+        compose.onNodeWithTag("viewerSearch:id2").assertDoesNotExist()
+        assertEquals(2, cancelled)
+    }
+
+    @Test
+    fun the_phone_viewer_shows_no_presence() {
+        compose.setContent { MediaViewer(ViewerRequest(items, startIndex = 0), onClose = {}) }
+        compose.onNodeWithTag("viewerPresence:id1").assertDoesNotExist()
+        compose.onNodeWithTag("viewerSearch:id1").assertDoesNotExist()
     }
 }

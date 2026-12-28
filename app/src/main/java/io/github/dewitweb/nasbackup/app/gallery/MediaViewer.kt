@@ -35,10 +35,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +59,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.Formatter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -113,6 +117,13 @@ fun MediaViewer(
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     videoPlayer: VideoPlayerContent = { _, _ -> },
     onShare: (ViewerItem) -> Unit = {},
+    /** Phone presence of an item with its reason; null (the default) shows no presence, as for phone items. */
+    presenceOf: ((ViewerItem) -> PresenceInfo?)? = null,
+    /** The "Search on phone" that runs now, if any. */
+    search: PhoneSearchRun? = null,
+    onSearchOnPhone: (ViewerItem) -> Unit = {},
+    /** Ends the running search; called when another page is shown and when the viewer closes. */
+    onCancelSearch: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
@@ -125,7 +136,15 @@ fun MediaViewer(
     val scope = rememberCoroutineScope()
     val lockedText = stringResource(R.string.gallery_locked)
     var playing by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(pager.currentPage) { playing = null }
+    val cancelSearch by rememberUpdatedState(onCancelSearch)
+    var shownPage by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pager.currentPage) {
+        playing = null
+        // A search is for the item shown when it started.
+        if (shownPage != null && shownPage != pager.currentPage) cancelSearch()
+        shownPage = pager.currentPage
+    }
+    DisposableEffect(Unit) { onDispose { cancelSearch() } }
     // Leaving the app (Home, screen lock) stops the video and releases its NAS connection.
     LifecycleStartEffect(Unit) { onStopOrDispose { playing = null } }
     val showLocked: () -> Unit = {
@@ -168,7 +187,13 @@ fun MediaViewer(
                             tint = Color.White,
                         )
                     }
-                    InfoHeader(item, lookupTakenAt, isLocked, onShare = { onShare(item) })
+                    InfoHeader(
+                        item, lookupTakenAt, isLocked, onShare = { onShare(item) },
+                        presence = presenceOf?.invoke(item),
+                        searching = search?.takeIf { it.path == item.id },
+                        onSearch = { onSearchOnPhone(item) },
+                        onCancelSearch = onCancelSearch,
+                    )
                 }
                 ActionBar(
                     id = item.id,
@@ -245,7 +270,16 @@ private val DELETE_RED = Color(0xFFC62828)
 private val LOCK_GREEN = Color(0xFF2E7D32)
 
 @Composable
-private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?, locked: Boolean, onShare: () -> Unit) {
+private fun InfoHeader(
+    item: ViewerItem,
+    lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?,
+    locked: Boolean,
+    onShare: () -> Unit,
+    presence: PresenceInfo? = null,
+    searching: PhoneSearchRun? = null,
+    onSearch: () -> Unit = {},
+    onCancelSearch: () -> Unit = {},
+) {
     val takenAt by produceState(item.takenAt, item.id) {
         if (value == null) value = runCatching { lookupTakenAt(item) }.getOrNull()
     }
@@ -262,9 +296,55 @@ private fun InfoHeader(item: ViewerItem, lookupTakenAt: suspend (ViewerItem) -> 
                 if (locked) LockBadge()
             }
             date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+            if (presence != null) PresenceLine(item.id, presence, searching, onSearch, onCancelSearch)
         }
         IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {
             Icon(Icons.Default.Share, stringResource(R.string.gallery_share), tint = Color.White)
+        }
+    }
+}
+
+/** Whether the phone has the item and why; for an unknown presence, a button to search the phone for it. */
+@Composable
+private fun PresenceLine(id: String, presence: PresenceInfo, searching: PhoneSearchRun?, onSearch: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    Row(
+        Modifier.testTag("viewerPresence:$id"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PhonePresenceBadge(presence)
+        if (searching != null) {
+            val progress = searching.progress
+            Text(
+                if (progress == null) {
+                    stringResource(R.string.presence_search_started)
+                } else {
+                    stringResource(
+                        R.string.presence_searching,
+                        Formatter.formatShortFileSize(context, progress.doneBytes),
+                        Formatter.formatShortFileSize(context, progress.totalBytes),
+                    )
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f, fill = false).testTag("viewerSearchProgress:$id"),
+            )
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("viewerSearchCancel:$id")) {
+                Text(stringResource(R.string.cancel))
+            }
+        } else {
+            Text(
+                stringResource(presenceText(presence)),
+                color = Color.White,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (presence.presence == PhonePresence.UNKNOWN) {
+                TextButton(onClick = onSearch, modifier = Modifier.testTag("viewerSearch:$id")) {
+                    Text(stringResource(R.string.presence_search))
+                }
+            }
         }
     }
 }

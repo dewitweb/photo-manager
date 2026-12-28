@@ -143,6 +143,13 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
    - **Only missing** (appears if some files are definitely missing): download only the definitely missing files, skip unknown and already present.
 6. The app starts the restore in the background, skipping files already on the phone or already queued for restore. While restoring, the app shows progress on the NAS tab. When complete, a notification shows the final count: "Restored: N. Already on phone: N. Failed: N."
 
+### Find out whether a file with a question mark is on the phone
+A question mark means the app cannot prove whether the phone has the file, for example because this app did not back it up.
+1. Open the **NAS** tab and tap the photo or video to open it full-screen. The status and its reason show under the file name.
+2. Tap **Search on phone**. The app checks the whole phone gallery and compares the content of phone files of the same size with the NAS file. The progress shows the bytes compared. Tap **Cancel**, close the viewer or swipe to another file to stop.
+3. The result replaces the question mark in the viewer and on the tile: **Found on the phone**, **Not found in phone gallery**, or **Unknown** with the reason (for example no access, memory card not available, or the file changed during the search). Fix the reason and try again.
+4. The search does not delete, restore or upload anything. Results stay until the next phone scan.
+
 ## Database backup
 
 ### Enable or disable

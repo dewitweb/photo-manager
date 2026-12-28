@@ -113,6 +113,21 @@ class MediaStoreScannerTest {
     }
 
     @Test
+    fun `a known file on a removed memory card means storage the scan could not see`() {
+        fun file(id: Int, volume: String) = BackupFileEntity("media:$id", "media", "content://media/$volume/file/$id", "a.jpg", "a.jpg", 1, 1, 1)
+        val mounted = setOf("external_primary")
+        val onCard = file(1, "1234-abcd")
+
+        // The card is gone (Android may not list it) and the scan is empty: nothing can be proven absent.
+        assertEquals(true, MediaStoreScanner.onUnseenStorage(listOf(onCard), emptySet(), mounted))
+        assertEquals(true, MediaStoreScanner.onUnseenStorage(listOf(file(2, "external")), emptySet(), mounted))
+        assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(onCard), emptySet(), mounted + "1234-abcd"))
+        assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(onCard), setOf("media:1"), mounted))
+        assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(file(3, "external_primary")), emptySet(), mounted))
+        assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(onCard.copy(key = "imported:1", uri = "")), emptySet(), mounted))
+    }
+
+    @Test
     fun `skips rows without a name`() {
         provider.rows = listOf(row(1, null, 1, 1, null, null), row(2, "b.jpg", 1, 1, null, null))
         assertEquals(listOf("media:2"), MediaStoreScanner(resolver).scan(includeVideos = true).map { it.key })

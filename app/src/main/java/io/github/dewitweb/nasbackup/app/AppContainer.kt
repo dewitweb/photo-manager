@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app
 
 import android.Manifest
+import android.database.SQLException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,10 @@ import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
+import io.github.dewitweb.nasbackup.app.gallery.FoundMatch
+import io.github.dewitweb.nasbackup.app.gallery.PhoneAccess
+import io.github.dewitweb.nasbackup.app.gallery.PhoneSearch
+import io.github.dewitweb.nasbackup.app.gallery.SaveResult
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
@@ -96,6 +101,7 @@ import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
+import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
 import io.github.dewitweb.nasbackup.app.source.FolderScanner
 import io.github.dewitweb.nasbackup.app.source.MediaStoreChanges
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
@@ -416,6 +422,69 @@ class AppContainer(private val context: Context) {
     /** Phone presence of NAS files after the last phone scan, for the NAS tab; null when that scan failed (all unknown). */
     val phonePresence = MutableStateFlow<PhonePresenceIndex?>(null)
 
+    /** Counts the phone scans applied by [scanPhone]; changed under [mediaScanLock]. */
+    @Volatile
+    private var scanEpoch = 0L
+
+    private val phoneMedia by lazy { AndroidPhoneMedia(context) }
+
+    /** "Search on phone" in the NAS viewer, over its own NAS connection; see [PhoneSearch]. */
+    val phoneSearch: PhoneSearch by lazy {
+        PhoneSearch(
+            access = {
+                PhoneAccess(
+                    canReadImages = canReadImages(),
+                    canReadVideos = canReadVideos(),
+                    includeVideos = settings.current().includeVideos,
+                    canReadOriginals = granted(Manifest.permission.ACCESS_MEDIA_LOCATION),
+                    storageMounted = AndroidPhoneMedia.storageMounted(context),
+                )
+            },
+            phone = phoneMedia,
+            connect = ::connectNas,
+            scanEpoch = { scanEpoch },
+            save = ::saveFound,
+            unseenStorage = { seen ->
+                withContext(Dispatchers.IO) {
+                    try {
+                        MediaStoreScanner.onUnseenStorage(
+                            database.files().bySource(MediaStoreScanner.SOURCE),
+                            seen,
+                            MediaStore.getExternalVolumeNames(context),
+                        )
+                    } catch (e: SQLException) {
+                        Log.w(MISSING_TAG, "Phone records not read: ${e.javaClass.simpleName}")
+                        true
+                    }
+                }
+            },
+        )
+    }
+
+    /**
+     * Saves a match found by "Search on phone" (compare-and-set under [mediaScanLock]): CHANGED when a scan, MediaStore or
+     * the file changed since it was hashed; NOT_SAVED while other work runs or when the record is not free.
+     */
+    private suspend fun saveFound(found: FoundMatch): SaveResult = withContext(Dispatchers.IO) {
+        mediaScanLock.withLock {
+            val unchanged = try {
+                scanEpoch == found.scanEpoch && phoneMedia.epoch() == found.phoneEpoch && phoneMedia.current(found.file) == found.file
+            } catch (_: SecurityException) {
+                false
+            }
+            when {
+                !unchanged -> SaveResult.CHANGED
+                operations.busy -> SaveResult.NOT_SAVED
+                else -> try {
+                    if (database.files().saveFound(found.file, found.sha256, found.remotePath)) SaveResult.SAVED else SaveResult.NOT_SAVED
+                } catch (e: SQLException) {
+                    Log.w(MISSING_TAG, "Search result not saved: ${e.javaClass.simpleName}")
+                    SaveResult.NOT_SAVED
+                }
+            }
+        }
+    }
+
     /**
      * Scans the phone media and applies the scan (missing files, moved files) and updates [phonePresence].
      * Returns the keys found, or null when the scan failed; then nothing changes and the presence is unknown.
@@ -428,6 +497,7 @@ class AppContainer(private val context: Context) {
                 val keys = scanned.mapTo(HashSet()) { it.key }
                 val covers = mediaScope(current.includeVideos)
                 dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
+                scanEpoch++
                 val open = openLocal()
                 onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
                 updatePresence(keys, current.includeVideos)
@@ -545,6 +615,7 @@ class AppContainer(private val context: Context) {
         restoring = restoringPaths,
         finishedRestores = finishedRestores,
         collectFolder = ::collectFolder,
+        searchPhone = phoneSearch::search,
     )
 
     /**

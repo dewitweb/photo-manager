@@ -7,8 +7,10 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
@@ -21,11 +23,11 @@ import java.io.IOException
  */
 class MediaStoreScanner(private val resolver: ContentResolver) {
     /** Throws [IOException] when MediaStore gives no answer: an empty list always means the scanned types have no files. */
-    fun scan(includeVideos: Boolean): List<ScannedFile> {
-        val types = buildList {
-            add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE)
-            if (includeVideos) add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
-        }
+    fun scan(includeVideos: Boolean): List<ScannedFile> = scanCounted(includeVideos).first
+
+    /** Like [scan], and how many rows could not be read (left out). */
+    fun scanCounted(includeVideos: Boolean): Pair<List<ScannedFile>, Int> {
+        val types = types(includeVideos)
         val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${types.joinToString { "?" }}) AND " +
             "${MediaStore.MediaColumns.IS_PENDING} = 0"
         val cursor = resolver.query(
@@ -35,17 +37,34 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             types.map(Int::toString).toTypedArray(),
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
         ) ?: throw IOException("MediaStore query failed")
-        return cursor.use(::readAll)
+        var skipped = 0
+        return cursor.use { readAll(it) { skipped++ } } to skipped
+    }
+
+    /** How many photos (and videos) are still being written; null when MediaStore gives no answer. */
+    fun pendingCount(includeVideos: Boolean): Int? {
+        val types = types(includeVideos)
+        val args = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${types.joinToString { "?" }})")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, types.map(Int::toString).toTypedArray())
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_ONLY)
+        }
+        return resolver.query(COLLECTION, arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { it.count }
     }
 
     /** The finished item [id] exactly as [scan] reports it, or null when it is pending, trashed or gone. */
     fun scanOne(id: Long): ScannedFile? {
         val selection = "${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
         val cursor = resolver.query(COLLECTION, PROJECTION, selection, arrayOf(id.toString()), null) ?: return null
-        return cursor.use(::readAll).firstOrNull()
+        return cursor.use { readAll(it) }.firstOrNull()
     }
 
-    private fun readAll(cursor: Cursor): List<ScannedFile> {
+    private fun types(includeVideos: Boolean) = buildList {
+        add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE)
+        if (includeVideos) add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+    }
+
+    private fun readAll(cursor: Cursor, onSkipped: () -> Unit = {}): List<ScannedFile> {
         val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
         val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
         val size = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -56,7 +75,11 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
         val files = ArrayList<ScannedFile>(cursor.count)
         while (cursor.moveToNext()) {
             val mediaId = cursor.getLong(id)
-            val displayName = cursor.getString(name) ?: continue
+            val displayName = cursor.getString(name)
+            if (displayName == null) {
+                onSkipped()
+                continue
+            }
             val modifiedMillis = cursor.getLong(modified) * 1000
             val takenMillis = if (cursor.isNull(taken)) 0 else cursor.getLong(taken)
             val folder = cursor.getString(relative).orEmpty().trim('/')
@@ -105,6 +128,16 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             val volume = VOLUME.find(file.uri)?.groupValues?.get(1)
             readable(canReadImages, canReadVideos, includeVideos)(file) &&
                 volume != null && volume != MediaStore.VOLUME_EXTERNAL && volume in mountedVolumes
+        }
+
+        /**
+         * Whether a known phone file that a scan did not find ([seen] keys) may be on storage the scan could not see: its
+         * volume is not mounted now (e.g. a removed memory card, even when Android no longer lists it) or is not recorded.
+         * Imported records have no phone volume and are left out.
+         */
+        fun onUnseenStorage(known: List<BackupFileEntity>, seen: Set<String>, mountedVolumes: Set<String>): Boolean {
+            val onMounted = scope(canReadImages = true, canReadVideos = true, includeVideos = true, mountedVolumes = mountedVolumes)
+            return known.any { it.source == SOURCE && !it.key.startsWith(IMPORTED_PREFIX) && it.key !in seen && !onMounted(it) }
         }
 
         /** Whether a successful [scan] sees all files of this kind: full access to the kind and the kind is scanned. */
