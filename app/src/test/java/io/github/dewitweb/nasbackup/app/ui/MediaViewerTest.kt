@@ -20,6 +20,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.MediaViewer
+import io.github.dewitweb.nasbackup.app.gallery.NasPresence
 import io.github.dewitweb.nasbackup.app.gallery.NasVideo
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhoneSearchRun
@@ -248,9 +249,39 @@ class MediaViewerTest {
     }
 
     @Test
-    fun the_phone_viewer_shows_no_presence() {
+    fun a_viewer_without_presence_input_shows_no_presence() {
         compose.setContent { MediaViewer(ViewerRequest(items, startIndex = 0), onClose = {}) }
         compose.onNodeWithTag("viewerPresence:id1").assertDoesNotExist()
+        compose.onNodeWithTag("viewerNasPresence:id1").assertDoesNotExist()
         compose.onNodeWithTag("viewerSearch:id1").assertDoesNotExist()
+    }
+
+    @Test
+    fun phone_viewer_shows_live_nas_presence_for_the_current_page_without_phone_search() {
+        var statuses by mutableStateOf(mapOf("id1" to NasPresence.PRESENT, "id2" to NasPresence.ABSENT))
+        compose.setContent {
+            MediaViewer(ViewerRequest(items, startIndex = 0), onClose = {}, nasPresenceOf = { statuses[it.id] ?: NasPresence.UNKNOWN })
+        }
+        compose.onNodeWithText("Staat op de NAS").assertIsDisplayed()
+        compose.onNodeWithTag("viewerSearch:id1").assertDoesNotExist()
+
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithText("Niet op de NAS").assertIsDisplayed()
+        compose.onNodeWithTag("viewerSearch:id2").assertDoesNotExist()
+
+        compose.runOnUiThread { statuses = statuses + ("id2" to NasPresence.UNKNOWN) }
+        compose.onNodeWithText("Onbekend of dit op de NAS staat").assertIsDisplayed()
+        compose.onNodeWithTag("viewerSearch:id2").assertDoesNotExist()
+    }
+
+    @Test
+    fun group_viewer_does_not_show_nas_presence() {
+        compose.setContent {
+            MediaViewer(
+                ViewerRequest(items, 0), onClose = {}, nasPresenceOf = { NasPresence.PRESENT },
+                groupActions = {},
+            )
+        }
+        compose.onNodeWithTag("viewerNasPresence:id1").assertDoesNotExist()
     }
 }

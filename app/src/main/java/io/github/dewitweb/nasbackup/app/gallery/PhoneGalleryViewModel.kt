@@ -57,6 +57,9 @@ data class PhoneItem(
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
+/** NAS presence from the last known backup or verification status, not a live NAS check. */
+enum class NasPresence { PRESENT, ABSENT, UNKNOWN }
+
 /** Where a grouped delete of the Phone-tab selection waits for the user. */
 sealed interface PhoneDeleteStep {
     /** "Altijd vragen": one question for the whole group. */
@@ -94,6 +97,12 @@ data class PhoneGalleryState(
 ) {
     /** All items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
+
+    fun nasPresenceOf(key: String): NasPresence = when (items.firstOrNull { it.key == key }?.status) {
+        BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
+        BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
+        BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
+    }
 
     val lockedKeys: Set<String> get() = items.filter { it.locked }.mapTo(HashSet()) { it.key }
 

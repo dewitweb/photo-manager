@@ -121,6 +121,29 @@ class PhoneGalleryViewModelTest {
     }
 
     @Test
+    fun `viewer NAS presence follows the live status of each key`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.jpg", "2026-11-04T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        val request = vm.state.value.viewerRequest(vm.state.value.items.first())
+        val key = request.items.first().id
+        val otherKey = request.items.last().id
+
+        assertEquals(NasPresence.UNKNOWN, vm.state.value.nasPresenceOf(key))
+        for (status in BackupStatus.entries) {
+            statuses.value = listOf(KeyStatus(key, status), KeyStatus(otherKey, BackupStatus.DONE))
+            val expected = when (status) {
+                BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
+                BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
+                BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED -> NasPresence.UNKNOWN
+            }
+            assertEquals(expected, vm.state.value.nasPresenceOf(key))
+            assertEquals(NasPresence.PRESENT, vm.state.value.nasPresenceOf(otherKey))
+        }
+        assertEquals(NasPresence.UNKNOWN, vm.state.value.nasPresenceOf("missing"))
+    }
+
+    @Test
     fun `a month boundary uses the phone's time zone`() = runTest {
         files = listOf(file(1, "a.jpg", "2026-11-30T23:30:00Z"))
         val vm = vm()

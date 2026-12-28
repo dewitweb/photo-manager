@@ -330,6 +330,9 @@
     <string name="restore_waiting">Tap to continue restoring.</string>
     <string name="restore_progress">Restoring in progress: %1$d of %2$d</string>
     <string name="presence_on_phone">On the phone</string>
+    <string name="presence_on_nas">On NAS</string>
+    <string name="presence_not_on_nas">Not on NAS</string>
+    <string name="presence_nas_unknown">Unknown whether this is on NAS</string>
     <string name="presence_not_on_phone">Not on the phone: deleted or in the trash</string>
     <string name="presence_unknown">Not known whether this is on the phone, for example without access, without memory card or without backup records</string>
     <string name="presence_restoring">Being restored to the phone</string>

@@ -22,14 +22,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,7 +103,12 @@ data class ViewerItem(
 )
 
 /** [lockScope] tells which locks apply: phone photos and NAS files are locked separately. */
-data class ViewerRequest(val items: List<ViewerItem>, val startIndex: Int, val lockScope: LockScope = LockScope.PHONE)
+data class ViewerRequest(
+    val items: List<ViewerItem>,
+    val startIndex: Int,
+    val lockScope: LockScope = LockScope.PHONE,
+    val showNasPresence: Boolean = false,
+)
 
 /**
  * Full-screen viewer: swipe up for the next item, down for the previous one; back closes it. Swipe left (or the red
@@ -121,8 +130,10 @@ fun MediaViewer(
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     videoPlayer: VideoPlayerContent = { _, _ -> },
     onShare: (ViewerItem) -> Unit = {},
-    /** Phone presence of an item with its reason; null (the default) shows no presence, as for phone items. */
+    /** Phone presence of a NAS item with its reason; null shows no phone presence. */
     presenceOf: ((ViewerItem) -> PresenceInfo?)? = null,
+    /** Last known NAS presence of a phone item; null shows no NAS presence. */
+    nasPresenceOf: ((ViewerItem) -> NasPresence)? = null,
     /** The "Search on phone" that runs now, if any. */
     search: PhoneSearchRun? = null,
     onSearchOnPhone: (ViewerItem) -> Unit = {},
@@ -210,6 +221,7 @@ fun MediaViewer(
                         InfoHeader(
                             item, lookupTakenAt, isLocked, onShare = if (group) null else ({ onShare(item) }),
                             presence = if (group) null else presenceOf?.invoke(item),
+                            nasPresence = if (group) null else nasPresenceOf?.invoke(item),
                             searching = search?.takeIf { it.path == item.id },
                             onSearch = { onSearchOnPhone(item) },
                             onCancelSearch = onCancelSearch,
@@ -304,6 +316,7 @@ private fun InfoHeader(
     /** Null leaves the share button out. */
     onShare: (() -> Unit)?,
     presence: PresenceInfo? = null,
+    nasPresence: NasPresence? = null,
     searching: PhoneSearchRun? = null,
     onSearch: () -> Unit = {},
     onCancelSearch: () -> Unit = {},
@@ -325,12 +338,35 @@ private fun InfoHeader(
             }
             date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
             if (presence != null) PresenceLine(item.id, presence, searching, onSearch, onCancelSearch)
+            if (nasPresence != null) NasPresenceLine(item.id, nasPresence)
         }
         if (onShare != null) {
             IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {
                 Icon(Icons.Default.Share, stringResource(R.string.gallery_share), tint = Color.White)
             }
         }
+    }
+}
+
+@Composable
+private fun NasPresenceLine(id: String, presence: NasPresence) {
+    val (icon, text) = when (presence) {
+        NasPresence.PRESENT -> Icons.Default.CloudDone to R.string.presence_on_nas
+        NasPresence.ABSENT -> Icons.Default.CloudOff to R.string.presence_not_on_nas
+        NasPresence.UNKNOWN -> Icons.Default.QuestionMark to R.string.presence_nas_unknown
+    }
+    Row(
+        Modifier.testTag("viewerNasPresence:$id"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = stringResource(text),
+            tint = Color.White,
+            modifier = Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(3.dp),
+        )
+        Text(stringResource(text), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
     }
 }
 

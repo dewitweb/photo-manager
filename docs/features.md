@@ -29,6 +29,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 
 ### Media management from the gallery
 - **NAS gallery view**: browse year/month folders on the NAS; tap to preview photos and videos.
+- **Phone viewer NAS status**: the full-screen phone viewer shows whether the item is on the NAS, not on the NAS, or unknown. This is the last known backup or verification status, not a new network check.
 - **Locking**: mark photos as locked to prevent accidental deletion.
 - **Sharing**: share one or more photos from the NAS via Android apps (temporarily fetched to phone, cached copy cleaned up at next app start if older than 1 day).
 - **Deletion**: explicitly delete photos from NAS using full-screen swipe left or red delete button (phone-copy choice offered first, then undo ~5s; locked NAS items block deletion; locked or non-MediaStore phone copies block the phone-delete option only). See [Important scope note](#important-scope-note) below.

@@ -23,6 +23,7 @@ class ViewerItemsTest {
             months = listOf(MonthGroup(YearMonth.of(2026, 12), listOf(item(1), item(2))), MonthGroup(YearMonth.of(2026, 11), listOf(item(3)))),
         )
         val request = state.viewerRequest(item(3))
+        assertTrue(request.showNasPresence)
         assertEquals(listOf("media:1", "media:2", "media:3"), request.items.map { it.id })
         assertEquals(2, request.startIndex)
         assertEquals("content://3", request.items[2].image)
@@ -37,6 +38,7 @@ class ViewerItemsTest {
         val b = NasMedia(RemoteEntry("/p/b.mp4", "b.mp4", 20, false, Instant.ofEpochMilli(6)), MediaKind.VIDEO)
         val state = NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), listOf(a, b)))
         val request = state.viewerRequest(b)
+        assertEquals(false, request.showNasPresence)
         assertEquals(1, request.startIndex)
         assertEquals(NasImage("/p/a.jpg", 10, 5), request.items[0].image)
         assertEquals(NasThumbnail("/p/b.mp4", 20, 6, MediaKind.VIDEO), request.items[1].preview)

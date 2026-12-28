@@ -131,6 +131,11 @@ fun ViewerHost(
         } else {
             null
         },
+        nasPresenceOf = if (request.showNasPresence) {
+            { item -> phoneState.nasPresenceOf(item.id) }
+        } else {
+            null
+        },
         search = nasState.search.takeIf { request.lockScope == LockScope.NAS },
         onSearchOnPhone = { item -> if (request.lockScope == LockScope.NAS) nas.searchOnPhone(item.id) },
         onCancelSearch = { if (request.lockScope == LockScope.NAS) nas.cancelSearch() },

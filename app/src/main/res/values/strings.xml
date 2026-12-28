@@ -330,6 +330,9 @@
     <string name="restore_waiting">Tik om het terugzetten verder te laten gaan.</string>
     <string name="restore_progress">Bezig met terugzetten: %1$d van %2$d</string>
     <string name="presence_on_phone">Staat op de telefoon</string>
+    <string name="presence_on_nas">Staat op de NAS</string>
+    <string name="presence_not_on_nas">Niet op de NAS</string>
+    <string name="presence_nas_unknown">Onbekend of dit op de NAS staat</string>
     <string name="presence_not_on_phone">Niet op de telefoon: verwijderd of in de prullenbak</string>
     <string name="presence_unknown">Onbekend of dit op de telefoon staat, bijvoorbeeld zonder toegang, zonder geheugenkaart of zonder back-upgegevens</string>
     <string name="presence_restoring">Wordt teruggezet naar de telefoon</string>
