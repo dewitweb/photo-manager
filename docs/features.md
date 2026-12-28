@@ -76,6 +76,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **If the NAS copy is locked or shared**: the app keeps it and shows a message explaining why. The phone copy is deleted (moved to Android trash).
 - **After the undo window** (about 5 seconds): the phone copy moves to Android's trash (recoverable from there). NAS deletions are permanent.
 - **Swipe right**: locks a photo in the full-screen viewer (see [how-to.md: Lock or unlock media](how-to.md#lock-or-unlock-media) for unlock).
+- **Delete a selection**: in the Phone tab, select photos/videos (long-press, **Select**, tap more) and tap the trash button in the selection bar. The same swipe setting applies to every item. With "ask" the app asks once for the whole selection and shows the counts per answer. Locked items, and items not yet safely on NAS in the "only if on NAS" mode, are left out and counted. One notice with one **Undo** (about 5 seconds) covers the whole selection. Android may ask for confirmation in parts (at most 2000 items per request). A NAS copy is deleted only when every phone file that uses it is confirmed in Android's trash; otherwise it is kept. If not everything went as announced (declined, unknown, app update started, or not recorded in the app), one notice gives the counts; select the rest again to retry. Only one selection delete runs at a time.
 
 ### Language and consent
 - **Language choice**: Settings main screen. Choose Dutch (Nederlands) or English. Takes effect immediately; default is Dutch.

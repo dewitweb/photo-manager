@@ -183,4 +183,24 @@ class PhoneTrashTest {
         val image = "content://media/external/images/media/42"
         assertEquals(image, TrashUris.forTrash(image, MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE))
     }
+
+    @Test
+    fun `a request built ahead is shown only when its step runs`() = runTest {
+        var created = 0
+        val counted = PhoneTrash(context, timeoutMillis = 1_000) {
+            created++
+            PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE).intentSender
+        }
+        val ask = counted.request(listOf("content://media/1"))
+        assertEquals(1, created)
+        runCurrent()
+        assertNull(withTimeoutOrNull(1) { counted.requests.first() })
+
+        val answer = async { ask() }
+        runCurrent()
+        val request = counted.requests.first()
+        assertTrue(counted.launching(request))
+        counted.onResult(request.id, true)
+        assertTrue(answer.await())
+    }
 }

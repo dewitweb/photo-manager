@@ -3,7 +3,10 @@
 
 package io.github.dewitweb.nasbackup.app.delete
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -13,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.github.dewitweb.nasbackup.app.R
@@ -130,7 +134,7 @@ class DeletionControllerTest {
         val notices = mutableListOf<BatchNotice>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.batchNotices.toList(notices) }
 
-        val ticket = controller.scheduleBatch(batch)
+        val ticket = controller.scheduleBatch(batch)!!
         assertEquals(setOf("media:1", "/photo/a.jpg", "media:2"), controller.hidden.value)
         assertEquals(listOf<BatchNotice>(BatchNotice.Scheduled(ticket, batch)), notices)
         advanceTimeBy(4_000)
@@ -144,5 +148,80 @@ class DeletionControllerTest {
         advanceTimeBy(5_001)
         assertEquals(1, runs)
         assertEquals(emptySet<String>(), controller.hidden.value)
+    }
+
+    @Test
+    fun `a grouped delete holds back updates only during its undo time, not while it runs or Android asks`() = runTest {
+        val asking = CompletableDeferred<BatchReport>()
+        val controller = DeletionController(backgroundScope, { ran += it; outcome }, undoMillis = 5_000, executeBatch = {
+            asking.await()
+        })
+        assertFalse(controller.reserved)
+        controller.scheduleBatch(BatchPlan(listOf(plan)))
+        assertTrue(controller.reserved)
+        advanceTimeBy(5_001)
+        assertFalse(controller.reserved)
+        assertEquals(setOf("media:1", "/photo/a.jpg"), controller.hidden.value)
+        asking.complete(BatchReport(emptyList(), emptyList()))
+        runCurrent()
+        assertEquals(emptySet<String>(), controller.hidden.value)
+    }
+
+    @Test
+    fun `a single delete holds back updates until it finished`() = runTest {
+        val running = CompletableDeferred<DeleteOutcome>()
+        val controller = DeletionController(backgroundScope, { running.await() }, undoMillis = 5_000)
+        controller.schedule(plan)
+        advanceTimeBy(5_001)
+        assertTrue(controller.reserved)
+        running.complete(outcome)
+        runCurrent()
+        assertFalse(controller.reserved)
+    }
+
+    @Test
+    fun `a second grouped delete is refused while one runs and a stale undo does not touch it`() = runTest {
+        val other = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:2", "content://media/2")))))
+        val gate = CompletableDeferred<BatchReport>()
+        val controller = DeletionController(backgroundScope, { ran += it; outcome }, undoMillis = 5_000, executeBatch = {
+            gate.await()
+        })
+        val first = controller.scheduleBatch(BatchPlan(listOf(plan)))!!
+        assertNull(controller.scheduleBatch(other))
+        advanceTimeBy(5_001)
+        assertNull(controller.scheduleBatch(other))
+        gate.complete(BatchReport(emptyList(), emptyList()))
+        runCurrent()
+
+        val second = controller.scheduleBatch(other)!!
+        assertFalse(controller.undo(first))
+        assertEquals(setOf("media:2"), controller.hidden.value)
+        assertTrue(controller.undo(second))
+        assertEquals(emptySet<String>(), controller.hidden.value)
+    }
+
+    @Test
+    fun `a grouped delete that fails or is cancelled shows its items again`() = runTest {
+        val notices = mutableListOf<BatchNotice>()
+        val failing = DeletionController(backgroundScope, { ran += it; outcome }, undoMillis = 5_000, executeBatch = {
+            throw IllegalStateException("broken")
+        })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { failing.batchNotices.toList(notices) }
+        failing.scheduleBatch(BatchPlan(listOf(plan)))
+        advanceTimeBy(5_001)
+        assertEquals(emptySet<String>(), failing.hidden.value)
+        val report = (notices.last() as BatchNotice.Finished).report
+        assertEquals(PhoneFate.UNCONFIRMED, report.phone.single().fate)
+
+        val scope = TestScope(testScheduler)
+        val cancelled = DeletionController(scope, { ran += it; outcome }, undoMillis = 5_000, executeBatch = {
+            awaitCancellation()
+        })
+        cancelled.scheduleBatch(BatchPlan(listOf(plan)))
+        advanceTimeBy(5_001)
+        assertEquals(setOf("media:1", "/photo/a.jpg"), cancelled.hidden.value)
+        scope.cancel()
+        runCurrent()
+        assertEquals(emptySet<String>(), cancelled.hidden.value)
     }
 }

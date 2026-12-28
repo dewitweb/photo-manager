@@ -67,6 +67,76 @@
     <string name="delete_ask_reason_locked">vergrendeld</string>
     <string name="delete_ask_reason_shared">een andere foto op de telefoon gebruikt hetzelfde bestand</string>
     <string name="delete_ask_reason_not_configured">geen NAS ingesteld</string>
+    <plurals name="delete_batch_title">
+        <item quantity="one">%1$d item verwijderen</item>
+        <item quantity="other">%1$d items verwijderen</item>
+    </plurals>
+    <string name="delete_batch_ask">Waar wil je deze items verwijderen?</string>
+    <plurals name="delete_batch_phone">
+        <item quantity="one">%1$d van de telefoon</item>
+        <item quantity="other">%1$d van de telefoon</item>
+    </plurals>
+    <plurals name="delete_batch_nas">
+        <item quantity="one">%1$d bestand van de NAS</item>
+        <item quantity="other">%1$d bestanden van de NAS</item>
+    </plurals>
+    <plurals name="delete_batch_kept">
+        <item quantity="one">NAS-kopie blijft bij %1$d: %2$s</item>
+        <item quantity="other">NAS-kopie blijft bij %1$d: %2$s</item>
+    </plurals>
+    <plurals name="delete_batch_skipped_locked">
+        <item quantity="one">%1$d vergrendeld, niet verwijderd.</item>
+        <item quantity="other">%1$d vergrendeld, niet verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_skipped_not_on_nas">
+        <item quantity="one">%1$d nog niet veilig op de NAS, niet verwijderd.</item>
+        <item quantity="other">%1$d nog niet veilig op de NAS, niet verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_phone">
+        <item quantity="one">%1$d van de telefoon verwijderd.</item>
+        <item quantity="other">%1$d van de telefoon verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_nas">
+        <item quantity="one">%1$d bestand definitief van de NAS verwijderd.</item>
+        <item quantity="other">%1$d bestanden definitief van de NAS verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_kept">
+        <item quantity="one">%1$d NAS-kopie blijft bewaard.</item>
+        <item quantity="other">%1$d NAS-kopieën blijven bewaard.</item>
+    </plurals>
+    <string name="delete_batch_nothing">Er is niets verwijderd.</string>
+    <string name="delete_batch_busy">Er loopt al een verwijdering van een selectie. Probeer het daarna opnieuw.</string>
+    <string name="delete_batch_failed">Verwijderen mislukt. Er is niets verwijderd.</string>
+    <plurals name="delete_batch_done_trashed">
+        <item quantity="one">%1$d staat in de prullenbak van de telefoon.</item>
+        <item quantity="other">%1$d staan in de prullenbak van de telefoon.</item>
+    </plurals>
+    <plurals name="delete_batch_done_not_deleted">
+        <item quantity="one">%1$d is niet verwijderd en staat nog op de telefoon.</item>
+        <item quantity="other">%1$d zijn niet verwijderd en staan nog op de telefoon.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unknown">
+        <item quantity="one">Van %1$d is niet bekend of het in de prullenbak staat; kijk in de prullenbak van Android.</item>
+        <item quantity="other">Van %1$d is niet bekend of ze in de prullenbak staan; kijk in de prullenbak van Android.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas">
+        <item quantity="one">%1$d bestand van de NAS verwijderd.</item>
+        <item quantity="other">%1$d bestanden van de NAS verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_kept">
+        <item quantity="one">%1$d bestand op de NAS bewaard.</item>
+        <item quantity="other">%1$d bestanden op de NAS bewaard.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_unknown">
+        <item quantity="one">Van %1$d bestand op de NAS is niet bekend of het verwijderd is.</item>
+        <item quantity="other">Van %1$d bestanden op de NAS is niet bekend of ze verwijderd zijn.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unrecorded">
+        <item quantity="one">%1$d verwijdering is niet in de app vastgelegd; de volgende controle werkt dit bij.</item>
+        <item quantity="other">%1$d verwijderingen zijn niet in de app vastgelegd; de volgende controle werkt dit bij.</item>
+    </plurals>
+    <string name="delete_batch_retry">Selecteer ze opnieuw om het nog eens te proberen.</string>
+    <string name="delete_batch_retry_after_update">Er wordt een app-update geïnstalleerd; probeer de rest na de update opnieuw.</string>
     <string name="manage_media_title">Media beheren</string>
     <string name="manage_media">Met de toegang \'Media beheren\' verplaatst de app foto\'s zonder extra vraag naar de prullenbak van Android (daar blijven ze 30 dagen). Zonder die toegang vraagt Android bij elke verwijdering om bevestiging.</string>
     <string name="manage_media_open_settings">Toegang geven</string>

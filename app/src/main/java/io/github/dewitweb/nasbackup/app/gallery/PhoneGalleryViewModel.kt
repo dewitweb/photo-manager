@@ -8,16 +8,24 @@ import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.KeyStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.delete.BatchDecision
+import io.github.dewitweb.nasbackup.app.delete.BatchPlan
+import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
+import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -48,6 +56,24 @@ data class PhoneItem(
 )
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
+
+/** Where a grouped delete of the Phone-tab selection waits for the user. */
+sealed interface PhoneDeleteStep {
+    /** "Altijd vragen": one question for the whole group. */
+    data class Ask(val targets: List<PhoneTarget>, val question: BatchDecision.NeedsChoice) : PhoneDeleteStep
+
+    /** "Media beheren" is asked about first, as before a swipe delete. */
+    data class ManageMedia(val plan: BatchPlan) : PhoneDeleteStep
+
+    /** Every selected item is left out (e.g. locked); [summary] tells why. */
+    data class NothingToDelete(val summary: BatchSummary) : PhoneDeleteStep
+
+    /** Another grouped delete is still scheduled or running; nothing was scheduled. */
+    data object Busy : PhoneDeleteStep
+
+    /** The facts could not be read; nothing was scheduled. */
+    data object Failed : PhoneDeleteStep
+}
 
 /** An app folder on the phone (Camera, WhatsApp, …) with its items, newest first. */
 data class PhoneFolder(val name: String, val items: List<PhoneItem>)
@@ -107,6 +133,14 @@ class PhoneGalleryViewModel(
     trashed: Flow<Set<String>> = emptyFlow(),
     /** Emits when the phone's media changed, e.g. after a restore; only collected while the gallery is shown. */
     private val changes: Flow<Unit> = emptyFlow(),
+    /** Decides a grouped delete of the selection, with the same rules as a swipe ([io.github.dewitweb.nasbackup.app.delete.DeleteExecutor.decide]). */
+    private val decideDelete: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
+    /** True when "Media beheren" should be asked about first, as before a swipe delete. */
+    private val askManageMedia: suspend () -> Boolean = { false },
+    /** Remembers that the user goes on without "Media beheren". */
+    private val declineManageMedia: suspend () -> Unit = {},
+    /** Schedules a grouped delete; false while another one is scheduled or running. */
+    private val scheduleDelete: (BatchPlan) -> Boolean = { false },
 ) : ViewModel() {
     private val scanned = MutableStateFlow<Scan?>(null)
     private val removed = MutableStateFlow(emptySet<String>())
@@ -218,6 +252,69 @@ class PhoneGalleryViewModel(
 
     fun toggleLock(key: String) {
         state.value.items.firstOrNull { it.key == key }?.let(::toggleLock)
+    }
+
+    private val _deleteStep = MutableStateFlow<PhoneDeleteStep?>(null)
+
+    /** Where the grouped delete of the selection waits for the user; kept across a screen rotation. */
+    val deleteStep: StateFlow<PhoneDeleteStep?> = _deleteStep.asStateFlow()
+    private var deciding: Job? = null
+
+    /** Deletes the selected items as one group; the selection ends only once the delete is scheduled. */
+    fun deleteSelected() {
+        val targets = state.value.selectedItems.map { PhoneTarget(it.key, it.uri) }
+        if (targets.isEmpty()) return
+        decide(targets, null)
+    }
+
+    /** The answer to [PhoneDeleteStep.Ask], for the whole group. */
+    fun chooseDelete(choice: PhoneChoice) {
+        val ask = _deleteStep.value as? PhoneDeleteStep.Ask ?: return
+        _deleteStep.value = null
+        decide(ask.targets, choice)
+    }
+
+    /** Goes on without "Media beheren" from [PhoneDeleteStep.ManageMedia]. */
+    fun deleteWithoutManageMedia() {
+        val step = _deleteStep.value as? PhoneDeleteStep.ManageMedia ?: return
+        viewModelScope.launch { declineManageMedia() }
+        schedule(step.plan)
+    }
+
+    fun dismissDeleteStep() {
+        _deleteStep.value = null
+    }
+
+    private fun decide(targets: List<PhoneTarget>, choice: PhoneChoice?) {
+        if (deciding?.isActive == true || _deleteStep.value != null) return
+        deciding = viewModelScope.launch {
+            _deleteStep.value = try {
+                when (val decision = decideDelete(targets, choice)) {
+                    is BatchDecision.NeedsChoice -> PhoneDeleteStep.Ask(targets, decision)
+                    is BatchDecision.Delete -> when {
+                        decision.plan.plans.isEmpty() -> PhoneDeleteStep.NothingToDelete(decision.plan.summary)
+                        askManageMedia() -> PhoneDeleteStep.ManageMedia(decision.plan)
+                        else -> {
+                            schedule(decision.plan)
+                            return@launch
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                PhoneDeleteStep.Failed
+            }
+        }
+    }
+
+    private fun schedule(plan: BatchPlan) {
+        if (scheduleDelete(plan)) {
+            _deleteStep.value = null
+            clearSelection()
+        } else {
+            _deleteStep.value = PhoneDeleteStep.Busy
+        }
     }
 
     private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =

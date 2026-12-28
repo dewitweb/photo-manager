@@ -16,7 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
@@ -144,6 +146,106 @@ private fun NasKeepReason.reason() = when (this) {
     NasKeepReason.LOCKED -> R.string.delete_ask_reason_locked
     NasKeepReason.SHARED -> R.string.delete_ask_reason_shared
     NasKeepReason.NOT_CONFIGURED -> R.string.delete_ask_reason_not_configured
+}
+
+/** Grouped Phone-tab delete in "Altijd vragen" mode: one question for all items, each answer with what it would do. */
+@Composable
+fun BatchChoiceDialog(question: BatchDecision.NeedsChoice, onChoose: (PhoneChoice) -> Unit, onDismiss: () -> Unit) {
+    val resources = LocalResources.current
+    val count = question.ifPhoneOnly.let { it.phoneItems + it.skipped.values.sum() }
+    ChoiceDialog(
+        title = pluralStringResource(R.plurals.delete_batch_title, count, count),
+        message = stringResource(R.string.delete_batch_ask),
+        choices = listOf(
+            DialogChoice(
+                stringResource(R.string.delete_ask_phone_only), "choicePhoneOnly",
+                hint = batchSummaryLines(resources, question.ifPhoneOnly).joinToString("\n"),
+            ) { onChoose(PhoneChoice.PHONE_ONLY) },
+            DialogChoice(
+                stringResource(R.string.delete_ask_phone_and_nas), "choicePhoneAndNas",
+                hint = batchSummaryLines(resources, question.ifPhoneAndNas).joinToString("\n"),
+            ) { onChoose(PhoneChoice.PHONE_AND_NAS) },
+        ),
+        onDismiss = onDismiss,
+    )
+}
+
+/** What one answer of a grouped delete does: phone items, NAS files, NAS copies kept (by reason) and items left out. */
+fun batchSummaryLines(resources: Resources, summary: BatchSummary): List<String> = buildList {
+    add(resources.getQuantityString(R.plurals.delete_batch_phone, summary.phoneItems, summary.phoneItems))
+    if (summary.nasFiles > 0) add(resources.getQuantityString(R.plurals.delete_batch_nas, summary.nasFiles, summary.nasFiles))
+    NasKeepReason.entries.forEach { reason ->
+        summary.nasKept[reason]?.let { n -> add(resources.getQuantityString(R.plurals.delete_batch_kept, n, n, resources.getString(reason.reason()))) }
+    }
+    addAll(skippedLines(resources, summary))
+}
+
+private fun skippedLines(resources: Resources, summary: BatchSummary): List<String> = listOfNotNull(
+    summary.skipped[BatchSkip.LOCKED]?.let { resources.getQuantityString(R.plurals.delete_batch_skipped_locked, it, it) },
+    summary.skipped[BatchSkip.NOT_ON_NAS]?.let { resources.getQuantityString(R.plurals.delete_batch_skipped_not_on_nas, it, it) },
+)
+
+/** The one notice of a scheduled grouped delete, shown with its undo action. */
+fun batchScheduledText(resources: Resources, summary: BatchSummary): String {
+    val kept = summary.nasKept.values.sum()
+    return (
+        listOfNotNull(
+            resources.getQuantityString(R.plurals.delete_batch_scheduled_phone, summary.phoneItems, summary.phoneItems),
+            summary.nasFiles.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.delete_batch_scheduled_nas, it, it) },
+            kept.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.delete_batch_scheduled_kept, it, it) },
+        ) + skippedLines(resources, summary)
+    ).joinToString(" ")
+}
+
+/** Every selected item was left out; nothing was scheduled. */
+fun batchNothingText(resources: Resources, summary: BatchSummary): String =
+    (listOf(resources.getString(R.string.delete_batch_nothing)) + skippedLines(resources, summary)).joinToString(" ")
+
+/**
+ * The one notice of a grouped delete that did not fully go as announced: what is in the trash, what is still on the
+ * phone, what is not known, which NAS files were deleted or kept, and what the app could not record.
+ */
+fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): String {
+    val report = notice.report
+    fun q(id: Int, n: Int) = n.takeIf { it > 0 }?.let { resources.getQuantityString(id, it, it) }
+    val notDeleted = report.phone.count {
+        it.fate == PhoneFate.DECLINED || it.fate == PhoneFate.NOT_RUN || (it.fate == PhoneFate.SKIPPED && it.key !in notice.plan.skipped)
+    }
+    val unrecorded = report.phone.count { it.fate == PhoneFate.TRASHED && (it.note == BatchNote.RECORD_FAILED || it.note == BatchNote.UPDATE_PENDING) } +
+        report.nas.count { it.deleted && it.note == BatchNote.RECORD_FAILED }
+    val updatePending = report.phone.any { it.note == BatchNote.UPDATE_PENDING } || report.nas.any { it.note == BatchNote.UPDATE_PENDING }
+    return listOfNotNull(
+        q(R.plurals.delete_batch_done_trashed, report.count(PhoneFate.TRASHED)),
+        q(R.plurals.delete_batch_done_not_deleted, notDeleted),
+        q(R.plurals.delete_batch_done_unknown, report.count(PhoneFate.UNCONFIRMED)),
+        q(R.plurals.delete_batch_done_nas, report.nas.count { it.deleted }),
+        q(R.plurals.delete_batch_done_nas_kept, report.nas.count { !it.deleted && it.note != BatchNote.UNKNOWN }),
+        q(R.plurals.delete_batch_done_nas_unknown, report.nas.count { it.note == BatchNote.UNKNOWN }),
+        q(R.plurals.delete_batch_done_unrecorded, unrecorded),
+        when {
+            updatePending -> resources.getString(R.string.delete_batch_retry_after_update)
+            notDeleted > 0 -> resources.getString(R.string.delete_batch_retry)
+            else -> null
+        },
+    ).joinToString(" ")
+}
+
+/** Shows each grouped-delete notice; a newer notice replaces the one shown. A scheduled group offers one undo for all. */
+suspend fun showBatchNotices(notices: Flow<BatchNotice>, snackbar: SnackbarHostState, resources: Resources, undo: (Long) -> Unit) {
+    notices.collectLatest { notice ->
+        snackbar.currentSnackbarData?.dismiss()
+        when (notice) {
+            is BatchNotice.Scheduled -> {
+                val result = snackbar.showSnackbar(
+                    batchScheduledText(resources, notice.plan.summary),
+                    actionLabel = resources.getString(R.string.delete_undo),
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) undo(notice.ticket)
+            }
+            is BatchNotice.Finished -> snackbar.showSnackbar(batchFinishedText(resources, notice), duration = SnackbarDuration.Long)
+        }
+    }
 }
 
 /** Asked before the first phone delete while the app lacks "Media beheren" access. */

@@ -406,7 +406,21 @@ class DeleteExecutorTest {
         phoneState = { uris -> uris.mapNotNull { u -> phone[u]?.let { u to it } }.toMap() },
         statOnNas = { p -> nas.connect().use { it.stat(p) } },
         maxUrisPerRequest = max,
+        requestTrash = { uris ->
+            // Android's request is built under the gate; it is shown and awaited only after the gate is free again.
+            assertEquals(1, gateActive)
+            built += uris
+            val ask: suspend () -> Boolean = {
+                assertEquals(0, gateActive)
+                assertFalse(scanLock.isLocked)
+                trashed += uris
+                answer(uris)
+            }
+            ask
+        },
     )
+
+    private val built = mutableListOf<List<String>>()
 
     private suspend fun onPhone(vararg rows: BackupFileEntity) {
         db.files().upsert(rows.toList())
@@ -426,6 +440,65 @@ class DeleteExecutorTest {
     )
 
     private fun BatchReport.fates() = this.phone.associate { it.key to (it.fate to it.note) }
+
+    @Test
+    fun `an update that starts while Android asks stops the later chunks and keeps every NAS file`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"))
+        answer = { uris -> trashOnPhone(uris); gateOpen = false; true }
+
+        val report = runBatch(1, 2, max = 1)
+
+        assertEquals(listOf(listOf("content://media/1")), built)
+        assertEquals(
+            mapOf("media:1" to (PhoneFate.TRASHED to BatchNote.UPDATE_PENDING), "media:2" to (PhoneFate.NOT_RUN to BatchNote.UPDATE_PENDING)),
+            report.fates(),
+        )
+        assertTrue(report.nas.none { it.deleted })
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `an item locked or changed while an earlier chunk was asked is not asked and keeps its NAS file`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"), row(3, "/photo/c.jpg"))
+        answer = { uris ->
+            trashOnPhone(uris)
+            db.locks().lock(LockEntity(LockScope.PHONE, "media:2"))
+            phone["content://media/3"] = phone.getValue("content://media/3").copy(size = 999)
+            true
+        }
+
+        val report = runBatch(1, 2, 3, max = 1)
+
+        assertEquals(listOf(listOf("content://media/1")), built)
+        assertEquals(
+            mapOf(
+                "media:1" to (PhoneFate.TRASHED to null), "media:2" to (PhoneFate.SKIPPED to BatchNote.LOCKED),
+                "media:3" to (PhoneFate.SKIPPED to BatchNote.CHANGED),
+            ),
+            report.fates(),
+        )
+        assertFalse(path in nas.files)
+        assertTrue("/photo/b.jpg" in nas.files && "/photo/c.jpg" in nas.files)
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `a NAS file is kept when its phone item left the trash before the NAS step`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"))
+        var requests = 0
+        answer = { uris ->
+            trashOnPhone(uris)
+            // Restored from Android's trash while the second chunk was asked.
+            if (++requests == 2) phone["content://media/1"] = phone.getValue("content://media/1").copy(trashed = false)
+            true
+        }
+
+        val report = runBatch(1, 2, max = 1)
+
+        assertEquals(listOf(NasFileReport(path, false, BatchNote.PHONE_NOT_TRASHED), NasFileReport("/photo/b.jpg", true)), report.nas)
+        assertTrue(path in nas.files)
+    }
 
     @Test
     fun `a mixed grouped delete trashes what is safe and deletes only NAS files no other phone file still uses`() = runTest {

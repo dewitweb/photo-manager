@@ -192,37 +192,50 @@ class DeletionController(
 
     /**
      * Schedules a grouped delete with one undo window and one notice for all its items; [undo] of the ticket cancels all
-     * of them. Fails when grouped deletes are not wired.
+     * of them. Only one grouped delete runs at a time: returns null while another one is scheduled or running. Fails when
+     * grouped deletes are not wired.
      */
-    fun scheduleBatch(plan: BatchPlan): Long {
+    fun scheduleBatch(plan: BatchPlan): Long? {
         val run = checkNotNull(executeBatch) { "Grouped deletes are not wired" }
         return synchronized(lock) {
+            if (batches.isNotEmpty()) return null
             val ticket = ++lastTicket
             batches[ticket] = plan
             updateHidden()
             _batchNotices.trySend(BatchNotice.Scheduled(ticket, plan))
             undoable[ticket] = scope.launch {
-                delay(undoMillis)
-                if (synchronized(lock) { undoable.remove(ticket) } == null) return@launch
-                val report = try {
-                    run(plan)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The executor reports its own partial results; this is only for an error it did not expect.
-                    BatchReport.unknown(plan, e)
-                }
-                report.causes.forEach(onFailed)
-                report.results.forEach { _executed.emit(it) }
-                if (!report.complete) _batchNotices.trySend(BatchNotice.Finished(plan, report))
-                synchronized(lock) {
-                    batches.remove(ticket)
-                    updateHidden()
+                try {
+                    delay(undoMillis)
+                    if (synchronized(lock) { undoable.remove(ticket) } == null) return@launch
+                    val report = try {
+                        run(plan)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The executor reports its own partial results; this is only for an error it did not expect.
+                        BatchReport.unknown(plan, e)
+                    }
+                    report.causes.forEach(onFailed)
+                    report.results.forEach { _executed.emit(it) }
+                    if (!report.complete) _batchNotices.trySend(BatchNotice.Finished(plan, report))
+                } finally {
+                    // Only this ticket: a later grouped delete keeps its own items hidden.
+                    synchronized(lock) {
+                        batches.remove(ticket)
+                        updateHidden()
+                    }
                 }
             }
             ticket
         }
     }
+
+    /**
+     * Whether a deletion holds back app updates now: a single delete until it finished (it holds the operation gate
+     * across Android's confirmation), a grouped delete only during its undo time. A running grouped delete enters the
+     * gate itself for each step and never while Android asks; items hidden from the gallery alone do not count.
+     */
+    val reserved: Boolean get() = synchronized(lock) { plans.isNotEmpty() || batches.keys.any { it in undoable } }
 
     /** Returns false when the deletion already ran (or is running). */
     fun undo(ticket: Long): Boolean = synchronized(lock) {

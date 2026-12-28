@@ -33,22 +33,32 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.delete.BatchChoiceDialog
+import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
+import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
+import io.github.dewitweb.nasbackup.app.delete.batchNothingText
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun PhoneGalleryScreen(
@@ -68,6 +78,8 @@ fun PhoneGalleryScreen(
     onCancelSelection: () -> Unit = {},
     /** Backup status badges; off when no NAS is set up. */
     showStatus: Boolean = true,
+    /** Deletes the selected items as one group; no trash can in the selection bar when null. */
+    onDeleteSelected: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
     BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
@@ -80,7 +92,7 @@ fun PhoneGalleryScreen(
     )
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
-            SelectionBar(state.selection.count, onShareSelected, onCancelSelection)
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onDelete = onDeleteSelected)
         } else {
             ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
         }
@@ -216,3 +228,42 @@ private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
 /** E.g. "december 2026" in the phone's language. */
 fun monthTitle(month: YearMonth, locale: Locale = Locale.getDefault()): String =
     month.month.getDisplayName(TextStyle.FULL_STANDALONE, locale) + " " + month.year
+
+/** The question, "Media beheren" prompt or one-line message of a grouped delete of the selection. */
+@Composable
+fun PhoneDeleteDialogs(
+    step: PhoneDeleteStep?,
+    snackbar: SnackbarHostState,
+    onChoose: (PhoneChoice) -> Unit,
+    onContinueWithoutManageMedia: () -> Unit,
+    onOpenManageMediaSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val resources = LocalResources.current
+    val message = when (step) {
+        is PhoneDeleteStep.NothingToDelete -> batchNothingText(resources, step.summary)
+        PhoneDeleteStep.Busy -> stringResource(R.string.delete_batch_busy)
+        PhoneDeleteStep.Failed -> stringResource(R.string.delete_batch_failed)
+        else -> null
+    }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(step) {
+        if (message != null) {
+            // Shown outside this effect: ending the step must not cancel the message.
+            scope.launch { snackbar.showSnackbar(message, duration = SnackbarDuration.Long) }
+            onDismiss()
+        }
+    }
+    when (step) {
+        is PhoneDeleteStep.Ask -> BatchChoiceDialog(step.question, onChoose = onChoose, onDismiss = onDismiss)
+        is PhoneDeleteStep.ManageMedia -> ManageMediaDialog(
+            onOpenSettings = {
+                onDismiss()
+                onOpenManageMediaSettings()
+            },
+            onContinue = onContinueWithoutManageMedia,
+            onDismiss = onDismiss,
+        )
+        else -> {}
+    }
+}

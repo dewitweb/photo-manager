@@ -67,6 +67,76 @@
     <string name="delete_ask_reason_locked">locked</string>
     <string name="delete_ask_reason_shared">another photo on the phone uses the same file</string>
     <string name="delete_ask_reason_not_configured">no NAS configured</string>
+    <plurals name="delete_batch_title">
+        <item quantity="one">Delete %1$d item</item>
+        <item quantity="other">Delete %1$d items</item>
+    </plurals>
+    <string name="delete_batch_ask">Where do you want to delete these items?</string>
+    <plurals name="delete_batch_phone">
+        <item quantity="one">%1$d from phone</item>
+        <item quantity="other">%1$d from phone</item>
+    </plurals>
+    <plurals name="delete_batch_nas">
+        <item quantity="one">%1$d file from NAS</item>
+        <item quantity="other">%1$d files from NAS</item>
+    </plurals>
+    <plurals name="delete_batch_kept">
+        <item quantity="one">NAS copy kept for %1$d: %2$s</item>
+        <item quantity="other">NAS copy kept for %1$d: %2$s</item>
+    </plurals>
+    <plurals name="delete_batch_skipped_locked">
+        <item quantity="one">%1$d locked, not deleted.</item>
+        <item quantity="other">%1$d locked, not deleted.</item>
+    </plurals>
+    <plurals name="delete_batch_skipped_not_on_nas">
+        <item quantity="one">%1$d not yet safely on NAS, not deleted.</item>
+        <item quantity="other">%1$d not yet safely on NAS, not deleted.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_phone">
+        <item quantity="one">%1$d deleted from phone.</item>
+        <item quantity="other">%1$d deleted from phone.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_nas">
+        <item quantity="one">%1$d file permanently deleted from NAS.</item>
+        <item quantity="other">%1$d files permanently deleted from NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_scheduled_kept">
+        <item quantity="one">%1$d NAS copy is kept.</item>
+        <item quantity="other">%1$d NAS copies are kept.</item>
+    </plurals>
+    <string name="delete_batch_nothing">Nothing was deleted.</string>
+    <string name="delete_batch_busy">A delete of a selection is still running. Try again after it.</string>
+    <string name="delete_batch_failed">Delete failed. Nothing was deleted.</string>
+    <plurals name="delete_batch_done_trashed">
+        <item quantity="one">%1$d is in the phone\'s trash.</item>
+        <item quantity="other">%1$d are in the phone\'s trash.</item>
+    </plurals>
+    <plurals name="delete_batch_done_not_deleted">
+        <item quantity="one">%1$d was not deleted and is still on the phone.</item>
+        <item quantity="other">%1$d were not deleted and are still on the phone.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unknown">
+        <item quantity="one">For %1$d it is not known whether it is in the trash; check Android\'s trash.</item>
+        <item quantity="other">For %1$d it is not known whether they are in the trash; check Android\'s trash.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas">
+        <item quantity="one">%1$d file deleted from NAS.</item>
+        <item quantity="other">%1$d files deleted from NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_kept">
+        <item quantity="one">%1$d file kept on NAS.</item>
+        <item quantity="other">%1$d files kept on NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_unknown">
+        <item quantity="one">For %1$d file on NAS it is not known whether it was deleted.</item>
+        <item quantity="other">For %1$d files on NAS it is not known whether they were deleted.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unrecorded">
+        <item quantity="one">%1$d delete was not recorded in the app; the next check updates this.</item>
+        <item quantity="other">%1$d deletes were not recorded in the app; the next check updates this.</item>
+    </plurals>
+    <string name="delete_batch_retry">Select them again to try again.</string>
+    <string name="delete_batch_retry_after_update">An app update is being installed; try the rest again after the update.</string>
     <string name="manage_media_title">Manage media</string>
     <string name="manage_media">With \"Manage media\" access, the app moves photos without further confirmation to Android\'s trash (they stay there for 30 days). Without this access, Android will ask for confirmation at each deletion.</string>
     <string name="manage_media_open_settings">Grant access</string>

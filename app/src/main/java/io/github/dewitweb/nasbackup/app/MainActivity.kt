@@ -64,8 +64,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
+import io.github.dewitweb.nasbackup.app.delete.showBatchNotices
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.PhoneDeleteDialogs
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
@@ -319,6 +321,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
         }
+        LaunchedEffect(Unit) {
+            showBatchNotices(container.deletions.batchNotices, snackbar, resources) { container.deletions.undo(it) }
+        }
         // Files removed by another app: watched on the phone while the app is shown, on the NAS when its tab opens.
         LaunchedEffect(hasMediaPermission, target) {
             if (!hasMediaPermission || target == null || target == BackupTargetState.NONE) return@LaunchedEffect
@@ -395,6 +400,7 @@ class MainActivity : ComponentActivity() {
                         onCancelSelection = phoneVm::clearSelection,
                         modifier = modifier,
                         showStatus = !localOnly,
+                        onDeleteSelected = phoneVm::deleteSelected,
                     )
                     Tab.NAS -> NasGalleryScreen(
                         state = nasVm.state.collectAsStateWithLifecycle().value,
@@ -479,6 +485,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        PhoneDeleteDialogs(
+            step = phoneVm.deleteStep.collectAsStateWithLifecycle().value,
+            snackbar = snackbar,
+            onChoose = phoneVm::chooseDelete,
+            onContinueWithoutManageMedia = phoneVm::deleteWithoutManageMedia,
+            onOpenManageMediaSettings = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) startActivity(container.phoneTrash.manageMediaSettings())
+            },
+            onDismiss = phoneVm::dismissDeleteStep,
+        )
         viewer?.let { request ->
             ViewerHost(
                 request, phoneVm, nasVm, container.nasImages,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
@@ -31,9 +32,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 
-/** Top bar of a gallery tab in select mode: the count, "Annuleren", "Terugzetten" when [onRestore] is set, and "Delen". */
+/**
+ * Top bar of a gallery tab in select mode: the count, "Annuleren", "Terugzetten" when [onRestore] is set, a trash can when
+ * [onDelete] is set, and "Delen".
+ */
 @Composable
-fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit, onRestore: (() -> Unit)? = null, restoreEnabled: Boolean = true) {
+fun SelectionBar(
+    count: Int,
+    onShare: () -> Unit,
+    onCancel: () -> Unit,
+    onRestore: (() -> Unit)? = null,
+    restoreEnabled: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("selectionBar"),
         verticalAlignment = Alignment.CenterVertically,
@@ -44,6 +55,11 @@ fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit, onRestor
         if (onRestore != null) {
             IconButton(onClick = onRestore, enabled = count > 0 && restoreEnabled, modifier = Modifier.testTag("selectionRestore")) {
                 Icon(Icons.Default.InstallMobile, stringResource(R.string.gallery_restore))
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete, enabled = count > 0, modifier = Modifier.testTag("selectionDelete")) {
+                Icon(Icons.Default.Delete, stringResource(R.string.gallery_delete))
             }
         }
         Button(onClick = onShare, enabled = count > 0, modifier = Modifier.testTag("selectionShare")) {

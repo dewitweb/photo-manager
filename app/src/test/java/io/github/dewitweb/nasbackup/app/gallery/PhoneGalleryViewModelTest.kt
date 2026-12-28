@@ -6,6 +6,12 @@ package io.github.dewitweb.nasbackup.app.gallery
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.KeyStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.delete.BatchDecision
+import io.github.dewitweb.nasbackup.app.delete.BatchPlan
+import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
+import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,7 +72,10 @@ class PhoneGalleryViewModelTest {
         return found
     }
 
-    private fun vm() = PhoneGalleryViewModel(
+    private fun vm(
+        decide: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
+        schedule: (BatchPlan) -> Boolean = { false },
+    ) = PhoneGalleryViewModel(
         scan = ::scan,
         statuses = statuses,
         zone = ZoneId.of("Europe/Amsterdam"),
@@ -78,6 +88,8 @@ class PhoneGalleryViewModelTest {
         hidden = hidden,
         trashed = trashed,
         changes = changes,
+        decideDelete = decide,
+        scheduleDelete = schedule,
     )
 
     private val hidden = MutableStateFlow(setOf<String>())
@@ -264,5 +276,51 @@ class PhoneGalleryViewModelTest {
         vm.startSelection("media:1")
         vm.openFolder("Camera")
         assertEquals(false, vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `a grouped delete asks one question for the whole selection and ends the selection once scheduled`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.jpg", "2026-11-04T10:00:00Z"))
+        val summary = BatchSummary(1, 0, emptyMap(), emptyMap())
+        val asked = mutableListOf<PhoneChoice?>()
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:1", "content://media/1")))))
+        val scheduled = mutableListOf<BatchPlan>()
+        val vm = vm(
+            decide = { targets, choice ->
+                asked += choice
+                assertEquals(listOf("media:1", "media:2"), targets.map { it.key }.sorted())
+                if (choice == null) BatchDecision.NeedsChoice(summary, summary) else BatchDecision.Delete(plan)
+            },
+            schedule = { scheduled += it; true },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.startSelection("media:1")
+        vm.toggleSelected("media:2")
+
+        vm.deleteSelected()
+        assertTrue(vm.deleteStep.value is PhoneDeleteStep.Ask)
+        assertEquals(2, vm.state.value.selection.count)
+        vm.chooseDelete(PhoneChoice.PHONE_ONLY)
+
+        assertEquals(listOf(null, PhoneChoice.PHONE_ONLY), asked)
+        assertEquals(listOf(plan), scheduled)
+        assertNull(vm.deleteStep.value)
+        assertEquals(false, vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `a grouped delete refused while another runs keeps the selection`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:1", "content://media/1")))))
+        val vm = vm(decide = { _, _ -> BatchDecision.Delete(plan) }, schedule = { false })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.startSelection("media:1")
+
+        vm.deleteSelected()
+
+        assertEquals(PhoneDeleteStep.Busy, vm.deleteStep.value)
+        assertEquals(1, vm.state.value.selection.count)
+        vm.dismissDeleteStep()
+        assertNull(vm.deleteStep.value)
     }
 }

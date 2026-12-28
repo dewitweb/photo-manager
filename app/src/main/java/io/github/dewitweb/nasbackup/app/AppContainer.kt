@@ -29,6 +29,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.ApkDownloader
@@ -44,6 +45,7 @@ import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -299,12 +301,20 @@ class AppContainer(private val context: Context) {
             settings = { settings.current() },
             mediaScanLock = mediaScanLock,
             nasLock = nasLock,
+            phoneState = phoneTrash::state,
+            statOnNas = { path -> nasSessions.use { it.stat(path) } },
+            requestTrash = phoneTrash::request,
         )
     }
 
-    /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
+    /** Swipe deletes from the gallery viewer and grouped deletes from the Phone tab, run after an undo window even when the screen was closed. */
     val deletions: DeletionController by lazy {
-        DeletionController(appScope, ::executeDelete, onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) })
+        DeletionController(
+            appScope,
+            ::executeDelete,
+            onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) },
+            executeBatch = { plan -> deleteExecutor.executeBatch(plan) { operations.tryEnter() } },
+        )
     }
 
     /** A delete does not start while an app update is being installed; the items show again and the user can retry. */
@@ -334,7 +344,7 @@ class AppContainer(private val context: Context) {
                     null
                 }
             },
-            busyElsewhere = { deletions.hidden.value.isNotEmpty() },
+            busyElsewhere = { deletions.reserved },
         )
     }
 
@@ -494,7 +504,27 @@ class AppContainer(private val context: Context) {
         setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
+        decideDelete = { targets, choice ->
+            try {
+                deleteExecutor.decide(targets, choice)
+            } catch (e: Exception) {
+                if (e !is CancellationException) Log.w(PhoneTrash.TAG, "Cannot decide the grouped delete", e)
+                throw e
+            }
+        },
+        askManageMedia = ::askManageMedia,
+        declineManageMedia = { settings.setManageMediaDeclined(true) },
+        scheduleDelete = { plan -> deletions.scheduleBatch(plan) != null },
     )
+
+    /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */
+    private suspend fun askManageMedia(): Boolean {
+        val granted = phoneTrash.manageMediaGranted()
+        val stored = settings.manageMediaDeclined.first()
+        val declined = ManageMediaPrompt.declinedAfter(stored, granted)
+        if (declined != stored) settings.setManageMediaDeclined(declined)
+        return ManageMediaPrompt.shouldAsk(declined, granted)
+    }
 
     fun nasGalleryViewModel() = NasGalleryViewModel(
         rootDir = { settings.current().photoBaseDir },

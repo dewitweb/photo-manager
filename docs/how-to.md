@@ -98,6 +98,15 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
 6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). NAS deletions are permanent.
 
+### Delete a selection from phone (Phone tab)
+1. In the **Phone** tab, long-press a photo, tap **Select**, then tap other photos/videos to add them.
+2. Tap the **trash** button in the selection bar.
+3. Your **swipe setting** applies to every selected item. With **Always ask**, choose once for the whole selection; each option shows how many items go from the phone, how many files go from the NAS, which NAS copies are kept and why, and which items are left out.
+4. Locked items, and items not yet safely on NAS with "delete only if on NAS", are left out and stay on the phone.
+5. Tap **Undo** in the notice to cancel the whole selection (available for about 5 seconds).
+6. Android may ask you to confirm. A NAS copy is deleted only when every phone file that uses it is in Android's trash.
+7. If not everything was deleted (for example you declined, an app update started, or the result is unknown), the app shows one notice with the counts. Select the remaining items again to try again.
+
 ### Delete from NAS (gallery)
 1. Open the **NAS** tab and tap a photo or video to view it full-screen.
 2. **Swipe left** to delete it from the NAS (or tap the red delete button at the bottom).

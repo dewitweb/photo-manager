@@ -54,6 +54,11 @@ class DeleteExecutor(
     /** A fresh look at a NAS file, null when it does not exist; grouped deletes need it. */
     private val statOnNas: (suspend (path: String) -> RemoteEntry?)? = null,
     private val maxUrisPerRequest: Int = PhoneTrash.MAX_URIS_PER_REQUEST,
+    /**
+     * Builds Android's confirmation for one request of a grouped delete and returns the step that shows it and waits for
+     * the answer ([PhoneTrash.request]); built under the gate, awaited outside it.
+     */
+    private val requestTrash: (uris: List<String>) -> (suspend () -> Boolean) = { uris -> { trashPhone(uris) } },
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
@@ -161,7 +166,9 @@ class DeleteExecutor(
      * most [maxUrisPerRequest] items, then each NAS file whose every phone file is confirmed in the trash.
      *
      * Neither [gate] nor the scan or NAS locks are held while Android's confirmation is on screen; everything is checked
-     * again after it. Only MediaStore's actual trash state counts, never the dialog's answer. A NAS file is only deleted
+     * again after it. Each step (the first checks, each request with its checks, each record, the NAS step) enters [gate]
+     * on its own; a closed gate stops the delete there and keeps every NAS file not yet deleted. Only MediaStore's actual
+     * trash state counts, never the dialog's answer. A NAS file is only deleted
      * when every phone file that used it is in the trash with the content its backup row proves, no other row uses it,
      * and the NAS file is unchanged since before the confirmation. Anything less keeps the NAS file.
      */
@@ -182,7 +189,7 @@ class DeleteExecutor(
         } ?: return BatchReport.none(batch, PhoneFate.NOT_RUN, BatchNote.UPDATE_PENDING)
 
         val unrecorded = HashSet<String>()
-        val after = trashInChunks(prepared, readPhone, fates, unrecorded, causes)
+        trashInChunks(prepared, gate, readPhone, fates, unrecorded, causes)
 
         val nas = ArrayList<NasFileReport>()
         val deleted = HashSet<String>()
@@ -191,8 +198,14 @@ class DeleteExecutor(
         val ready = candidates.filter { it.nasNote == null }
         if (ready.isNotEmpty()) {
             val ran = gate.enter {
+                // Read again under the gate: only what MediaStore reports in the trash now lets a NAS file go.
+                val now = trashedNow(ready, readPhone, fates, causes)
                 ready.forEach { p ->
-                    val step = deleteNasAfterTrash(p, after, unrecorded, readNas, causes)
+                    val step = if (now == null) {
+                        NasFileReport(p.nasPath!!, deleted = false, note = BatchNote.QUERY_FAILED)
+                    } else {
+                        deleteNasAfterTrash(p, now, unrecorded, readNas, causes)
+                    }
                     if (step.deleted) deleted += p.nasPath!!
                     nas += step
                 }
@@ -289,16 +302,19 @@ class DeleteExecutor(
 
     /**
      * Asks Android per chunk, NAS groups kept together where they fit, and reads back the actual trash state of every
-     * item. After a declined or failed request the later chunks are not asked. Returns the state read after the trash.
+     * item. Each chunk enters [gate] only to check its items again and to build its request; Android's answer is awaited
+     * outside it. A closed gate builds no request and asks no later chunk. After a declined or failed request the later
+     * chunks are not asked either.
      */
     private suspend fun trashInChunks(
         prepared: List<Prepared>,
+        gate: DeleteGate,
         readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
         fates: MutableMap<String, PhoneItemReport>,
         /** Trashed phone keys whose rows could not be updated; their NAS files are kept. */
         unrecorded: MutableSet<String>,
         causes: MutableList<Throwable>,
-    ): Map<String, PhoneItemState> {
+    ) {
         val chunks = ArrayList<List<Pair<PhoneTarget, PhoneItemState>>>()
         var current = ArrayList<Pair<PhoneTarget, PhoneItemState>>()
         for (p in prepared) {
@@ -318,18 +334,49 @@ class DeleteExecutor(
         }
         if (current.isNotEmpty()) chunks += current
 
-        val after = HashMap<String, PhoneItemState>()
         var stopped = false
         var stopNote: BatchNote? = null
-        for (chunk in chunks) {
+        for (planned in chunks) {
             if (stopped) {
-                chunk.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, stopNote) }
+                planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, stopNote) }
                 continue
             }
-            val uris = chunk.map { it.first.uri }
+            var chunk = planned
+            var ask: (suspend () -> Boolean)? = null
             var requestNote: BatchNote? = null
+            var checkNote: BatchNote? = null
+            val entered = gate.enter {
+                try {
+                    chunk = recheck(planned, readPhone, fates)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    causes += e
+                    checkNote = if (e is QueryFailed) BatchNote.QUERY_FAILED else BatchNote.FAILED
+                }
+                if (checkNote == null && chunk.isNotEmpty()) {
+                    ask = try {
+                        requestTrash(chunk.map { it.first.uri })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        causes += e
+                        requestNote = BatchNote.REQUEST_FAILED
+                        null
+                    }
+                }
+            }
+            val notAsked = if (entered == null) BatchNote.UPDATE_PENDING else checkNote
+            if (notAsked != null) {
+                planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, notAsked) }
+                stopped = true
+                stopNote = notAsked
+                continue
+            }
+            if (chunk.isEmpty()) continue
+            val uris = chunk.map { it.first.uri }
             val answered = try {
-                trashPhone(uris)
+                ask?.invoke() ?: false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -348,7 +395,6 @@ class DeleteExecutor(
             val trashed = ArrayList<String>()
             for ((target, before) in chunk) {
                 val state = states?.get(target.uri)
-                if (state != null) after[target.key] = state
                 fates[target.key] = when {
                     states == null -> PhoneItemReport(target.key, PhoneFate.UNCONFIRMED, BatchNote.QUERY_FAILED)
                     state?.trashed == true -> {
@@ -360,17 +406,20 @@ class DeleteExecutor(
                 }
             }
             if (trashed.isNotEmpty()) {
-                try {
-                    mediaScanLock.withLock { forgetTrashedInBatch(trashed) }
+                val recordNote = try {
+                    if (gate.enter { mediaScanLock.withLock { forgetTrashedInBatch(trashed) } } == null) BatchNote.UPDATE_PENDING else null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // The items are in the trash all the same; only the database does not know it.
                     causes += e
+                    BatchNote.RECORD_FAILED
+                }
+                if (recordNote != null) {
+                    // The items are in the trash all the same; only the database does not know it.
                     unrecorded += trashed
-                    trashed.forEach { key -> fates[key] = fates.getValue(key).copy(note = BatchNote.RECORD_FAILED) }
+                    trashed.forEach { key -> fates[key] = fates.getValue(key).copy(note = recordNote) }
                     stopped = true
-                    stopNote = BatchNote.RECORD_FAILED
+                    stopNote = recordNote
                     continue
                 }
             }
@@ -379,7 +428,57 @@ class DeleteExecutor(
                 stopNote = requestNote
             }
         }
-        return after
+    }
+
+    /** Thrown by [recheck] when MediaStore could not be read; nothing of the chunk is asked then. */
+    private class QueryFailed(cause: Throwable) : Exception(cause)
+
+    /**
+     * The items of a chunk that may still be asked for, under the gate right before the request is built. A locked,
+     * vanished, already trashed or changed item is left out (and so keeps its NAS file).
+     */
+    private suspend fun recheck(
+        chunk: List<Pair<PhoneTarget, PhoneItemState>>,
+        readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
+        fates: MutableMap<String, PhoneItemReport>,
+    ): List<Pair<PhoneTarget, PhoneItemState>> {
+        val states = try {
+            readPhone(chunk.map { it.first.uri })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw QueryFailed(e)
+        }
+        return chunk.filter { (target, before) ->
+            val state = states[target.uri]
+            val note = when {
+                locks.isLocked(LockScope.PHONE, target.key) -> BatchNote.LOCKED
+                state == null || state.trashed -> BatchNote.GONE
+                !state.sameContent(before) -> BatchNote.CHANGED
+                else -> null
+            }
+            if (note != null) fates[target.key] = PhoneItemReport(target.key, PhoneFate.SKIPPED, note)
+            note == null
+        }
+    }
+
+    /** What MediaStore reports now for the phone items of [ready] that the trash step confirmed; null when it cannot be read. */
+    private suspend fun trashedNow(
+        ready: List<Prepared>,
+        readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
+        fates: Map<String, PhoneItemReport>,
+        causes: MutableList<Throwable>,
+    ): Map<String, PhoneItemState>? {
+        val confirmed = ready.flatMap { it.phone }.filter { fates[it.key]?.fate == PhoneFate.TRASHED }
+        val states = try {
+            readPhone(confirmed.map { it.uri })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            causes += e
+            return null
+        }
+        return confirmed.mapNotNull { t -> states[t.uri]?.let { t.key to it } }.toMap()
     }
 
     /**

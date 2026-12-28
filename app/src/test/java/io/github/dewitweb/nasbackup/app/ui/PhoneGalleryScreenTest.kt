@@ -163,4 +163,19 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithTag("tile:media:2").performClick()
         assertEquals(listOf("share:media:1, media:2", "media:2"), opened)
     }
+
+    @Test
+    fun the_selection_bar_trash_button_deletes_the_selection() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE))
+        val state = PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), selection = Selection().start("media:1"))
+        compose.setContent {
+            PhoneGalleryScreen(
+                state, true, onRequestPermission = {}, onOpen = {},
+                onStartSelection = {}, onToggleSelected = {}, onShareSelected = {}, onCancelSelection = {},
+                onDeleteSelected = { opened += "delete" },
+            )
+        }
+        compose.onNodeWithTag("selectionDelete").performClick()
+        assertEquals(listOf("delete"), opened)
+    }
 }

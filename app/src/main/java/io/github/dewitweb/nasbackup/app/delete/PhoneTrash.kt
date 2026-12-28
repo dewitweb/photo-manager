@@ -69,20 +69,32 @@ class PhoneTrash(
     private var lastId = 0L
     private var launched: TrashRequest? = null
 
-    suspend fun trash(uris: List<String>): Boolean = mutex.withLock {
-        val sender = try {
-            createRequest(uris)
-        } catch (e: Exception) {
-            Log.w(TAG, "createTrashRequest failed for ${uris.size} item(s)", e)
-            throw e
-        }
+    suspend fun trash(uris: List<String>): Boolean = mutex.withLock { ask(create(uris)) }
+
+    /**
+     * Builds Android's confirmation for [uris] now and returns the step that shows it and waits for the answer. A grouped
+     * delete builds it under the operation gate and waits outside it.
+     */
+    fun request(uris: List<String>): suspend () -> Boolean {
+        val sender = create(uris)
+        return { mutex.withLock { ask(sender) } }
+    }
+
+    private fun create(uris: List<String>): IntentSender = try {
+        createRequest(uris)
+    } catch (e: Exception) {
+        Log.w(TAG, "createTrashRequest failed for ${uris.size} item(s)", e)
+        throw e
+    }
+
+    private suspend fun ask(sender: IntentSender): Boolean {
         val request = TrashRequest(synchronized(lock) { ++lastId }, sender)
         try {
             _requests.send(request)
             val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
-            if (!shown && synchronized(lock) { giveUpUnlessShown(request) }) return@withLock false
+            if (!shown && synchronized(lock) { giveUpUnlessShown(request) }) return false
             // No limit once shown: the dialog may still be on screen, and its answer must never meet another request.
-            request.result.await()
+            return request.result.await()
         } finally {
             synchronized(lock) {
                 request.result.complete(false)

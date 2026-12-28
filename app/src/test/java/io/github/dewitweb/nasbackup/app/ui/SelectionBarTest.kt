@@ -3,6 +3,9 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -49,5 +52,21 @@ class SelectionBarTest {
         compose.setContent { SelectionBar(count = 1, onShare = {}, onCancel = {}) }
         compose.onNodeWithTag("selectionRestore").assertDoesNotExist()
         compose.onNodeWithTag("selectionShare").assertIsDisplayed()
+    }
+
+    @Test
+    fun delete_icon_has_the_delete_label_and_calls_back_only_with_a_selection() {
+        var count by mutableStateOf(0)
+        compose.setContent { SelectionBar(count = count, onShare = {}, onCancel = {}, onDelete = { events += "delete" }) }
+        compose.onNodeWithTag("selectionDelete").assertIsNotEnabled()
+        count = 2
+        compose.onNodeWithContentDescription("Verwijderen").assertIsDisplayed().performClick()
+        assertEquals(listOf("delete"), events)
+    }
+
+    @Test
+    fun delete_icon_is_hidden_without_a_delete_callback() {
+        compose.setContent { SelectionBar(count = 1, onShare = {}, onCancel = {}) }
+        compose.onNodeWithTag("selectionDelete").assertDoesNotExist()
     }
 }
