@@ -12,6 +12,10 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -124,6 +128,15 @@ fun MediaViewer(
     onSearchOnPhone: (ViewerItem) -> Unit = {},
     /** Ends the running search; called when another page is shown and when the viewer closes. */
     onCancelSearch: () -> Unit = {},
+    /**
+     * Set for one group of the missing-file warning: replaces the delete and lock bar of the shown item. The viewer's own
+     * lock, delete, share and search are left out then, so only these actions can change anything.
+     */
+    groupActions: (@Composable BoxScope.(ViewerItem) -> Unit)? = null,
+    /** Shown above the pages while [groupActions] is set, e.g. which group this is. */
+    groupBanner: @Composable () -> Unit = {},
+    /** The item shown after paging. */
+    onShown: (ViewerItem) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
@@ -143,6 +156,7 @@ fun MediaViewer(
         // A search is for the item shown when it started.
         if (shownPage != null && shownPage != pager.currentPage) cancelSearch()
         shownPage = pager.currentPage
+        items.getOrNull(pager.currentPage)?.let(onShown)
     }
     DisposableEffect(Unit) { onDispose { cancelSearch() } }
     // Leaving the app (Home, screen lock) stops the video and releases its NAS connection.
@@ -153,59 +167,72 @@ fun MediaViewer(
             snackbar.showSnackbar(lockedText)
         }
     }
-    Box(modifier.fillMaxSize().background(Color.Black)) {
-        VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("viewer"), key = { items[it].id }) { page ->
-            val item = items[page]
-            val isLocked = item.id in locked
-            Box(Modifier.fillMaxSize()) {
-                LockMenuBox(
-                    locked = isLocked,
-                    onToggleLock = { onToggleLock(item) },
-                    modifier = Modifier.fillMaxSize()
-                        .swipeToAct(
-                            onSwipeLeft = { if (isLocked) showLocked() else onDelete(item) },
-                            onSwipeRight = { if (!isLocked) onLock(item) },
+    val group = groupActions != null
+    Column(modifier.fillMaxSize().background(Color.Black)) {
+        if (group) groupBanner()
+        Box(Modifier.weight(1f).fillMaxWidth().let { if (group) it.consumeWindowInsets(WindowInsets.statusBars) else it }) {
+            VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("viewer"), key = { items[it].id }) { page ->
+                val item = items[page]
+                val isLocked = !group && item.id in locked
+                Box(Modifier.fillMaxSize()) {
+                    val pageModifier = Modifier.fillMaxSize()
+                        .let {
+                            if (group) {
+                                it
+                            } else {
+                                it.swipeToAct(
+                                    onSwipeLeft = { if (isLocked) showLocked() else onDelete(item) },
+                                    onSwipeRight = { if (!isLocked) onLock(item) },
+                                )
+                            }
+                        }
+                        .testTag("viewerPage:${item.id}")
+                    val content: @Composable BoxScope.() -> Unit = {
+                        AsyncImage(
+                            model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
+                            placeholder = null,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        .testTag("viewerPage:${item.id}"),
-                ) {
-                    AsyncImage(
-                        model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
-                        placeholder = null,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    val video = item.video
-                    if (video != null && playing == item.id) {
-                        // Keep the player controls clear of the action bar.
-                        videoPlayer(video, Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
-                    } else if (item.kind == MediaKind.VIDEO) {
-                        Icon(
-                            Icons.Default.PlayCircle,
-                            null,
-                            Modifier.align(Alignment.Center).size(72.dp).clickable(enabled = video != null) { playing = item.id }.testTag("viewerPlay"),
-                            tint = Color.White,
+                        val video = item.video
+                        if (video != null && playing == item.id) {
+                            // Keep the player controls clear of the action bar.
+                            videoPlayer(video, Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
+                        } else if (item.kind == MediaKind.VIDEO) {
+                            Icon(
+                                Icons.Default.PlayCircle,
+                                null,
+                                Modifier.align(Alignment.Center).size(72.dp).clickable(enabled = video != null) { playing = item.id }.testTag("viewerPlay"),
+                                tint = Color.White,
+                            )
+                        }
+                        InfoHeader(
+                            item, lookupTakenAt, isLocked, onShare = if (group) null else ({ onShare(item) }),
+                            presence = if (group) null else presenceOf?.invoke(item),
+                            searching = search?.takeIf { it.path == item.id },
+                            onSearch = { onSearchOnPhone(item) },
+                            onCancelSearch = onCancelSearch,
                         )
                     }
-                    InfoHeader(
-                        item, lookupTakenAt, isLocked, onShare = { onShare(item) },
-                        presence = presenceOf?.invoke(item),
-                        searching = search?.takeIf { it.path == item.id },
-                        onSearch = { onSearchOnPhone(item) },
-                        onCancelSearch = onCancelSearch,
-                    )
+                    if (group) {
+                        Box(pageModifier, content = content)
+                        groupActions?.invoke(this, item)
+                    } else {
+                        LockMenuBox(locked = isLocked, onToggleLock = { onToggleLock(item) }, modifier = pageModifier, content = content)
+                        ActionBar(
+                            id = item.id,
+                            locked = isLocked,
+                            onDelete = { onDelete(item) },
+                            onLock = { onLock(item) },
+                            onLockedTap = showLocked,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
                 }
-                ActionBar(
-                    id = item.id,
-                    locked = isLocked,
-                    onDelete = { onDelete(item) },
-                    onLock = { onLock(item) },
-                    onLockedTap = showLocked,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
             }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = ACTION_BAR_SPACE))
     }
 }
 
@@ -274,7 +301,8 @@ private fun InfoHeader(
     item: ViewerItem,
     lookupTakenAt: suspend (ViewerItem) -> LocalDateTime?,
     locked: Boolean,
-    onShare: () -> Unit,
+    /** Null leaves the share button out. */
+    onShare: (() -> Unit)?,
     presence: PresenceInfo? = null,
     searching: PhoneSearchRun? = null,
     onSearch: () -> Unit = {},
@@ -298,8 +326,10 @@ private fun InfoHeader(
             date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
             if (presence != null) PresenceLine(item.id, presence, searching, onSearch, onCancelSearch)
         }
-        IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {
-            Icon(Icons.Default.Share, stringResource(R.string.gallery_share), tint = Color.White)
+        if (onShare != null) {
+            IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {
+                Icon(Icons.Default.Share, stringResource(R.string.gallery_share), tint = Color.White)
+            }
         }
     }
 }

@@ -109,6 +109,14 @@ interface BackupFileDao {
     )
     fun gone(): Flow<List<BackupFileEntity>>
 
+    /** The current rows of [keys] (at most 500), e.g. the items of one missing-file group; a forgotten key has no row. */
+    @Query("SELECT * FROM backup_files WHERE `key` IN (:keys)")
+    fun observe(keys: List<String>): Flow<List<BackupFileEntity>>
+
+    /** Whether a phone file with this content is backed up to the NAS file [remotePath] now, e.g. after it was restored. */
+    @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND remote_path = :remotePath AND status = 'DONE')")
+    suspend fun hasDoneAt(sha256: String, remotePath: String): Boolean
+
     /** Files missing on the phone that the user was not told about yet. */
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")
     suspend fun countNewPhoneGone(): Int
@@ -421,6 +429,10 @@ interface ContentIndexDao {
 
     @Query("DELETE FROM content_index WHERE remote_path = :remotePath")
     fun deleteByPath(remotePath: String)
+
+    /** Contents the index knows at the NAS file [remotePath]. */
+    @Query("SELECT sha256 FROM content_index WHERE remote_path = :remotePath")
+    suspend fun shasAt(remotePath: String): List<String>
 }
 
 @Dao

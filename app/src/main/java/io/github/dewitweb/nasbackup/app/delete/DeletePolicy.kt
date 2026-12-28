@@ -24,10 +24,23 @@ data class DeletePlan(
     val afterNas: AfterNasDelete = AfterNasDelete.BACK_UP_AGAIN,
     /** Set when the phone files are deleted but their NAS copy is kept on purpose (told to the user). */
     val nasKept: NasKeepReason? = null,
+    /**
+     * The backup row of a file another app removed, for a delete of the copy that is left. For its NAS copy: the NAS file
+     * is deleted only while this row is still that missing file and nothing else uses the NAS file. For its phone file:
+     * Android is only asked while the row is still that missing NAS copy with the same phone file.
+     */
+    val soleRef: String? = null,
+    /** Size and time of the NAS file as the user saw it, for [soleRef]: a changed NAS file is kept. */
+    val nasPin: NasPin? = null,
+    /** The missing NAS path of a [soleRef] phone plan as the user saw it; Android is only asked while it is still missing. */
+    val missingNasPath: String? = null,
 ) {
     /** Phone keys and NAS path hidden from the gallery while the deletion can be undone. */
     val ids: Set<String> get() = phone.mapTo(LinkedHashSet()) { it.key } + listOfNotNull(nasPath)
 }
+
+/** Size and modification time (epoch millis) of a NAS file as read at one moment. */
+data class NasPin(val size: Long, val modifiedAt: Long)
 
 /** What the user chose for the phone copies of a NAS file deleted in the NAS tab. */
 enum class PhoneCopyChoice { DELETE_FROM_PHONE, KEEP_EXCLUDED, KEEP_BACK_UP_AGAIN }
@@ -97,6 +110,17 @@ sealed interface BatchDecision {
     /** Ask once for the whole group; the counts tell what each answer would do. */
     data class NeedsChoice(val ifPhoneOnly: BatchSummary, val ifPhoneAndNas: BatchSummary) : BatchDecision
     data class Delete(val plan: BatchPlan) : BatchDecision
+}
+
+/** Why the surviving copy of a file another app removed cannot be deleted. */
+enum class SurvivorBlock { LOCKED, SHARED, NOT_ON_NAS, UNSUPPORTED, CHANGED }
+
+/** Deleting the only copy left of a file another app removed; see [DeleteExecutor.decideSurvivor]. */
+sealed interface SurvivorDecision {
+    data class Blocked(val reason: SurvivorBlock) : SurvivorDecision
+
+    /** Ask the user to confirm, with the warning that this may be the last copy. */
+    data class Confirm(val plan: DeletePlan) : SurvivorDecision
 }
 
 /** Without a backup target a swipe only deletes from the phone; the stored mode is kept for when a NAS is set up again. */

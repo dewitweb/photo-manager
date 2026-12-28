@@ -3,8 +3,13 @@
 
 package io.github.dewitweb.nasbackup.app.gallery
 
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.delete.NasPin
+import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroup
+import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 import java.time.Instant
 import java.time.YearMonth
@@ -22,6 +27,45 @@ fun NasGalleryState.viewerRequest(opened: NasMedia): ViewerRequest {
         items.indexOfFirst { it.path == opened.path }.coerceAtLeast(0),
         LockScope.NAS,
     )
+}
+
+/**
+ * The copy that is left of each item of a missing-file group, starting at its current item: the NAS copy of a file gone
+ * from the phone, the phone file of a missing NAS copy. Item ids are the backup keys. A NAS copy shows only with its
+ * [pins] (size and time read when it was shown); without one nothing is shown.
+ */
+fun MissingPhotoGroup.viewerRequest(pins: Map<String, NasPin> = emptyMap()): ViewerRequest = ViewerRequest(
+    items.map { it.toSurvivorItem(kind, pins[it.key]) },
+    position - 1,
+    if (kind == MissingPhotoGroupKind.PHONE_GONE) LockScope.NAS else LockScope.PHONE,
+)
+
+/** No picture for a NAS copy not read yet or not readable; the image loader has nothing to load for it. */
+private data object NoNasPreview
+
+private fun BackupFileEntity.toSurvivorItem(kind: MissingPhotoGroupKind, pin: NasPin?): ViewerItem {
+    val mediaKind = MediaTypes.kindOf(name) ?: MediaKind.IMAGE
+    val path = remotePath
+    val takenAt = Instant.ofEpochMilli(capturedAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
+    val folder = relativePath.substringBeforeLast('/', "").replace("/", " / ")
+    return if (kind == MissingPhotoGroupKind.PHONE_GONE && path != null) {
+        if (pin == null) {
+            // Never a cached older picture in its place.
+            ViewerItem(key, name, mediaKind, image = NoNasPreview, preview = NoNasPreview, folder = folder, takenAt = takenAt)
+        } else {
+            // The size and time read when it was shown make the viewer's cache load the NAS file as it is now.
+            val preview = NasThumbnail(path, pin.size, pin.modifiedAt, mediaKind)
+            ViewerItem(
+                key, name, mediaKind, image = if (mediaKind == MediaKind.IMAGE) NasImage(path, pin.size, pin.modifiedAt) else preview,
+                preview = preview, folder = folder, takenAt = takenAt, video = if (mediaKind == MediaKind.VIDEO) NasVideo(path, pin.size) else null,
+            )
+        }
+    } else {
+        ViewerItem(
+            key, name, mediaKind, image = uri, preview = LocalThumbnail(uri, VIEWER_PREVIEW_PX),
+            folder = folder, takenAt = takenAt, video = if (mediaKind == MediaKind.VIDEO) LocalVideo(uri) else null,
+        )
+    }
 }
 
 private fun PhoneItem.toViewerItem() = ViewerItem(

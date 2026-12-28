@@ -128,6 +128,14 @@ class PhonePresenceSearchTest {
             PhoneSearchResult(PhonePresence.UNKNOWN, PresenceReason.PHONE_CHANGED),
             search(phoneWith(file(1) to "abc"), save = SaveResult.CHANGED).search(media),
         )
+        assertEquals(
+            PhoneSearchResult(PhonePresence.UNKNOWN, PresenceReason.NAS_CHANGED),
+            search(phoneWith(file(1) to "abc"), save = SaveResult.NAS_CHANGED).search(media),
+        )
+        assertEquals(
+            PhoneSearchResult(PhonePresence.UNKNOWN, PresenceReason.NAS_ERROR),
+            search(phoneWith(file(1) to "abc"), save = SaveResult.NAS_ERROR).search(media),
+        )
     }
 
     @Test

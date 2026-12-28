@@ -147,7 +147,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             result
         } else {
             queue.remove(id)
-            finished(summaryText(applicationContext, report))
+            finished(summaryText(applicationContext, report), report.restored)
         }
     }
 
@@ -161,10 +161,10 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
 
-    /** Reports [text] in a notification and as the output, which stays small (a short text and a time). */
-    private fun finished(text: String): Result {
+    /** Reports [text] in a notification and as the output, which stays small (a short text, a time and a count). */
+    private fun finished(text: String, restored: Int = 0): Result {
         notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreFinished(applicationContext, text))
-        return Result.success(workDataOf(KEY_SUMMARY to text, KEY_FINISHED_AT to System.currentTimeMillis()))
+        return Result.success(workDataOf(KEY_SUMMARY to text, KEY_FINISHED_AT to System.currentTimeMillis(), KEY_RESTORED to restored))
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -181,6 +181,9 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         // Output keys; WorkManager merges them into the input of the restore chained behind, so never KEY_REQUEST.
         const val KEY_SUMMARY = "summary"
         const val KEY_FINISHED_AT = "finishedAt"
+
+        /** How many files this restore put back on the phone; only in the output of a restore that finished. */
+        const val KEY_RESTORED = "restored"
         const val UNIQUE_WORK = "restore"
         private const val PROGRESS_INTERVAL_MS = 1_000L
         private const val LOG_TAG = "NasBackupRestore"

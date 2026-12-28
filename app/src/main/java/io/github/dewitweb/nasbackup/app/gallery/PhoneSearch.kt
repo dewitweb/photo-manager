@@ -82,10 +82,21 @@ interface PhoneMedia {
     fun openOriginal(file: ScannedFile): InputStream
 }
 
-/** The one phone file [file] whose content is the NAS file [remotePath], verified at [phoneEpoch] and [scanEpoch]. */
-data class FoundMatch(val file: ScannedFile, val sha256: String, val remotePath: String, val phoneEpoch: Any, val scanEpoch: Long)
+/**
+ * The one phone file [file] whose content is the NAS file [remotePath], verified at [phoneEpoch] and [scanEpoch], while
+ * the NAS file was [nasEntry].
+ */
+data class FoundMatch(
+    val file: ScannedFile,
+    val sha256: String,
+    val remotePath: String,
+    val phoneEpoch: Any,
+    val scanEpoch: Long,
+    val nasEntry: RemoteEntry,
+)
 
-enum class SaveResult { SAVED, NOT_SAVED, CHANGED }
+/** CHANGED: the phone or the app's scans changed. NAS_CHANGED: the NAS file is not the one hashed. NAS_ERROR: not read. */
+enum class SaveResult { SAVED, NOT_SAVED, CHANGED, NAS_CHANGED, NAS_ERROR }
 
 /**
  * "Search on phone" for one NAS file whose phone presence is unknown. Read-only, except [save] of one verified match.
@@ -143,6 +154,8 @@ class PhoneSearch(
                 SaveResult.SAVED -> PhoneSearchResult(PhonePresence.PRESENT, PresenceReason.FOUND)
                 SaveResult.NOT_SAVED -> PhoneSearchResult(PhonePresence.PRESENT, PresenceReason.FOUND_NOT_SAVED)
                 SaveResult.CHANGED -> unknown(PresenceReason.PHONE_CHANGED)
+                SaveResult.NAS_CHANGED -> unknown(PresenceReason.NAS_CHANGED)
+                SaveResult.NAS_ERROR -> unknown(PresenceReason.NAS_ERROR)
             }
         }
     }
@@ -281,7 +294,7 @@ class PhoneSearch(
         val matches = candidates.filter { phoneHashes.getValue(it) == nas.hex }
         return when (matches.size) {
             0 -> absent(scan)
-            1 -> Outcome.Unique(FoundMatch(matches.single(), nas.hex, media.path, phoneEpoch, epoch))
+            1 -> Outcome.Unique(FoundMatch(matches.single(), nas.hex, media.path, phoneEpoch, epoch, before))
             else -> done(PresenceReason.FOUND_NOT_SAVED, PhonePresence.PRESENT)
         }
     }

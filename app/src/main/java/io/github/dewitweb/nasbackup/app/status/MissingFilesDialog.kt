@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.status
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -49,14 +50,16 @@ data class MissingGroups(
 }
 
 /**
- * One warning for all files removed by another app. OK only confirms that the user saw it: the files stay listed in the
- * status screen. Restoring or backing up again happens only through the buttons.
+ * One warning for all files removed by another app. OK only confirms that the user saw the files shown: they stay listed
+ * in the status screen. Restoring or backing up again happens only through the buttons. View opens the copies left of
+ * one group ([onView]); that changes nothing and does not confirm the warning.
  */
 @Composable
 fun MissingFilesDialog(
     groups: MissingGroups,
     onRestore: (List<BackupFileEntity>) -> Unit,
     onBackUpAgain: (List<BackupFileEntity>) -> Unit,
+    onView: (MissingPhotoGroupKind) -> Unit,
     onOk: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -66,17 +69,31 @@ fun MissingFilesDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Group(R.string.missing_phone, groups.restorable, "missingPhone") {
-                    OutlinedButton(onClick = { onRestore(groups.restorable) }, modifier = Modifier.testTag("missingRestore")) {
-                        Text(stringResource(R.string.missing_restore))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onRestore(groups.restorable) }, modifier = Modifier.testTag("missingRestore")) {
+                            Text(stringResource(R.string.missing_restore))
+                        }
+                        OutlinedButton(onClick = { onView(MissingPhotoGroupKind.PHONE_GONE) }, modifier = Modifier.testTag("missingViewNas")) {
+                            Text(stringResource(R.string.missing_view_nas))
+                        }
                     }
                 }
-                Group(R.string.missing_phone_folder, groups.phoneOnly, "missingPhoneFolder")
+                Group(R.string.missing_phone_folder, groups.phoneOnly, "missingPhoneFolder") {
+                    Text(stringResource(R.string.missing_no_preview_folder), modifier = Modifier.testTag("missingNoPreviewFolder"))
+                }
                 Group(R.string.missing_nas, groups.nas, "missingNas") {
-                    OutlinedButton(onClick = { onBackUpAgain(groups.nas) }, modifier = Modifier.testTag("missingBackUpAgain")) {
-                        Text(stringResource(R.string.missing_back_up_again))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onBackUpAgain(groups.nas) }, modifier = Modifier.testTag("missingBackUpAgain")) {
+                            Text(stringResource(R.string.missing_back_up_again))
+                        }
+                        OutlinedButton(onClick = { onView(MissingPhotoGroupKind.NAS_GONE) }, modifier = Modifier.testTag("missingViewPhone")) {
+                            Text(stringResource(R.string.missing_view_phone))
+                        }
                     }
                 }
-                Group(R.string.missing_both, groups.both, "missingBoth")
+                Group(R.string.missing_both, groups.both, "missingBoth") {
+                    Text(stringResource(R.string.missing_no_preview_both), modifier = Modifier.testTag("missingNoPreviewBoth"))
+                }
             }
         },
         confirmButton = { TextButton(onClick = onOk, modifier = Modifier.testTag("missingOk")) { Text(stringResource(R.string.delete_ok)) } },

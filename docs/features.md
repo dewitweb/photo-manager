@@ -74,6 +74,13 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
   - **On phone, gone from NAS**: can be backed up again
   - **Gone from both**: only reported for awareness
   - **Phone folder files**: gone from phone but kept on NAS in the custom folder backup (restore manually from the NAS using an SFTP client or browser)
+- **View one group**: in the warning, **View on NAS** (gone from phone) or **View on phone** (gone from NAS) opens the remaining copies of only that group, from the first file. A banner shows the group, the position (for example "2 of 5") and **Back to notification**; the system Back does the same. Opening, swiping and going back change nothing and do not confirm the warning.
+  - **Actions per file**: **Restore** or **Back up again** queues only the shown file; **Delete NAS copy** or **Delete from phone** deletes the remaining copy after a warning that it can be the last copy. Before each action the app checks both copies again; if a copy came back, changed, cannot be checked, or is locked or used by another file, nothing is done and the reason is shown. Your delete setting still applies: with **delete phone only if already on NAS**, a file gone from the NAS is not deleted from the phone.
+  - **NAS copy as it is now**: a NAS copy is read when you view it; if it cannot be read (for example the NAS folder is not mounted), no picture is shown and the reason is. A NAS copy is only deleted while no backup, scan or NAS check runs, and only when it is unchanged since you viewed it. A phone file is only offered to Android when, right before, its NAS copy is still missing and the NAS folder can be seen; it counts as deleted only when Android reports it in the trash.
+  - **When a file leaves the group**: only after a confirmed result (its own restore finished with the file restored, the NAS copy is backed up again, or the delete ran). Queued and failed files stay, with their status. If backing up again fails, use **Status > Retry failed files**. When no file is left, the warning shows again with fresh rows.
+  - **Known limit**: if the app stops right after deleting a NAS copy and before recording it, a later check can report that file as gone from both.
+  - **No preview**: files from backup folders and files gone from both have no view; the warning tells why.
+  - **OK** confirms only the files the warning showed; files found while a group was open show in the next warning.
 
 ### Phone tab: swipe to delete
 - **Open a photo** in the Phone tab, then **swipe left** to delete it.

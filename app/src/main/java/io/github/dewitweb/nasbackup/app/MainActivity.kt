@@ -66,12 +66,15 @@ import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.showBatchNotices
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
+import io.github.dewitweb.nasbackup.app.gallery.ExoVideoPlayer
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.NasImage
 import io.github.dewitweb.nasbackup.app.gallery.PhoneDeleteDialogs
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
+import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
@@ -81,6 +84,8 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
+import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
+import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupMessage
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
@@ -229,6 +234,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { restoreVm.resume() } }
         val statusVm = viewModel { container.statusViewModel(scheduler) }
         val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
+        val missingGroupVm = viewModel { container.missingGroupViewModel(startBackup = scheduler::runNow) }
+        val missingGroup by missingGroupVm.state.collectAsStateWithLifecycle()
         val settingsVm = viewModel {
             container.settingsViewModel(onSaved = { saved ->
                 scheduler.schedulePeriodic(saved)
@@ -542,7 +549,21 @@ class MainActivity : ComponentActivity() {
         )
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
         val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
-        if (!missing.isEmpty) {
+        val group = missingGroup
+        if (group != null) {
+            // One group of the warning; closing it, or the last item resolved, shows the warning again with fresh rows.
+            MissingGroupViewer(
+                state = group,
+                onSelect = missingGroupVm::select,
+                onAct = missingGroupVm::act,
+                onConfirmDelete = missingGroupVm::confirmDelete,
+                onDismissConfirm = missingGroupVm::dismissConfirm,
+                onClose = missingGroupVm::close,
+                snackbar = snackbar,
+                lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { container.nasImages.takenAt(it) } },
+                videoPlayer = { source, modifier -> ExoVideoPlayer(source, container::nasVideoConnection, modifier) },
+            )
+        } else if (!missing.isEmpty) {
             val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows.map { it.key }) } }
             MissingFilesDialog(
                 groups = missing,
@@ -560,6 +581,9 @@ class MainActivity : ComponentActivity() {
                     scope.launch {
                         if (container.backUpMissingAgain(rows.map { it.key }) > 0) scheduler.runNow(container.settings.current())
                     }
+                },
+                onView = { kind ->
+                    missingGroupVm.open(kind, if (kind == MissingPhotoGroupKind.PHONE_GONE) missing.restorable else missing.nas)
                 },
                 onOk = {
                     acknowledge(missing.restorable + missing.phoneOnly + missing.nas + missing.both)

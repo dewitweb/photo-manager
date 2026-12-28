@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
@@ -29,12 +30,19 @@ import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
+import io.github.dewitweb.nasbackup.app.status.MissingBlock
+import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
+import io.github.dewitweb.nasbackup.app.status.MissingRestore
+import io.github.dewitweb.nasbackup.app.status.NasPreview
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
+import io.github.dewitweb.nasbackup.app.delete.NasPin
+import io.github.dewitweb.nasbackup.app.delete.nasBaseFolderThere
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.ApkDownloader
@@ -53,6 +61,8 @@ import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
@@ -111,6 +121,7 @@ import io.github.dewitweb.nasbackup.app.share.ShareCache
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
+import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
@@ -122,7 +133,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.Optional
 import java.util.UUID
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
@@ -310,6 +323,9 @@ class AppContainer(private val context: Context) {
             phoneState = phoneTrash::state,
             statOnNas = { path -> nasSessions.use { it.stat(path) } },
             requestTrash = phoneTrash::request,
+            runLock = dbBackup.runLock,
+            restoring = { restoreQueue.allPaths() },
+            deleteSoleOnNas = ::removeSoleCopy,
         )
     }
 
@@ -389,6 +405,24 @@ class AppContainer(private val context: Context) {
         return withContext(Dispatchers.IO) { nasConnector(current.sftpConfigs())() }
     }
 
+    /** Own connection, never retried: a remove sent once is not sent again to a file that may be new by then. */
+    private suspend fun removeSoleCopy(path: String): Boolean {
+        val remote = connectNas()
+        return withContext(Dispatchers.IO) {
+            try {
+                NasDeleter().deleteSoleCopy(remote, path) { e ->
+                    Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}")
+                }
+            } finally {
+                try {
+                    remote.close()
+                } catch (e: Exception) {
+                    Log.w(MISSING_TAG, "NAS connection not closed: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
     fun nasVideoConnection() = NasVideoConnection {
         val current = runBlocking { settings.current() }
@@ -466,22 +500,56 @@ class AppContainer(private val context: Context) {
      * the file changed since it was hashed; NOT_SAVED while other work runs or when the record is not free.
      */
     private suspend fun saveFound(found: FoundMatch): SaveResult = withContext(Dispatchers.IO) {
-        mediaScanLock.withLock {
-            val unchanged = try {
-                scanEpoch == found.scanEpoch && phoneMedia.epoch() == found.phoneEpoch && phoneMedia.current(found.file) == found.file
-            } catch (_: SecurityException) {
-                false
-            }
-            when {
-                !unchanged -> SaveResult.CHANGED
-                operations.busy -> SaveResult.NOT_SAVED
-                else -> try {
+        // Connected before the lock; the NAS file is read again under it, as a last-copy NAS delete holds the same lock.
+        val remote = try {
+            connectNas()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(MISSING_TAG, "Search result not saved, NAS not reached: ${e.javaClass.simpleName}")
+            return@withContext SaveResult.NAS_ERROR
+        }
+        try {
+            mediaScanLock.withLock {
+                val unchanged = try {
+                    scanEpoch == found.scanEpoch && phoneMedia.epoch() == found.phoneEpoch && phoneMedia.current(found.file) == found.file
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!unchanged) return@withLock SaveResult.CHANGED
+                nasNow(remote, found)?.let { return@withLock it }
+                if (operations.busy) return@withLock SaveResult.NOT_SAVED
+                try {
                     if (database.files().saveFound(found.file, found.sha256, found.remotePath)) SaveResult.SAVED else SaveResult.NOT_SAVED
                 } catch (e: SQLException) {
                     Log.w(MISSING_TAG, "Search result not saved: ${e.javaClass.simpleName}")
                     SaveResult.NOT_SAVED
                 }
             }
+        } finally {
+            try {
+                remote.close()
+            } catch (e: Exception) {
+                Log.w(MISSING_TAG, "NAS connection not closed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Null when the NAS file of [found] is still the one hashed, else why not. Bounded by the SFTP socket timeout. */
+    private fun nasNow(remote: RemoteFs, found: FoundMatch): SaveResult? {
+        val entry = try {
+            remote.stat(found.remotePath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(MISSING_TAG, "Search result not saved, NAS file not read: ${e.javaClass.simpleName}")
+            return SaveResult.NAS_ERROR
+        }
+        val hashed = found.nasEntry
+        return if (entry == null || entry.isDirectory || entry.size != hashed.size || hashed.modifiedAt == null || entry.modifiedAt != hashed.modifiedAt) {
+            SaveResult.NAS_CHANGED
+        } else {
+            null
         }
     }
 
@@ -547,6 +615,171 @@ class AppContainer(private val context: Context) {
     suspend fun restoreMissing(rows: List<BackupFileEntity>) {
         val paths = rows.filter { it.status == BackupStatus.PHONE_GONE && it.source == MediaStoreScanner.SOURCE }.mapNotNull { it.remotePath }.distinct()
         if (paths.isNotEmpty()) startRestore(paths)
+    }
+
+    /**
+     * One group of the missing-file warning, paged through in a viewer; see [MissingGroupViewModel]. [startBackup] runs
+     * the backup after an item was queued to be backed up again.
+     */
+    fun missingGroupViewModel(startBackup: (NasSettings) -> Unit) = MissingGroupViewModel(
+        rows = ::observeRows,
+        check = ::checkMissingCopy,
+        restore = { row ->
+            withContext(Dispatchers.IO) {
+                // Queued under the scan lock, which a last-copy NAS delete also holds: it sees this restore, or it ran first.
+                mediaScanLock.withLock {
+                    val path = row.remotePath
+                    when {
+                        path == null || !unchanged(row) -> MissingRestore(block = MissingBlock.CHANGED)
+                        path in restoreQueue.allPaths() -> MissingRestore(block = MissingBlock.BUSY)
+                        else -> RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, listOf(path)).workId
+                            ?.let { MissingRestore(workId = it) } ?: MissingRestore(block = MissingBlock.BUSY)
+                    }
+                }
+            }
+        },
+        backUpAgain = { row ->
+            if (backUpMissingAgain(listOf(row.key)) > 0) {
+                startBackup(settings.current())
+                null
+            } else {
+                MissingBlock.CHANGED
+            }
+        },
+        decideDelete = { row -> withContext(Dispatchers.IO) { deleteExecutor.decideSurvivor(row) } },
+        // A phone file goes as a grouped delete, which checks it again right before Android asks and acts only on the actual trash state.
+        scheduleDelete = { plan ->
+            if (plan.nasPath == null) {
+                deletions.scheduleBatch(BatchPlan(listOf(plan))) != null
+            } else {
+                deletions.schedule(plan)
+                true
+            }
+        },
+        executed = deletions.executed,
+        hidden = deletions.hidden,
+        restoreEnded = { id, path ->
+            WorkManager.getInstance(context).getWorkInfoByIdFlow(id).map { info ->
+                when {
+                    // No record: still waiting while its list is kept, otherwise it cannot be confirmed.
+                    info == null -> if (withContext(Dispatchers.IO) { path in restoreQueue.allPaths() }) null else false
+                    !info.state.isFinished -> null
+                    else -> info.state == WorkInfo.State.SUCCEEDED && info.outputData.getInt(RestoreWorker.KEY_RESTORED, -1) == 1
+                }
+            }
+        },
+        restoredCopy = { row ->
+            val sha = row.sha256
+            val path = row.remotePath
+            sha != null && path != null &&
+                withContext(Dispatchers.IO) { database.files().get(row.key) == null && database.files().hasDoneAt(sha, path) }
+        },
+        previewNas = ::previewNas,
+    )
+
+    private fun observeRows(keys: List<String>): Flow<List<BackupFileEntity>> {
+        val parts = keys.chunked(MAX_KEYS).map { database.files().observe(it) }
+        return if (parts.isEmpty()) flowOf(emptyList()) else combine(parts) { lists -> lists.flatMap { it } }
+    }
+
+    /**
+     * Checks right before an explicit action on [snapshot], a file another app removed: the operation gate is open, no
+     * delete or restore of it runs, its backup row is unchanged, the missing copy is still missing and the surviving copy
+     * is still there unchanged. Null when the action may start; otherwise why not. Anything not known blocks.
+     */
+    private suspend fun checkMissingCopy(snapshot: BackupFileEntity): MissingBlock? = withContext(Dispatchers.IO) {
+        val ticket = operations.tryEnter() ?: return@withContext MissingBlock.BUSY
+        ticket.use {
+            val path = snapshot.remotePath
+            val hidden = deletions.hidden.value
+            if (snapshot.key in hidden || (path != null && (path in hidden || path in restoreQueue.allPaths()))) return@use MissingBlock.BUSY
+            when (snapshot.status) {
+                BackupStatus.PHONE_GONE -> {
+                    if (path == null) return@use MissingBlock.CHANGED
+                    if (scanPhone(settings.current()) == null) return@use MissingBlock.UNKNOWN
+                    if (!unchanged(snapshot)) return@use MissingBlock.CHANGED
+                    when (phonePresence.value?.of(path)) {
+                        PhonePresence.ABSENT -> {}
+                        PhonePresence.PRESENT -> return@use MissingBlock.REAPPEARED
+                        else -> return@use MissingBlock.UNKNOWN
+                    }
+                    if (!baseThere(path)) return@use MissingBlock.UNKNOWN
+                    val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
+                    when {
+                        entry.isEmpty -> MissingBlock.SURVIVOR_GONE
+                        entry.get().isDirectory || entry.get().size != snapshot.size -> MissingBlock.CHANGED
+                        else -> null
+                    }
+                }
+                BackupStatus.NAS_GONE -> {
+                    if (!unchanged(snapshot)) return@use MissingBlock.CHANGED
+                    val phone = phoneFile(snapshot) ?: return@use MissingBlock.UNKNOWN
+                    when {
+                        phone.isEmpty -> return@use MissingBlock.SURVIVOR_GONE
+                        phone.get() != (snapshot.size to snapshot.modifiedAt) -> return@use MissingBlock.CHANGED
+                    }
+                    if (path == null) return@use null
+                    if (!baseThere(path)) return@use MissingBlock.UNKNOWN
+                    val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
+                    if (entry.isPresent) MissingBlock.REAPPEARED else null
+                }
+                else -> MissingBlock.CHANGED
+            }
+        }
+    }
+
+    private suspend fun unchanged(snapshot: BackupFileEntity): Boolean {
+        val row = database.files().get(snapshot.key) ?: return false
+        return row.status == snapshot.status && row.remotePath == snapshot.remotePath && row.sha256 == snapshot.sha256 && row.uri == snapshot.uri &&
+            row.size == snapshot.size && row.modifiedAt == snapshot.modifiedAt
+    }
+
+    /** Whether the NAS base folder of [path] is there now; false when it is not (e.g. not mounted) or cannot be read. */
+    private suspend fun baseThere(path: String): Boolean = try {
+        nasBaseFolderThere(settings.current(), path) { p -> nasSessions.use { it.stat(p) } }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(MISSING_TAG, "NAS folder not checked: ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** The NAS copy of [row] as it is now, read when the group viewer first shows it; see [NasPreview]. */
+    private suspend fun previewNas(row: BackupFileEntity): NasPreview = withContext(Dispatchers.IO) {
+        val path = row.remotePath ?: return@withContext NasPreview(block = MissingBlock.CHANGED)
+        if (!baseThere(path)) return@withContext NasPreview(block = MissingBlock.UNKNOWN)
+        val entry = statNas(path) ?: return@withContext NasPreview(block = MissingBlock.UNKNOWN)
+        val found = entry.orElse(null) ?: return@withContext NasPreview(block = MissingBlock.SURVIVOR_GONE)
+        val time = found.modifiedAt
+        if (found.isDirectory || time == null) NasPreview(block = MissingBlock.CHANGED) else NasPreview(NasPin(found.size, time.toEpochMilli()))
+    }
+
+    /** The NAS entry at [path] (empty when there is none), or null when the NAS cannot be read now. */
+    private suspend fun statNas(path: String): Optional<RemoteEntry>? = try {
+        Optional.ofNullable(nasSessions.use { it.stat(path) })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(MISSING_TAG, "NAS copy not checked: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** Size and modification time of the phone file of [row] now (empty when it is gone), or null when not readable. */
+    private fun phoneFile(row: BackupFileEntity): Optional<Pair<Long, Long>>? = try {
+        if (row.source == MediaStoreScanner.SOURCE) {
+            val id = row.key.removePrefix("${MediaStoreScanner.SOURCE}:").toLongOrNull() ?: return null
+            Optional.ofNullable(MediaStoreScanner(context.contentResolver).scanOne(id)?.let { it.size to it.modifiedAt })
+        } else {
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            context.contentResolver.query(row.uri.toUri(), columns, null, null, null)?.use { c ->
+                Optional.ofNullable(if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null)
+            }
+        }
+    } catch (_: FileNotFoundException) {
+        Optional.empty()
+    } catch (e: RuntimeException) {
+        Log.w(MISSING_TAG, "Phone copy not checked: ${e.javaClass.simpleName}")
+        null
     }
 
     /** All photos/videos in the NAS folder [path] and its subfolders, for restoring a whole folder. */

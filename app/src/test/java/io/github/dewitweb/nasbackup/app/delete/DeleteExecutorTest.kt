@@ -45,8 +45,10 @@ class DeleteExecutorTest {
     private var settings = NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo")
 
     private var afterNasDelete: () -> Unit = {}
+    private var beforeNasDelete: () -> Unit = {}
+    private val cleanupFailures = mutableListOf<Exception>()
 
-    private fun executor() = DeleteExecutor(
+    private fun executor(runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet()) = DeleteExecutor(
         db,
         deleteOnNas = { p ->
             nas.connect().use { NasDeleter().delete(it, p) }
@@ -55,6 +57,14 @@ class DeleteExecutorTest {
         existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
         trashPhone = { uris -> trashed += uris; confirmTrash },
         settings = { settings.copy(phoneSwipeDelete = mode) },
+        mediaScanLock = scanLock,
+        statOnNas = { p -> nas.connect().use { it.stat(p) } },
+        runLock = runLock,
+        restoring = { restoring },
+        deleteSoleOnNas = { p ->
+            beforeNasDelete()
+            nas.connect().use { NasDeleter().deleteSoleCopy(it, p) { e -> cleanupFailures += e } }
+        },
     )
 
     private fun row(id: Int, remotePath: String? = path, status: BackupStatus = BackupStatus.DONE, source: String = "media") = BackupFileEntity(
@@ -691,5 +701,174 @@ class DeleteExecutorTest {
 
         assertEquals(listOf(NasFileReport(path, true)), report.nas)
         assertTrue(report.complete)
+    }
+
+    @Test
+    fun `group delete of the NAS copy of a file gone from the phone removes the NAS file and the row`() = runTest {
+        val gone = row(1, status = BackupStatus.PHONE_GONE)
+        db.files().upsert(listOf(gone))
+        val scan = Mutex()
+        val ex = executor(scanLock = scan)
+
+        val plan = (ex.decideSurvivor(gone) as SurvivorDecision.Confirm).plan
+        assertEquals(DeletePlan(nasPath = path, soleRef = "media:1"), plan)
+        // Its own content index entry is no other use of the NAS file.
+        db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), ex.execute(plan.copy(nasPin = NasPin(1, 0))))
+
+        assertFalse(path in nas.files)
+        assertNull(db.files().get("media:1"))
+        assertNull(db.contentIndex().find("sha1"))
+        assertFalse(scan.isLocked)
+        assertTrue(db.files().gone().first().none { it.status == BackupStatus.BOTH_GONE })
+    }
+
+    @Test
+    fun `group delete of a NAS copy is blocked when it is locked, shared or the row changed`() = runTest {
+        val gone = row(1, status = BackupStatus.PHONE_GONE)
+        db.files().upsert(listOf(gone, row(2)))
+        assertEquals(SurvivorDecision.Blocked(SurvivorBlock.SHARED), executor().decideSurvivor(gone))
+
+        db.files().delete(listOf("media:2"))
+        db.locks().lock(LockEntity(LockScope.NAS, path))
+        assertEquals(SurvivorDecision.Blocked(SurvivorBlock.LOCKED), executor().decideSurvivor(gone))
+
+        db.files().upsert(listOf(gone.copy(status = BackupStatus.BOTH_GONE)))
+        assertEquals(SurvivorDecision.Blocked(SurvivorBlock.CHANGED), executor().decideSurvivor(gone))
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `regression - a NAS copy used by another row after the confirmation is kept with every row`() = runTest {
+        val gone = row(1, status = BackupStatus.PHONE_GONE)
+        db.files().upsert(listOf(gone))
+        val ex = executor()
+        val plan = (ex.decideSurvivor(gone) as SurvivorDecision.Confirm).plan.copy(nasPin = NasPin(1, 0))
+        db.files().upsert(listOf(row(2)))
+
+        assertTrue(ex.execute(plan) is DeleteOutcome.Failed)
+
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `group delete of a phone file gone from the NAS follows the delete setting and leaves no BOTH_GONE row`() = runTest {
+        val gone = row(1, status = BackupStatus.NAS_GONE)
+        db.files().upsert(listOf(gone))
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        assertEquals(SurvivorDecision.Blocked(SurvivorBlock.NOT_ON_NAS), executor().decideSurvivor(gone))
+
+        mode = PhoneDeleteMode.PHONE_ONLY
+        val ex = executor()
+        val plan = (ex.decideSurvivor(gone) as SurvivorDecision.Confirm).plan
+        assertEquals(DeletePlan(phone = listOf(target(1)), soleRef = "media:1", missingNasPath = path), plan)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), ex.execute(plan))
+
+        assertEquals(listOf(listOf("content://media/1")), trashed)
+        assertNull(db.files().get("media:1"))
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `group delete of a folder file gone from the NAS is not supported`() = runTest {
+        val gone = row(1, status = BackupStatus.NAS_GONE, source = "folder")
+        db.files().upsert(listOf(gone))
+        mode = PhoneDeleteMode.PHONE_ONLY
+        assertEquals(SurvivorDecision.Blocked(SurvivorBlock.UNSUPPORTED), executor().decideSurvivor(gone))
+    }
+
+    @Test
+    fun `regression - a last phone copy is checked against the NAS right before Android asks and goes by the actual trash state`() = runTest {
+        mode = PhoneDeleteMode.PHONE_ONLY
+        val gone = row(1, status = BackupStatus.NAS_GONE)
+        onPhone(gone)
+        val batch = BatchPlan(listOf((batchExecutor().decideSurvivor(gone) as SurvivorDecision.Confirm).plan))
+
+        // The NAS copy is there again.
+        assertEquals(BatchNote.NAS_CHANGED, batchExecutor().executeBatch(batch, gate).phone.single().note)
+        // The NAS folder cannot be seen (not mounted).
+        nas.files.remove(path)
+        nas.dirs.remove("/photo")
+        assertEquals(BatchNote.UNKNOWN, batchExecutor().executeBatch(batch, gate).phone.single().note)
+        nas.dirs += "/photo"
+        // The row moved to another NAS path.
+        db.files().upsert(listOf(gone.copy(remotePath = "/photo/b.jpg")))
+        assertTrue(batchExecutor().executeBatch(batch, gate).results.isEmpty())
+        assertTrue(built.isEmpty())
+
+        // Android answers OK, but nothing is in the trash.
+        db.files().upsert(listOf(gone))
+        answer = { true }
+        assertTrue(batchExecutor().executeBatch(batch, gate).results.isEmpty())
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+
+        // Android answers no, but the item is in the trash.
+        answer = { uris -> trashOnPhone(uris); false }
+        val report = batchExecutor().executeBatch(batch, gate)
+        assertEquals(listOf(DeleteResult(batch.plans.single(), DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false))), report.results)
+        assertNull(db.files().get("media:1"))
+    }
+
+    @Test
+    fun `regression - a trashed last phone copy that could not be recorded is not reported done`() = runTest {
+        mode = PhoneDeleteMode.PHONE_ONLY
+        val gone = row(1, status = BackupStatus.NAS_GONE)
+        onPhone(gone)
+        nas.files.remove(path)
+        val batch = BatchPlan(listOf((batchExecutor().decideSurvivor(gone) as SurvivorDecision.Confirm).plan))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_deletes BEFORE DELETE ON backup_files BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+
+        val outcome = batchExecutor().executeBatch(batch, gate).results.single().outcome as DeleteOutcome.Failed
+
+        assertTrue(outcome.phoneTrashed)
+        assertTrue(outcome.cause is PhoneCopyUnrecorded)
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - a last NAS copy is kept unless it is unchanged since shown, alone and no other work runs`() = runTest {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        val plan = DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))
+        val busy = Mutex().also { it.lock() }
+
+        assertTrue(executor().execute(plan.copy(nasPin = null)) is DeleteOutcome.Failed)
+        assertTrue(executor().execute(plan.copy(nasPin = NasPin(1, 5))) is DeleteOutcome.Failed)
+        assertTrue(executor(runLock = busy).execute(plan) is DeleteOutcome.Failed)
+        assertTrue(executor(scanLock = busy).execute(plan) is DeleteOutcome.Failed)
+        assertTrue(executor(restoring = setOf(path)).execute(plan) is DeleteOutcome.Failed)
+        db.contentIndex().put(ContentIndexEntity("other", path, 1))
+        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        db.contentIndex().deleteByPath(path)
+        nas.dirs.remove("/photo")
+        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - a last NAS copy counts as deleted only when the NAS confirmed its remove`() = runTest {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
+        val plan = DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))
+
+        // The connection drops before the NAS answered.
+        beforeNasDelete = { throw RemoteFsException("connection dropped") }
+        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        assertTrue(path in nas.files)
+        // The share is unmounted after the checks: the file looks gone, but no remove was confirmed.
+        beforeNasDelete = {
+            nas.dirs.remove("/photo")
+            nas.files.remove(path)
+        }
+        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertEquals(path, db.contentIndex().find("sha1")?.remotePath)
+        assertTrue(cleanupFailures.isEmpty())
     }
 }

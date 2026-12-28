@@ -68,7 +68,8 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
    - **Deleted from both phone and NAS**: reported for awareness (cannot be restored).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
-3. Tap **OK** to close.
+3. To check files one by one, tap **View on NAS** or **View on phone**. Swipe up and down through only that group. For the shown file, tap **Restore**, **Back up again**, **Delete NAS copy** or **Delete from phone**. A delete asks first, because the remaining copy can be the last one. If a backup again fails, use **Status > Retry failed files**. Tap **Back to notification** (or Back) to return.
+4. Tap **OK** to close.
 
 ## Browse the NAS gallery
 
