@@ -85,6 +85,207 @@ class BackupDatabaseTest {
         assertEquals(listOf("media:1"), dao.bySource("media").map { it.key })
     }
 
+    private suspend fun backedUp(vararg ids: Int) {
+        dao.applyScan("media", ids.map { scanned(it) })
+        ids.forEach { dao.markDone("media:$it", "sha$it", "/p/$it.jpg", at = 9) }
+    }
+
+    @Test
+    fun `a backed-up file removed by another app keeps its evidence, a file without backup is forgotten`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+
+        dao.applyScan("media", emptyList())
+
+        val gone = dao.get("media:1")!!
+        assertEquals(BackupStatus.PHONE_GONE, gone.status)
+        assertEquals("/p/1.jpg", gone.remotePath)
+        assertEquals("sha1", gone.sha256)
+        assertNull(dao.get("media:2"))
+        assertEquals(listOf("media:1"), dao.gone().first().map { it.key })
+        assertEquals(0, dao.pending().size)
+    }
+
+    @Test
+    fun `files outside the scan are never taken for removed`() = runTest {
+        backedUp(1, 2)
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(9)))
+        dao.markExcluded("media:9")
+
+        dao.applyScan("media", emptyList(), covers = { it.key == "media:2" })
+
+        assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:2")!!.status)
+        assertEquals(BackupStatus.EXCLUDED, dao.get("media:9")!!.status)
+    }
+
+    @Test
+    fun `waiting files outside the scan are not kept for upload, consented and excluded files keep their state`() = runTest {
+        backedUp(2)
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.markExcluded("media:3")
+        dao.transition("media:2", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/2.jpg")
+        assertEquals(1, dao.rebackup(listOf("media:2")))
+
+        dao.applyScan("media", emptyList(), covers = { false })
+
+        assertNull(dao.get("media:1"))
+        assertEquals(listOf("media:2"), dao.pending().map { it.key })
+        assertEquals(BackupStatus.EXCLUDED, dao.get("media:3")!!.status)
+
+        dao.applyScan("media", emptyList())
+
+        assertEquals(BackupStatus.BOTH_GONE, dao.get("media:2")!!.status)
+        assertEquals("sha2", dao.get("media:2")!!.sha256)
+        assertNull(dao.get("media:3"))
+        assertEquals(0, dao.pending().size)
+    }
+
+    @Test
+    fun `a backed-up file under a new key is matched by content and not reported missing`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg")))
+
+        assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
+        assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
+
+        val settled = dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+
+        assertEquals(Settled(listOf("media:1" to "media:100")), settled)
+        assertNull(dao.get("media:1"))
+        val moved = dao.get("media:100")!!
+        assertEquals(BackupStatus.DONE, moved.status)
+        assertEquals("/p/1.jpg", moved.remotePath)
+        assertEquals("sha1", moved.sha256)
+        assertEquals(0, dao.pending().size)
+        assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
+    }
+
+    @Test
+    fun `a new file of the same size and name with other content does not hide a removed file`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg")))
+
+        dao.settleMoves("media", setOf("media:100"), { true }) { "other" }
+
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+        assertEquals(listOf("media:100"), dao.pending().map { it.key })
+    }
+
+    @Test
+    fun `a missing file stays held while a new file of its size cannot be read`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(100)))
+
+        val failed = dao.settleMoves("media", setOf("media:100"), { true }) { throw java.io.IOException("busy") }
+
+        assertEquals(Settled(unreadable = 1), failed)
+        assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
+        assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
+
+        dao.applyScan("media", listOf(scanned(100)))
+        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
+        assertNull(dao.get("media:1"))
+    }
+
+    @Test
+    fun `a file already reported missing is settled when its content is found under a new key`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", emptyList())
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+
+        dao.applyScan("media", listOf(scanned(100)))
+        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+
+        assertNull(dao.get("media:1"))
+        assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
+        assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
+    }
+
+    @Test
+    fun `settling leaves rows alone that changed after they were read`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(100)))
+        val old = dao.get("media:1")!!
+        val found = dao.get("media:100")!!
+        dao.markDone("media:100", "sha100", "/p/100.jpg", at = 10)
+
+        assertEquals(emptyList<Pair<String, String>>(), dao.settle(listOf(Move(old, found)), listOf(old.copy(size = 1))))
+
+        assertEquals(old, dao.get("media:1"))
+        assertEquals("/p/100.jpg", dao.get("media:100")!!.remotePath)
+    }
+
+    @Test
+    fun `acknowledging keeps the evidence and a new case warns again`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", emptyList())
+        dao.acknowledgeGone(listOf("media:1"))
+        assertEquals(GONE_ACKNOWLEDGED, dao.get("media:1")!!.lastError)
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+        assertEquals(0, dao.countNewPhoneGone())
+
+        dao.applyScan("media", listOf(scanned(1)))
+        assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
+        dao.applyScan("media", emptyList())
+        assertNull(dao.get("media:1")!!.lastError)
+        assertEquals(1, dao.countNewPhoneGone())
+
+        assertEquals(1, dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/p/1.jpg"))
+        dao.applyScan("media", listOf(scanned(1)))
+        assertEquals(BackupStatus.NAS_GONE, dao.get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a file missing on the NAS is only backed up again with consent, also after it changed`() = runTest {
+        backedUp(1)
+        dao.transition("media:1", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/1.jpg")
+        assertEquals(0, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))))
+        assertEquals(BackupStatus.NAS_GONE, dao.get("media:1")!!.status)
+
+        dao.applyScan("media", emptyList())
+        assertEquals(BackupStatus.BOTH_GONE, dao.get("media:1")!!.status)
+        assertEquals(0, dao.rebackup(listOf("media:1")))
+
+        dao.applyScan("media", listOf(scanned(1)))
+        assertEquals(1, dao.rebackup(listOf("media:1")))
+        assertEquals(listOf("media:1"), dao.pending().map { it.key })
+        assertNull(dao.get("media:1")!!.remotePath)
+    }
+
+    @Test
+    fun `a status change wins over a late upload result and a stale check`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", emptyList())
+        dao.markDone("media:1", "other", "/q", at = 10)
+        dao.markFailed("media:1", "late")
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+        assertEquals("/p/1.jpg", dao.get("media:1")!!.remotePath)
+
+        assertEquals(0, dao.transition("media:1", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/1.jpg"))
+        assertEquals(0, dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/elsewhere"))
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+    }
+
+    @Test
+    fun `missing phone files are resolved only when their content is back`() = runTest {
+        backedUp(1, 2)
+        dao.applyScan("media", emptyList())
+
+        // Restore queued or failed: nothing changes.
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+
+        val restored = dao.get("media:1")!!.copy(key = "media:50", uri = "content://media/external_primary/file/50", status = BackupStatus.DONE, lastError = null)
+        assertEquals(listOf("media:1"), dao.recordRestored(restored))
+        assertNull(dao.get("media:1"))
+        assertEquals(BackupStatus.DONE, dao.get("media:50")!!.status)
+
+        dao.applyScan("media", listOf(scanned(50), scanned(60)))
+        dao.markDone("media:60", "sha2", "/p/60.jpg", at = 9)
+        assertNull(dao.get("media:2"))
+    }
+
     @Test
     fun `failures count attempts and can be retried`() = runTest {
         dao.applyScan("media", listOf(scanned(1)))

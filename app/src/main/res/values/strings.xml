@@ -15,6 +15,7 @@
     <string name="attention_host_key_changed">De NAS heeft zich met een andere sleutel gemeld dan eerder. De backup is gestopt; controleer of dit klopt voordat je verdergaat.</string>
     <string name="attention_no_media_permission">De app heeft geen toegang tot foto\'s en video\'s. Geef toestemming in de app.</string>
     <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
+    <string name="attention_media_unreadable">De foto\'s en video\'s konden niet worden gelezen. Er is niets van geback-upt; de app probeert het later opnieuw.</string>
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
 
     <string name="tab_phone">Telefoon</string>
@@ -96,9 +97,24 @@
         <item quantity="other">Alle %1$d geback-upte bestanden staan nog op de NAS.</item>
     </plurals>
     <plurals name="status_verify_missing">
-        <item quantity="one">1 bestand ontbrak op de NAS en wordt opnieuw geback-upt.</item>
-        <item quantity="other">%1$d bestanden ontbraken op de NAS en worden opnieuw geback-upt.</item>
+        <item quantity="one">1 bestand ontbreekt op de NAS. Het wordt alleen opnieuw geback-upt als je dat kiest.</item>
+        <item quantity="other">%1$d bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.</item>
     </plurals>
+    <string name="status_missing">Verwijderd door een andere app</string>
+    <string name="status_show_missing">Verwijderde bestanden bekijken</string>
+    <string name="status_phone_gone">Verwijderd van de telefoon</string>
+    <string name="status_nas_gone">Ontbreekt op de NAS</string>
+    <string name="missing_title">Bestanden verwijderd door een andere app</string>
+    <string name="missing_phone">Verwijderd van de telefoon, nog op de NAS:</string>
+    <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
+    <string name="missing_nas">Verwijderd van de NAS, nog op de telefoon:</string>
+    <string name="missing_both">Verwijderd van de telefoon én de NAS (niet te herstellen):</string>
+    <plurals name="missing_more">
+        <item quantity="one">en nog 1 bestand</item>
+        <item quantity="other">en nog %1$d bestanden</item>
+    </plurals>
+    <string name="missing_restore">Terugzetten</string>
+    <string name="missing_back_up_again">Opnieuw back-uppen</string>
     <string name="status_verify_unreachable">De NAS is niet bereikbaar. Probeer het later opnieuw.</string>
     <string name="status_verify_needs_user">Kan niet inloggen op de NAS: controleer het wachtwoord of de host key in de instellingen.</string>
     <string name="status_failed_files">Mislukte bestanden</string>

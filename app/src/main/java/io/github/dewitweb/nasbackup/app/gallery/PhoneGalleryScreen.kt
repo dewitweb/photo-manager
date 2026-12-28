@@ -202,6 +202,8 @@ private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
         BackupStatus.FAILED -> Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, R.string.status_failed)
         BackupStatus.PENDING, null -> Triple(Icons.Default.CloudUpload, Color.Gray, R.string.status_pending)
         BackupStatus.EXCLUDED -> Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_excluded)
+        BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> Triple(Icons.Default.CloudOff, MaterialTheme.colorScheme.error, R.string.status_nas_gone)
+        BackupStatus.PHONE_GONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_phone_gone)
     }
     Icon(
         icon,

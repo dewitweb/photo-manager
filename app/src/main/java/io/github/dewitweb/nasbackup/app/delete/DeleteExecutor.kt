@@ -11,6 +11,8 @@ import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the user swiped away: a phone item or a NAS file, with the user's answer if the dialog asked one. */
 sealed interface DeleteTarget {
@@ -21,6 +23,8 @@ sealed interface DeleteTarget {
 /**
  * Loads the facts for [DeletePolicy] and carries out a [DeletePlan]: phone files to the Android trash first, then the
  * NAS file, then the database. Locks, shared NAS files and whether a NAS is set up are checked again right before deleting.
+ * The app's own deletes update the database right away, under the same locks as the scans and the NAS check, so they are
+ * never reported as files removed by another app.
  */
 class DeleteExecutor(
     private val db: BackupDatabase,
@@ -29,6 +33,10 @@ class DeleteExecutor(
     private val existsOnNas: suspend (path: String) -> Boolean,
     private val trashPhone: suspend (uris: List<String>) -> Boolean,
     private val settings: suspend () -> NasSettings,
+    /** Held by the media scan; held here while phone files are trashed and forgotten. */
+    private val mediaScanLock: Mutex = Mutex(),
+    /** Held by the NAS check and NAS moves; held here while a NAS file is deleted and forgotten. */
+    private val nasLock: Mutex = Mutex(),
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
@@ -56,7 +64,7 @@ class DeleteExecutor(
     suspend fun nasFacts(path: String): NasFacts = NasFacts(
         path = path,
         locked = locks.isLocked(LockScope.NAS, path),
-        phoneCopies = files.byRemotePath(path).map {
+        phoneCopies = files.byRemotePath(path).filterNot { it.status == BackupStatus.PHONE_GONE || it.status == BackupStatus.BOTH_GONE }.map {
             PhoneCopy(PhoneTarget(it.key, it.uri), locks.isLocked(LockScope.PHONE, it.key), inMediaStore = it.source == MediaStoreScanner.SOURCE)
         },
     )
@@ -82,8 +90,13 @@ class DeleteExecutor(
                 kept = keepReason
             }
         }
-        if (keys.isNotEmpty() && !trashPhone(plan.phone.map { it.uri })) return DeleteOutcome.Cancelled
-        if (nasPath != null) {
+        if (keys.isNotEmpty()) {
+            val trashed = mediaScanLock.withLock {
+                trashPhone(plan.phone.map { it.uri }).also { if (it) files.delete(keys.toList()) }
+            }
+            if (!trashed) return DeleteOutcome.Cancelled
+        }
+        if (nasPath != null) nasLock.withLock {
             try {
                 deleteOnNas(nasPath)
             } catch (e: CancellationException) {
@@ -98,7 +111,7 @@ class DeleteExecutor(
                 }
                 if (!gone) return DeleteOutcome.Failed(phoneTrashed = keys.isNotEmpty(), cause = e)
             }
-            forgetNasCopy(nasPath, keys, plan.afterNas)
+            forgetNasCopy(nasPath, plan.afterNas)
         }
         return DeleteOutcome.Done(phoneTrashed = keys.isNotEmpty(), nasDeleted = nasPath != null, nasKept = kept)
     }
@@ -108,11 +121,12 @@ class DeleteExecutor(
         keys.all { key -> files.get(key)?.let { it.status == BackupStatus.DONE && it.remotePath == nasPath } == true }
 
     /** No backup row may keep pointing at the deleted file: identical photos share one NAS file. */
-    private suspend fun forgetNasCopy(path: String, trashed: Set<String>, after: AfterNasDelete) = db.withTransaction {
+    private suspend fun forgetNasCopy(path: String, after: AfterNasDelete) = db.withTransaction {
         db.contentIndex().deleteByPath(path)
         files.byRemotePath(path).forEach { row ->
             when {
-                row.key in trashed -> files.delete(listOf(row.key))
+                // Not on the phone any more: with the NAS copy deleted on purpose, nothing is left to restore.
+                row.status == BackupStatus.PHONE_GONE || row.status == BackupStatus.BOTH_GONE -> files.delete(listOf(row.key))
                 after == AfterNasDelete.EXCLUDE -> files.markExcluded(row.key)
                 else -> files.markPending(row.key)
             }

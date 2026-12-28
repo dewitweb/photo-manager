@@ -73,7 +73,10 @@ import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
+import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -186,6 +189,14 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
         }
+        // Files removed by another app: watched on the phone while the app is shown, on the NAS when its tab opens.
+        LaunchedEffect(hasMediaPermission, target) {
+            if (!hasMediaPermission || target == null || target == BackupTargetState.NONE) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { container.watchMissing() }
+        }
+        LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
+        val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+        var showAllMissing by rememberSaveable { mutableStateOf(false) }
 
         Scaffold(
             bottomBar = {
@@ -268,6 +279,7 @@ class MainActivity : ComponentActivity() {
                         onRetryFailed = statusVm::retryFailedFiles,
                         onVerifyNas = statusVm::verifyNas,
                         modifier = modifier,
+                        onShowMissing = { showAllMissing = true },
                         target = target ?: BackupTargetState.NONE,
                     )
                     Tab.SETTINGS -> SettingsScreen(
@@ -300,6 +312,34 @@ class MainActivity : ComponentActivity() {
             )
         }
         ShareProgressDialog(share)
+        // Built from the database, so files found missing in the background are shown too, once, as one warning.
+        val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
+        if (!missing.isEmpty) {
+            val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows.map { it.key }) } }
+            MissingFilesDialog(
+                groups = missing,
+                onRestore = { rows ->
+                    scope.launch {
+                        try {
+                            container.restoreMissing(rows)
+                            container.acknowledgeMissing(rows.map { it.key })
+                        } catch (e: Exception) {
+                            Log.w(MISSING_TAG, "Cannot queue the restore: ${e.javaClass.simpleName}")
+                        }
+                    }
+                },
+                onBackUpAgain = { rows ->
+                    scope.launch {
+                        if (container.backUpMissingAgain(rows.map { it.key }) > 0) scheduler.runNow(container.settings.current())
+                    }
+                },
+                onOk = {
+                    acknowledge(missing.restorable + missing.phoneOnly + missing.nas + missing.both)
+                    showAllMissing = false
+                },
+                onDismiss = { if (showAllMissing) showAllMissing = false },
+            )
+        }
     }
 
     @Composable
@@ -364,6 +404,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_RESUME_RESTORE = "io.github.dewitweb.nasbackup.RESUME_RESTORE"
+        private const val MISSING_TAG = "NasBackupMissing"
 
         /** Without a NAS the NAS and restore tabs are hidden. */
         internal fun visibleTabs(target: BackupTargetState): List<Tab> =

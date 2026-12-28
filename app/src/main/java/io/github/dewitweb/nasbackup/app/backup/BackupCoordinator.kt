@@ -6,6 +6,8 @@ package io.github.dewitweb.nasbackup.app.backup
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.data.Settled
+import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
@@ -18,6 +20,7 @@ import io.github.dewitweb.nasbackup.core.backup.MirrorTargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.Relocator
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
+import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.backup.StopReason
 import io.github.dewitweb.nasbackup.core.backup.TargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.UploadEngine
@@ -48,6 +51,8 @@ sealed interface BackupOutcome {
         val unreadableFolders: List<BackupFolder> = emptyList(),
         /** Photos/videos already on the NAS that were moved to the current folder layout. */
         val relocated: Int = 0,
+        /** MediaStore did not answer: no photos/videos were backed up and none were found missing. */
+        val mediaUnreadable: Boolean = false,
     ) : BackupOutcome
 
     /** NAS not reachable; [remaining] files are still pending and should be retried later. */
@@ -74,6 +79,8 @@ class BackupCoordinator(
     private val dao: BackupFileDao,
     private val index: UploadIndex,
     private val scanMedia: (includeVideos: Boolean) -> List<ScannedFile>,
+    /** Which known photos/videos a media scan could see ([MediaStoreScanner.scope]); only those can be found missing. */
+    private val mediaScope: (includeVideos: Boolean) -> (BackupFileEntity) -> Boolean = { { true } },
     private val scanFolder: (BackupFolder) -> List<ScannedFile>,
     private val openFile: (BackupFileEntity) -> LocalFile,
     private val connector: (List<SftpConfig>) -> (() -> RemoteFs),
@@ -84,20 +91,37 @@ class BackupCoordinator(
     private val onMoved: suspend (from: String, to: String) -> Unit = { _, _ -> },
     /** Shared with restoring, so a scan never drops or re-adds a restored photo while its backup record is written. */
     private val mediaScanLock: Mutex = Mutex(),
+    /** Shared with the NAS check and NAS deletes, so they never see a NAS file half moved. */
+    private val nasLock: Mutex = Mutex(),
+    /** Called after a scan found backed-up files under a new key (see [settleMoves]), so data tied to the key can follow. */
+    private val onSettled: suspend (Settled) -> Unit = {},
 ) {
     suspend fun run(settings: NasSettings, progress: BackupProgress = BackupProgress { _, _, _, _, _ -> }): BackupOutcome {
         settings.problems().takeIf { it.isNotEmpty() }?.let { return BackupOutcome.NotConfigured(it) }
 
+        // Only files this run found and may read are backed up: waiting rows outside the scan stay untouched.
+        val seen = HashSet<String>()
+        var mediaUnreadable = false
         try {
-            mediaScanLock.withLock { dao.applyScan(MediaStoreScanner.SOURCE, scanMedia(settings.includeVideos)) }
+            mediaScanLock.withLock {
+                val scanned = scanMedia(settings.includeVideos)
+                record(MediaStoreScanner.SOURCE, scanned, mediaScope(settings.includeVideos))
+                scanned.mapTo(seen) { it.key }
+            }
         } catch (_: SecurityException) {
             return BackupOutcome.NoMediaPermission
+        } catch (_: IOException) {
+            mediaUnreadable = true
         }
         val unreadable = mutableListOf<BackupFolder>()
         for (folder in settings.folders) {
             try {
-                dao.applyScan(folder.source, scanFolder(folder))
+                val scanned = scanFolder(folder)
+                record(folder.source, scanned) { true }
+                scanned.mapTo(seen) { it.key }
             } catch (_: SecurityException) {
+                unreadable += folder
+            } catch (_: IOException) {
                 unreadable += folder
             }
         }
@@ -107,7 +131,7 @@ class BackupCoordinator(
             put(MediaStoreScanner.SOURCE, mediaStrategy)
             settings.folders.forEach { put(it.source, MirrorTargetStrategy(settings.folderBaseDir, it.name)) }
         }
-        val pending = dao.pending().filter { it.source in strategies && settings.folders.none { f -> f.source == it.source && f in unreadable } }
+        val pending = dao.pending().filter { it.key in seen && it.source in strategies }
         val items = pending.map { entity ->
             val file = openFile(entity)
             BackupItem(file, strategies.getValue(entity.source).plan(file))
@@ -141,7 +165,7 @@ class BackupCoordinator(
         return when (val stop = report.stopReason) {
             null -> BackupOutcome.Finished(
                 report.uploaded.size, report.alreadyPresent.size, report.failed.size, unreadable,
-                relocated = relocateMedia(settings, mediaStrategy),
+                relocated = relocateMedia(settings, mediaStrategy), mediaUnreadable = mediaUnreadable,
             )
             is StopReason.Unreachable -> BackupOutcome.Unreachable(report.notProcessed.size, report.uploaded.size)
             is StopReason.NeedsUser -> when (val e = stop.error) {
@@ -151,6 +175,12 @@ class BackupCoordinator(
                 else -> BackupOutcome.NeedsUser.WrongPassword
             }
         }
+    }
+
+    private suspend fun record(source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean) {
+        dao.applyScan(source, scanned, covers)
+        val settled = dao.settleMoves(source, scanned.mapTo(HashSet()) { it.key }, covers) { e -> openFile(e).open().use { Sha256.of(it).hex } }
+        if (settled != Settled()) onSettled(settled)
     }
 
     private fun mediaStrategy(settings: NasSettings): TargetStrategy {
@@ -163,10 +193,11 @@ class BackupCoordinator(
      * Moves photos/videos already on the NAS whose folder no longer matches the current layout (e.g. after turning
      * "folder per app" on), then removes the emptied old folders. Only files under the photo folder are touched and
      * nothing is overwritten. Only the category part of the path changes: a file keeps its year/month folder, and a file
-     * without one is not moved (the phone's date may be wrong, e.g. for a restored photo). Files that turn out to be missing on the NAS are backed up again in the next run.
+     * without one is not moved (the phone's date may be wrong, e.g. for a restored photo). A file that is not found stays
+     * where it was recorded; the NAS check decides whether it is missing.
      * Best effort: on connection problems it stops and continues in the next run. Returns the number of moved files.
      */
-    private suspend fun relocateMedia(settings: NasSettings, strategy: TargetStrategy): Int {
+    private suspend fun relocateMedia(settings: NasSettings, strategy: TargetStrategy): Int = nasLock.withLock {
         val base = RemotePaths.normalizeBaseDir(settings.photoBaseDir)
         // Identical photos share one NAS file (content dedupe): decide per NAS file, not per phone file.
         val moves = dao.done(MediaStoreScanner.SOURCE)
@@ -178,7 +209,7 @@ class BackupCoordinator(
                 // Already in a folder that fits one of the phone files: leave it there.
                 if (targets.any { RemotePaths.parent(it) == RemotePaths.parent(from) }) null else Triple(owners, from, targets.first())
             }
-        if (moves.isEmpty()) return 0
+        if (moves.isEmpty()) return@withLock 0
 
         val relocator = Relocator()
         val emptied = linkedSetOf<String>()
@@ -186,12 +217,8 @@ class BackupCoordinator(
         try {
             connector(settings.sftpConfigs())().use { remote ->
                 for ((owners, from, to) in moves) {
-                    val target = relocator.move(remote, from, to)
-                    if (target == null) {
-                        owners.forEach { dao.markPending(it.key) }
-                        continue
-                    }
-                    owners.forEach { dao.updateRemotePath(it.key, target) }
+                    val target = relocator.move(remote, from, to) ?: continue
+                    dao.moveRemotePath(from, target)
                     onMoved(from, target)
                     owners.first().sha256?.let { index.record(it, target, owners.first().size, owners.first().capturedAt) }
                     emptied += RemotePaths.parent(from)
@@ -202,7 +229,7 @@ class BackupCoordinator(
         } catch (_: IOException) {
             // NAS unreachable or a move failed: what was moved is recorded; the rest is retried next run.
         }
-        return moved
+        moved
     }
 
     /** [planned] (`.../yyyy/MM/<name>`) with the year/month folder of [current]; null when [current] has none. */

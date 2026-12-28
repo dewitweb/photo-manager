@@ -142,7 +142,8 @@ class DeleteExecutorTest {
 
         assertEquals(listOf(listOf("content://media/1")), trashed)
         assertEquals(2, nas.files.size)
-        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        // Trashed by the app itself: forgotten at once, so no scan reports it as removed by another app.
+        assertNull(db.files().get("media:1"))
     }
 
     @Test
@@ -182,6 +183,29 @@ class DeleteExecutorTest {
     }
 
     @Test
+    fun `the app's own phone delete is never reported as removed by another app`() = runTest {
+        db.files().upsert(listOf(row(1), row(2)))
+        executor().execute(planFor(DeleteTarget.Phone(target(1))))
+
+        db.files().applyScan("media", emptyList(), covers = { it.key == "media:1" })
+
+        assertNull(db.files().get("media:1"))
+        assertTrue(db.files().gone().first().isEmpty())
+    }
+
+    @Test
+    fun `a NAS file whose phone copies another app removed asks about no phone copy and forgets them on delete`() = runTest {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        assertTrue(executor().nasFacts(path).phoneCopies.isEmpty())
+
+        val outcome = executor().execute(planFor(DeleteTarget.Nas(path)))
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), outcome)
+        assertTrue(trashed.isEmpty())
+        assertNull(db.files().get("media:1"))
+    }
+
+    @Test
     fun `phone tab delete keeps the NAS file when another phone row shares it`() = runTest {
         db.files().upsert(listOf(row(1), row(2)))
         val plan = planFor(DeleteTarget.Phone(target(1)))
@@ -212,7 +236,7 @@ class DeleteExecutorTest {
 
         assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), outcome)
         assertTrue(path in nas.files)
-        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+        assertNull(db.files().get("media:1"))
     }
 
     @Test

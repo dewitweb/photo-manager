@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.backup
 
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -13,11 +14,13 @@ import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
 sealed interface VerifyResult {
-    /** [missing] of the [checked] backed-up files were no longer on the NAS and are pending again. */
+    /** [missing] of the [checked] files with a NAS path were not on the NAS; nothing is uploaded without the user's consent. */
     data class Checked(val checked: Int, val missing: Int) : VerifyResult
     data object Unreachable : VerifyResult
 
@@ -26,29 +29,22 @@ sealed interface VerifyResult {
 }
 
 /**
- * Checks on request that files recorded as backed up are still on the NAS (e.g. after deleting them there),
- * listing each NAS folder once. Missing files become pending so the next backup uploads them again.
+ * Checks that files recorded with a NAS path are still on the NAS (e.g. after another app deleted them there), listing
+ * each NAS folder once. A missing NAS copy is recorded as NAS_GONE (BOTH_GONE when the phone file is gone too) and is
+ * only backed up again when the user agrees; a copy that is back clears that state.
+ * A file counts as missing only when the NAS answered and its configured base folder exists: a failed connection or a
+ * missing base folder (e.g. an unmounted share) never marks anything missing. Changes are compare-and-set on the status
+ * and NAS path that were checked, under [nasLock], which NAS moves and deletes also hold.
  */
 class NasVerifier(
     private val dao: BackupFileDao,
     private val connector: (List<SftpConfig>) -> (() -> RemoteFs),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val nasLock: Mutex = Mutex(),
 ) {
     suspend fun verify(settings: NasSettings): VerifyResult = withContext(io) {
-        val done = dao.allDone()
         try {
-            val missing = connector(settings.sftpConfigs())().use { remote ->
-                done.groupBy { RemotePaths.parent(it.remotePath!!) }.flatMap { (dir, files) ->
-                    val present = if (remote.stat(dir)?.isDirectory == true) {
-                        remote.list(dir).filterNot { it.isDirectory }.mapTo(HashSet()) { it.name }
-                    } else {
-                        emptySet()
-                    }
-                    files.filter { it.remotePath!!.substringAfterLast('/') !in present }
-                }
-            }
-            missing.forEach { dao.markPending(it.key) }
-            VerifyResult.Checked(done.size, missing.size)
+            nasLock.withLock { check(settings) }
         } catch (_: AuthenticationFailedException) {
             VerifyResult.NeedsUser
         } catch (_: UnknownHostKeyException) {
@@ -58,5 +54,40 @@ class NasVerifier(
         } catch (_: IOException) {
             VerifyResult.Unreachable
         }
+    }
+
+    private suspend fun check(settings: NasSettings): VerifyResult {
+        val rows = dao.checkable()
+        val roots = listOf(settings.photoBaseDir, settings.folderBaseDir).filter { it.isNotBlank() }.map(RemotePaths::normalizeBaseDir).distinct()
+        val (present, absent) = connector(settings.sftpConfigs())().use { remote ->
+            val reachable = roots.filter { remote.stat(it)?.isDirectory == true }
+            val checked = rows.filter { row -> reachable.any { row.remotePath!!.startsWith("$it/") } }
+            val missing = checked.groupBy { RemotePaths.parent(it.remotePath!!) }.flatMap { (dir, files) ->
+                val names = if (remote.stat(dir)?.isDirectory == true) {
+                    remote.list(dir).filterNot { it.isDirectory }.mapTo(HashSet()) { it.name }
+                } else {
+                    emptySet()
+                }
+                files.filter { it.remotePath!!.substringAfterLast('/') !in names }
+            }
+            checked - missing.toSet() to missing
+        }
+        for (row in absent) {
+            val to = when (row.status) {
+                BackupStatus.DONE -> BackupStatus.NAS_GONE
+                BackupStatus.PHONE_GONE -> BackupStatus.BOTH_GONE
+                else -> null
+            }
+            if (to != null) dao.transition(row.key, row.status, to, row.remotePath!!)
+        }
+        for (row in present) {
+            val to = when (row.status) {
+                BackupStatus.NAS_GONE -> BackupStatus.DONE
+                BackupStatus.BOTH_GONE -> BackupStatus.PHONE_GONE
+                else -> null
+            }
+            if (to != null) dao.transition(row.key, row.status, to, row.remotePath!!)
+        }
+        return VerifyResult.Checked(present.size + absent.size, absent.size)
     }
 }

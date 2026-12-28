@@ -20,7 +20,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,25 +44,77 @@ class NasVerifierTest {
     @After
     fun tearDown() = db.close()
 
-    private suspend fun backedUp(key: String, remotePath: String) = db.files().upsert(
-        listOf(BackupFileEntity(key, "media", "u", remotePath.substringAfterLast('/'), "a", 1, 1, 1, BackupStatus.DONE, "sha", remotePath)),
+    private suspend fun backedUp(key: String, remotePath: String, status: BackupStatus = BackupStatus.DONE) = db.files().upsert(
+        listOf(BackupFileEntity(key, "media", "u", remotePath.substringAfterLast('/'), "a", 1, 1, 1, status, "sha", remotePath)),
     )
 
     private fun verifier(dispatcher: CoroutineDispatcher) = NasVerifier(db.files(), { { connect() } }, dispatcher)
 
     @Test
-    fun `files deleted from the NAS become pending, the others stay done`() = runTest {
+    fun `files deleted from the NAS are recorded as missing and never queued for upload`() = runTest {
         backedUp("media:1", "/photo/Camera/2026/03/a.jpg")
         backedUp("media:2", "/photo/Camera/2026/03/b.jpg")
         backedUp("media:3", "/photo/Camera/2025/01/c.jpg")
+        backedUp("media:4", "/photo/Camera/2025/01/d.jpg", BackupStatus.PHONE_GONE)
         nas.put("/photo/Camera/2026/03/a.jpg", byteArrayOf(1))
 
         val result = verifier(StandardTestDispatcher(testScheduler)).verify(settings)
 
-        assertEquals(VerifyResult.Checked(checked = 3, missing = 2), result)
+        assertEquals(VerifyResult.Checked(checked = 4, missing = 3), result)
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
-        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
-        assertNull(db.files().get("media:3")!!.remotePath)
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:2")!!.status)
+        assertEquals("/photo/Camera/2025/01/c.jpg", db.files().get("media:3")!!.remotePath)
+        assertEquals(BackupStatus.BOTH_GONE, db.files().get("media:4")!!.status)
+        assertTrue(db.files().pending().isEmpty())
+    }
+
+    @Test
+    fun `a missing base folder or a failure while listing marks nothing missing`() = runTest {
+        backedUp("media:1", "/photo/Camera/2026/03/a.jpg")
+        backedUp("folder:1", "/backup/Download/b.pdf")
+        nas.put("/other/x", byteArrayOf(1))
+
+        val result = verifier(StandardTestDispatcher(testScheduler)).verify(settings.copy(folderBaseDir = "/backup"))
+
+        assertEquals(VerifyResult.Checked(checked = 0, missing = 0), result)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.DONE, db.files().get("folder:1")!!.status)
+
+        nas.put("/photo/Camera/2026/03/other.jpg", byteArrayOf(1))
+        connect = { object : RemoteFs by nas.connect() { override fun list(path: String) = throw RemoteFsException("timeout") } }
+        assertEquals(VerifyResult.Unreachable, verifier(StandardTestDispatcher(testScheduler)).verify(settings))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a NAS copy that is back clears the missing state`() = runTest {
+        backedUp("media:1", "/photo/a.jpg", BackupStatus.NAS_GONE)
+        backedUp("media:2", "/photo/b.jpg", BackupStatus.BOTH_GONE)
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        nas.put("/photo/b.jpg", byteArrayOf(1))
+
+        verifier(StandardTestDispatcher(testScheduler)).verify(settings)
+
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `a row that changed while the NAS was checked is not overwritten`() = runTest {
+        backedUp("media:1", "/photo/a.jpg")
+        nas.put("/photo/other.jpg", byteArrayOf(1))
+        connect = {
+            object : RemoteFs by nas.connect() {
+                override fun list(path: String) = nas.connect().list(path).also {
+                    kotlinx.coroutines.runBlocking { db.files().moveRemotePath("/photo/a.jpg", "/photo/moved.jpg") }
+                }
+            }
+        }
+
+        verifier(StandardTestDispatcher(testScheduler)).verify(settings)
+
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals("/photo/moved.jpg", db.files().get("media:1")!!.remotePath)
     }
 
     @Test

@@ -47,6 +47,7 @@ class BackupWorkerTest {
             context, BackupOutcome.Finished(0, 0, 0, listOf(BackupFolder("content://t", "WhatsApp"))),
         )
         assertTrue(folderText!!.contains("WhatsApp"))
+        assertNotNull(BackupWorker.attentionText(context, BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true)))
     }
 
     @Test

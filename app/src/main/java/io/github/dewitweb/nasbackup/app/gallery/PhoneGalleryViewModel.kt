@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
+import java.io.IOException
 
 data class PhoneItem(
     val key: String,
@@ -155,6 +156,9 @@ class PhoneGalleryViewModel(
             Scan.Files(scan())
         } catch (_: SecurityException) {
             Scan.NoPermission
+        } catch (_: IOException) {
+            // MediaStore did not answer: keep showing the last scan.
+            scanned.value
         }
         removed.update { it - trashedBefore }
     }

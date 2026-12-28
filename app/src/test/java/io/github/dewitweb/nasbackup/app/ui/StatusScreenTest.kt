@@ -98,7 +98,7 @@ class StatusScreenTest {
         show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 2)))
         compose.onNodeWithTag("verifyNas").performClick()
         assertEquals(listOf("verify"), clicks)
-        compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbraken op de NAS en worden opnieuw geback-upt.")
+        compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.")
     }
 
     @Test

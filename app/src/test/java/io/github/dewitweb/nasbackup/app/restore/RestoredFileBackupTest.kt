@@ -18,6 +18,8 @@ import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
 import io.github.dewitweb.nasbackup.core.backup.Sha256
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.runBlocking
@@ -150,6 +152,28 @@ class RestoredFileBackupTest {
             assertEquals(0, db.files().applyScan("media", phone.scanAll()))
             assertBackedUpOnce()
         }
+    }
+
+    @Test
+    fun `a photo removed by another app stays missing until its restore succeeds`() = runTest {
+        recordBackedUp = { db.files().recordRestored(it) }
+        val gone = BackupFileEntity(
+            "media:99", "media", "content://media/external_primary/file/99", "IMG_1.jpg", "DCIM/Camera/IMG_1.jpg",
+            data.size.toLong(), 1, march, BackupStatus.PHONE_GONE, Sha256.of(data), path,
+        )
+        db.files().upsert(listOf(gone))
+
+        val failed = runCatching {
+            nas.connect().use { remote ->
+                restorer().restore(object : RemoteFs by remote { override fun openRead(path: String, offset: Long) = throw RemoteFsException("lost") }, path)
+            }
+        }
+        assertTrue(failed.isFailure)
+        assertEquals(gone, db.files().get("media:99"))
+
+        assertEquals(RestoreOutcome.RESTORED, restore())
+        assertEquals(null, db.files().get("media:99"))
+        assertBackedUpOnce()
     }
 
     @Test

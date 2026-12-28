@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import java.io.IOException
 
 /** [DocNode] backed by the Storage Access Framework, querying children directly for speed. */
 class SafDocNode private constructor(
@@ -24,7 +25,7 @@ class SafDocNode private constructor(
     override fun children(): List<DocNode> {
         if (!isDirectory) return emptyList()
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
-        val cursor = resolver.query(childrenUri, PROJECTION, null, null, null) ?: return emptyList()
+        val cursor = resolver.query(childrenUri, PROJECTION, null, null, null) ?: throw IOException("Folder listing failed")
         return cursor.use {
             buildList {
                 while (it.moveToNext()) {

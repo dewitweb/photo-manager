@@ -6,6 +6,8 @@ package io.github.dewitweb.nasbackup.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
@@ -22,9 +24,13 @@ import io.github.dewitweb.nasbackup.app.status.StatusViewModel
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
+import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -34,6 +40,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.Settled
+import io.github.dewitweb.nasbackup.app.data.settleMoves
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
@@ -70,7 +81,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.IOException
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
 
@@ -85,6 +98,19 @@ class AppContainer(private val context: Context) {
     /** Held while the media scan is applied and while a restored photo is published and recorded. */
     private val mediaScanLock = Mutex()
 
+    /** Held while NAS files are moved, deleted or checked, so the NAS check never sees a half-done change. */
+    private val nasLock = Mutex()
+
+    private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Which known photos/videos a media scan can see right now; see [MediaStoreScanner.scope]. */
+    private fun mediaScope(includeVideos: Boolean): (BackupFileEntity) -> Boolean {
+        val newPermissions = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val images = granted(if (newPermissions) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
+        val videos = granted(if (newPermissions) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE)
+        return MediaStoreScanner.scope(images, videos, includeVideos, MediaStore.getExternalVolumeNames(context))
+    }
+
     fun backupCoordinator(): BackupCoordinator {
         val resolver = context.contentResolver
         val hasLocationAccess = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
@@ -93,12 +119,26 @@ class AppContainer(private val context: Context) {
             dao = database.files(),
             index = RoomUploadIndex(database.contentIndex()),
             scanMedia = { includeVideos -> MediaStoreScanner(resolver).scan(includeVideos) },
+            mediaScope = ::mediaScope,
             scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, folder.treeUri.toUri())) },
             openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
             connector = { configs -> FallbackConnector(configs)::connect },
             onMoved = { from, to -> database.locks().move(LockScope.NAS, from, to) },
             mediaScanLock = mediaScanLock,
+            nasLock = nasLock,
+            onSettled = ::onSettled,
         )
+    }
+
+    private fun openLocal(): (BackupFileEntity) -> ContentLocalFile {
+        val requireOriginal = granted(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        return { entity -> ContentLocalFile(context.contentResolver, entity, requireOriginal) }
+    }
+
+    /** Locks follow photos/videos found under a new key; unreadable new files are logged (they stay held, see [settleMoves]). */
+    private suspend fun onSettled(settled: Settled) {
+        settled.moved.forEach { (from, to) -> database.locks().move(LockScope.PHONE, from, to) }
+        if (settled.unreadable > 0) Log.w(MISSING_TAG, "Cannot compare ${settled.unreadable} new file(s) with missing backups")
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -129,6 +169,8 @@ class AppContainer(private val context: Context) {
             existsOnNas = { path -> nasSessions.use { it.stat(path) != null } },
             trashPhone = phoneTrash::trash,
             settings = { settings.current() },
+            mediaScanLock = mediaScanLock,
+            nasLock = nasLock,
         )
     }
 
@@ -166,7 +208,64 @@ class AppContainer(private val context: Context) {
         FallbackConnector(current.sftpConfigs()).connect()
     }
 
-    fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect })
+    fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect }, nasLock = nasLock)
+
+    /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. */
+    val goneFiles: Flow<List<BackupFileEntity>> get() = database.files().gone()
+
+    /**
+     * Looks for photos/videos that another app removed from the phone and, with [nas] or when the phone misses files
+     * that were not shown yet, checks the NAS copies (so a restore is only offered for a copy that is there).
+     * Nothing is transferred. A failed scan or NAS check changes nothing.
+     */
+    suspend fun checkMissing(nas: Boolean) = withContext(Dispatchers.IO) {
+        val current = settings.current()
+        if (current.targetState == BackupTargetState.NONE) return@withContext
+        val dao = database.files()
+        try {
+            mediaScanLock.withLock {
+                val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
+                val covers = mediaScope(current.includeVideos)
+                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
+                val open = openLocal()
+                onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, scanned.mapTo(HashSet()) { it.key }, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
+            }
+        } catch (_: SecurityException) {
+            // No media access: nothing can be found missing.
+        } catch (e: IOException) {
+            Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
+        }
+        if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
+            val result = nasVerifier().verify(current)
+            if (result !is VerifyResult.Checked) Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
+        }
+    }
+
+    /** Re-runs [checkMissing] whenever MediaStore changes; collect while the app is in the foreground. */
+    @OptIn(FlowPreview::class)
+    suspend fun watchMissing() {
+        checkMissing(nas = false)
+        MediaStoreChanges.of(context.contentResolver).debounce(MISSING_DEBOUNCE_MS).collect { checkMissing(nas = false) }
+    }
+
+    /** The user saw the warning about [keys]; their evidence stays. */
+    suspend fun acknowledgeMissing(keys: List<String>) = withContext(Dispatchers.IO) {
+        keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeGone(it) }
+    }
+
+    /** With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued. */
+    suspend fun backUpMissingAgain(keys: List<String>): Int = withContext(Dispatchers.IO) {
+        keys.chunked(MAX_KEYS).sumOf { database.files().rebackup(it) }
+    }
+
+    /**
+     * With the user's consent: restores to the phone the NAS copies of photos/videos removed from the phone. The rows stay
+     * as evidence until a restore succeeds ([PhoneRestorer] then records the restored file).
+     */
+    suspend fun restoreMissing(rows: List<BackupFileEntity>) {
+        val paths = rows.filter { it.status == BackupStatus.PHONE_GONE && it.source == MediaStoreScanner.SOURCE }.mapNotNull { it.remotePath }.distinct()
+        if (paths.isNotEmpty()) startRestore(paths)
+    }
 
     suspend fun setLocked(scope: LockScope, id: String, locked: Boolean) {
         val dao = database.locks()
@@ -214,7 +313,9 @@ class AppContainer(private val context: Context) {
             backedUpUris = database.files()::urisFor,
             index = RoomUploadIndex(database.contentIndex()),
             knownCapturedAt = database.contentIndex()::knownCapturedAt,
-            recordBackedUp = { entity -> database.files().upsert(listOf(entity)) },
+            recordBackedUp = { entity ->
+                database.files().recordRestored(entity).forEach { old -> database.locks().move(LockScope.PHONE, old, entity.key) }
+            },
             mediaScanLock = mediaScanLock,
             warn = { Log.w(RESTORE_TAG, it) },
         )
@@ -267,5 +368,8 @@ class AppContainer(private val context: Context) {
 
     private companion object {
         const val RESTORE_TAG = "NasBackupRestore"
+        const val MISSING_TAG = "NasBackupMissing"
+        const val MISSING_DEBOUNCE_MS = 1_000L
+        const val MAX_KEYS = 500
     }
 }

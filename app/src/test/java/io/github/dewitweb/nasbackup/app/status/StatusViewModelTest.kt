@@ -112,7 +112,7 @@ class StatusViewModelTest {
     }
 
     @Test
-    fun `verify shows the result and only starts a backup when files were missing`() = runTest {
+    fun `verify shows the result and never starts a backup without the user's consent`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         vm.verifyNas()
@@ -123,6 +123,6 @@ class StatusViewModelTest {
         vm.verifyNas()
         assertEquals(verifyResult, vm.state.value.verifyResult)
         assertFalse(vm.state.value.verifying)
-        assertEquals(listOf(complete), started)
+        assertTrue(started.isEmpty())
     }
 }

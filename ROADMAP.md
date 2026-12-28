@@ -39,7 +39,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] `BackupWorker` (WorkManager): periodiek + direct, voorwaarden (alleen wifi / alleen laden), voortgangsnotificatie
 - [x] Statusoverzicht: wachtend / bezig / klaar / mislukt, handmatig opnieuw proberen
 - [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
-- [x] "NAS controleren": bestanden die van de NAS verwijderd zijn opnieuw back-uppen
+- [x] "NAS controleren": bestanden die van de NAS verwijderd zijn vinden (opnieuw back-uppen na keuze van de gebruiker)
+- [x] Bestanden die een andere app van de telefoon of de NAS verwijdert: direct één melding met OK; terugzetten of opnieuw back-uppen alleen na keuze van de gebruiker. Een onvolledige scan of een onbereikbare NAS telt nooit als verwijderd
 - [x] Test op echte telefoon met een Synology NAS (Fairphone 5: eerste back-up, geen dubbele upload, map per app, NAS controleren, wifi-onderbreking)
 
 ## Fase 3 – Galerij

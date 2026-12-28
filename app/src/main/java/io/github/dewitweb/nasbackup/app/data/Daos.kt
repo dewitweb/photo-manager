@@ -49,12 +49,25 @@ interface BackupFileDao {
     @Query("DELETE FROM backup_files WHERE `key` IN (:keys)")
     suspend fun delete(keys: List<String>)
 
-    /** Blocking on purpose: called from the upload thread while a backup runs. */
-    @Query("UPDATE backup_files SET status = 'DONE', sha256 = :sha256, remote_path = :remotePath, last_error = NULL, attempts = 0, backed_up_at = :at WHERE `key` = :key")
-    fun markDone(key: String, sha256: String, remotePath: String, at: Long)
+    /** Only a file that is waiting for its backup becomes DONE: a row that changed status meanwhile is left alone. */
+    @Query(
+        "UPDATE backup_files SET status = 'DONE', sha256 = :sha256, remote_path = :remotePath, last_error = NULL, attempts = 0, " +
+            "backed_up_at = :at WHERE `key` = :key AND status IN ('PENDING', 'FAILED')",
+    )
+    fun setDone(key: String, sha256: String, remotePath: String, at: Long): Int
+
+    /** Files that were missing from the phone are resolved when the same content is safe on the phone and the NAS again. */
+    @Query("DELETE FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE')")
+    fun resolvePhoneGone(sha256: String, key: String): Int
 
     /** Blocking on purpose: called from the upload thread while a backup runs. */
-    @Query("UPDATE backup_files SET status = 'FAILED', attempts = attempts + 1, last_error = :error WHERE `key` = :key")
+    @Transaction
+    fun markDone(key: String, sha256: String, remotePath: String, at: Long) {
+        if (setDone(key, sha256, remotePath, at) > 0) resolvePhoneGone(sha256, key)
+    }
+
+    /** Blocking on purpose: called from the upload thread while a backup runs. */
+    @Query("UPDATE backup_files SET status = 'FAILED', attempts = attempts + 1, last_error = :error WHERE `key` = :key AND status IN ('PENDING', 'FAILED')")
     fun markFailed(key: String, error: String)
 
     @Query("UPDATE backup_files SET status = 'PENDING', attempts = 0, last_error = NULL WHERE status = 'FAILED'")
@@ -63,8 +76,58 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE source = :source AND status = 'DONE' AND remote_path IS NOT NULL")
     suspend fun done(source: String): List<BackupFileEntity>
 
-    @Query("SELECT * FROM backup_files WHERE status = 'DONE' AND remote_path IS NOT NULL")
-    suspend fun allDone(): List<BackupFileEntity>
+    /** Rows whose NAS copy the NAS check looks for: backed up, or with a known NAS path while something is missing. */
+    @Query("SELECT * FROM backup_files WHERE status IN ('DONE', 'PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') AND remote_path IS NOT NULL")
+    suspend fun checkable(): List<BackupFileEntity>
+
+    /**
+     * Compare-and-set for the NAS check: changes [key] from [from] to [to] only when its status and NAS path are still
+     * the ones that were checked. A new gone status starts a new warning. Returns whether the row changed.
+     */
+    @Query("UPDATE backup_files SET status = :to, last_error = NULL WHERE `key` = :key AND status = :from AND remote_path = :remotePath")
+    suspend fun transition(key: String, from: BackupStatus, to: BackupStatus, remotePath: String): Int
+
+    /** All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. */
+    @Query("SELECT * FROM backup_files WHERE status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') ORDER BY captured_at DESC")
+    fun gone(): Flow<List<BackupFileEntity>>
+
+    /** Files missing on the phone that the user was not told about yet. */
+    @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")
+    suspend fun countNewPhoneGone(): Int
+
+    /** Content that is still on the phone and backed up under another row of the same source is not missing. */
+    @Query(
+        "DELETE FROM backup_files WHERE status = 'PHONE_GONE' AND sha256 IN " +
+            "(SELECT other.sha256 FROM backup_files AS other WHERE other.status = 'DONE' AND other.source = backup_files.source)",
+    )
+    suspend fun resolveStillOnPhone()
+
+    /** The user saw the warning. The rows and their evidence stay. */
+    @Query("UPDATE backup_files SET last_error = '$GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE')")
+    suspend fun acknowledgeGone(keys: List<String>)
+
+    /** The user agreed to back up again phone files whose NAS copy is missing. */
+    @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` IN (:keys) AND status = 'NAS_GONE'")
+    suspend fun rebackup(keys: List<String>): Int
+
+    /** A NAS file moved: every row with its path follows, including rows that are missing on the phone. */
+    @Query("UPDATE backup_files SET remote_path = :to WHERE remote_path = :from")
+    suspend fun moveRemotePath(from: String, to: String)
+
+    /**
+     * Records a restored phone file as backed up and resolves the rows of the same content that were missing on the phone.
+     * Returns the keys of the resolved rows, so data tied to them (e.g. locks) can follow the restored file.
+     */
+    @Transaction
+    suspend fun recordRestored(file: BackupFileEntity): List<String> {
+        val resolved = file.sha256?.let { goneOnPhone(it, file.key) }.orEmpty()
+        upsert(listOf(file))
+        if (resolved.isNotEmpty()) delete(resolved)
+        return resolved
+    }
+
+    @Query("SELECT `key` FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE')")
+    suspend fun goneOnPhone(sha256: String, key: String): List<String>
 
     @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
     suspend fun byRemotePath(remotePath: String): List<BackupFileEntity>
@@ -73,10 +136,7 @@ interface BackupFileDao {
     @Query("SELECT uri FROM backup_files WHERE remote_path = :remotePath")
     suspend fun urisFor(remotePath: String): List<String>
 
-    @Query("UPDATE backup_files SET remote_path = :remotePath WHERE `key` = :key")
-    suspend fun updateRemotePath(key: String, remotePath: String)
-
-    /** The NAS copy is gone: back the file up again. */
+    /** The user chose to back the file up again after deleting its NAS copy. */
     @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` = :key")
     suspend fun markPending(key: String)
 
@@ -85,25 +145,34 @@ interface BackupFileDao {
     suspend fun markExcluded(key: String)
 
     /**
-     * Reconciles a full scan of [source] with the database:
-     * new files and files whose size or modification time changed become PENDING; files no longer present
-     * locally are forgotten (their NAS copy is kept, this is a backup). Unchanged files keep their state,
-     * and EXCLUDED files stay EXCLUDED even when they changed.
+     * Reconciles a scan of [source] with the database. [covers] tells which known files the scan could see: only a file
+     * it covers and did not find counts as removed; files outside the scan (no access, type not scanned, storage not
+     * mounted) keep their evidence.
+     * New files and files whose size or modification time changed become PENDING; unchanged files keep their state.
+     * EXCLUDED and NAS_GONE files keep their status even when they changed: they are only backed up with the user's consent.
+     * A backed-up file that is no longer on the phone becomes PHONE_GONE (BOTH_GONE when its NAS copy is missing too), so the
+     * user can be told and restore it. A file the user chose to back up again ([rebackup], [markPending]) that is gone
+     * becomes BOTH_GONE. Waiting files without a backup that the scan did not find are forgotten, also outside [covers]: they
+     * hold no evidence and a later scan that sees them adds them again. A gone file that is back becomes DONE again
+     * (NAS_GONE when its NAS copy is missing). A file missing on the phone whose content another backed-up phone file still
+     * has is forgotten: nothing is lost and a restore would find it on the phone already.
+     * A missing backed-up file is held (left as it is) while the scan found a new file of the same size: it may be the same
+     * file under a new MediaStore ID or volume. [settleMoves] compares their content.
      * Returns the number of files that need a backup after the scan.
      */
     @Transaction
-    suspend fun applyScan(source: String, scanned: List<ScannedFile>): Int {
+    suspend fun applyScan(source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean = { true }): Int {
         val known = bySource(source).associateBy { it.key }
         val changed = scanned.mapNotNull { file ->
             val old = known[file.key]
+            val contentChanged = old != null && (old.size != file.size || old.modifiedAt != file.modifiedAt)
             when {
                 old == null -> file.toEntity()
-                old.size != file.size || old.modifiedAt != file.modifiedAt ->
-                    if (old.status == BackupStatus.EXCLUDED) {
-                        old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, size = file.size, modifiedAt = file.modifiedAt, capturedAt = file.capturedAt)
-                    } else {
-                        file.toEntity()
-                    }
+                old.status == BackupStatus.PHONE_GONE ->
+                    if (contentChanged) file.toEntity() else old.withFile(file).copy(status = BackupStatus.DONE, lastError = null)
+                old.status == BackupStatus.BOTH_GONE -> old.withFile(file).copy(status = BackupStatus.NAS_GONE, lastError = null)
+                contentChanged ->
+                    if (old.status == BackupStatus.EXCLUDED || old.status == BackupStatus.NAS_GONE) old.withFile(file) else file.toEntity()
                 old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt || old.uri != file.uri ->
                     old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
                 else -> null
@@ -111,18 +180,131 @@ interface BackupFileDao {
         }
         upsert(changed)
         val present = scanned.mapTo(HashSet()) { it.key }
-        known.keys.filterNot(present::contains).chunked(MAX_SQL_ARGS).forEach { delete(it) }
+        val candidateSizes = bySource(source).filter { it.key in present && it.isMoveCandidate }.mapTo(HashSet()) { it.size }
+        val absent = known.values.filter { it.key !in present }
+        val gone = absent.filter { covers(it) && it.size !in candidateSizes }.mapNotNull { row ->
+            row.goneStatus?.let { row.copy(status = it, attempts = 0, lastError = null) }
+        }
+        upsert(gone)
+        absent.filter { row ->
+            row.sha256 == null && (row.status == BackupStatus.PENDING || row.status == BackupStatus.FAILED) ||
+                row.status == BackupStatus.EXCLUDED && covers(row)
+        }.map { it.key }.chunked(MAX_SQL_ARGS).forEach { delete(it) }
+        resolveStillOnPhone()
         return countNotDone(source)
     }
 
     @Query("SELECT COUNT(*) FROM backup_files WHERE source = :source AND status IN ('PENDING', 'FAILED')")
     suspend fun countNotDone(source: String): Int
+
+    /**
+     * Second step of [settleMoves]: a [Move] whose rows are unchanged since they were read hands the backup record of the
+     * missing file to the found file; a missing file in [gone] that is unchanged gets its gone status.
+     * Returns the moved keys (old to new).
+     */
+    @Transaction
+    suspend fun settle(moves: List<Move>, gone: List<BackupFileEntity>): List<Pair<String, String>> {
+        val moved = moves.mapNotNull { (old, found) ->
+            if (get(old.key) != old || get(found.key) != found) return@mapNotNull null
+            upsert(listOf(found.takeOver(old)))
+            delete(listOf(old.key))
+            old.key to found.key
+        }
+        gone.forEach { row ->
+            val status = row.goneStatus
+            if (status != null && get(row.key) == row) upsert(listOf(row.copy(status = status, attempts = 0, lastError = null)))
+        }
+        resolveStillOnPhone()
+        return moved
+    }
 }
+
+/** A missing file ([old]) and a new file of the same content ([found]), as read before settling. */
+data class Move(val old: BackupFileEntity, val found: BackupFileEntity)
+
+/** What [settleMoves] did: the moved keys (old to new) and how many new files could not be read to compare. */
+data class Settled(val moved: List<Pair<String, String>> = emptyList(), val unreadable: Int = 0)
+
+/**
+ * Finishes [applyScan] for files it held: a missing file with a backup while the scan found a new file of the same size,
+ * for example a photo whose MediaStore ID or volume changed. Size, name and date prove nothing: this hashes the new
+ * files with [hash] (outside a transaction) and compares with the SHA-256 of the backup. A match takes over the backup
+ * record, so nothing is uploaded or reported missing; no match makes the missing file gone. While a new file of that size
+ * cannot be read, the missing file stays held. Also settles files already gone whose content was found again.
+ * Needs no NAS. Call with the scan lock held and [present] the keys the scan found.
+ */
+suspend fun BackupFileDao.settleMoves(
+    source: String,
+    present: Set<String>,
+    covers: (BackupFileEntity) -> Boolean,
+    hash: (BackupFileEntity) -> String,
+): Settled {
+    val rows = bySource(source)
+    val candidates = rows.filter { it.key in present && it.isMoveCandidate }.groupBy { it.size }
+    val suspects = rows.filter {
+        it.key !in present && it.sha256 != null && it.size in candidates &&
+            (it.status == BackupStatus.PHONE_GONE || it.status == BackupStatus.BOTH_GONE || covers(it) && it.goneStatus != null)
+    }
+    if (suspects.isEmpty()) return Settled()
+    val hashes = HashMap<String, String?>()
+    for (row in suspects.flatMap { candidates.getValue(it.size) }.distinctBy { it.key }) {
+        hashes[row.key] = try {
+            hash(row)
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+    val used = HashSet<String>()
+    val moves = mutableListOf<Move>()
+    val gone = mutableListOf<BackupFileEntity>()
+    for (old in suspects) {
+        val sameSize = candidates.getValue(old.size)
+        val found = sameSize.firstOrNull { it.key !in used && hashes[it.key] == old.sha256 }
+        when {
+            found != null -> { used += found.key; moves += Move(old, found) }
+            sameSize.all { hashes[it.key] != null } -> gone += old
+        }
+    }
+    return Settled(settle(moves, gone), hashes.values.count { it == null })
+}
+
+/** A file the scan found that has no backup yet: a missing file of the same content may be this file under a new key. */
+private val BackupFileEntity.isMoveCandidate: Boolean
+    get() = sha256 == null && (status == BackupStatus.PENDING || status == BackupStatus.FAILED)
+
+/** The status of a file with a backup or a consented backup that is no longer on the phone; null when not applicable. */
+private val BackupFileEntity.goneStatus: BackupStatus?
+    get() = when (status) {
+        BackupStatus.DONE -> BackupStatus.PHONE_GONE
+        BackupStatus.NAS_GONE -> BackupStatus.BOTH_GONE
+        BackupStatus.PENDING, BackupStatus.FAILED -> if (sha256 != null) BackupStatus.BOTH_GONE else null
+        else -> null
+    }
+
+/** The found file [this] continues the backup record of [old]. */
+private fun BackupFileEntity.takeOver(old: BackupFileEntity) = copy(
+    status = when (old.status) {
+        BackupStatus.DONE, BackupStatus.PHONE_GONE -> BackupStatus.DONE
+        BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> BackupStatus.NAS_GONE
+        else -> BackupStatus.PENDING
+    },
+    sha256 = old.sha256,
+    remotePath = old.remotePath,
+    attempts = 0,
+    lastError = if (old.status == BackupStatus.NAS_GONE) old.lastError else null,
+    backedUpAt = old.backedUpAt,
+)
 
 private const val MAX_SQL_ARGS = 500
 
 /** [ContentIndexDao.datesFor] binds the paths twice; stay below SQLite's limit of 999 arguments. */
 private const val MAX_DATE_PATHS = 400
+
+private fun BackupFileEntity.withFile(file: ScannedFile) = copy(
+    uri = file.uri, name = file.name, relativePath = file.relativePath, size = file.size, modifiedAt = file.modifiedAt, capturedAt = file.capturedAt,
+)
 
 private fun ScannedFile.toEntity() = BackupFileEntity(
     key = key, source = source, uri = uri, name = name, relativePath = relativePath,

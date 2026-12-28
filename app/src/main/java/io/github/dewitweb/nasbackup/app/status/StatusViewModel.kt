@@ -26,6 +26,8 @@ data class StatusUiState(
     val done: Int = 0,
     val pending: Int = 0,
     val failed: Int = 0,
+    /** Files removed by another app from the phone, the NAS or both; see [BackupStatus.isGone]. */
+    val missing: Int = 0,
     /** Non-null while a backup is running: files done / total in this run. */
     val running: Pair<Int, Int>? = null,
     /** A backup is queued and waiting for its conditions (e.g. Wi-Fi or charging). */
@@ -59,6 +61,7 @@ class StatusViewModel(
             done = byStatus[BackupStatus.DONE] ?: 0,
             pending = byStatus[BackupStatus.PENDING] ?: 0,
             failed = byStatus[BackupStatus.FAILED] ?: 0,
+            missing = byStatus.filterKeys { it.isGone }.values.sum(),
             running = running?.let { it.progress.getInt(BackupWorker.KEY_DONE, 0) to it.progress.getInt(BackupWorker.KEY_TOTAL, 0) },
             waiting = running == null && works.any { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags },
             failedFiles = failed,
@@ -78,7 +81,7 @@ class StatusViewModel(
         }
     }
 
-    /** Checks that backed-up files are still on the NAS; missing ones are backed up again right away. */
+    /** Checks that backed-up files are still on the NAS; missing ones are only backed up again when the user agrees. */
     fun verifyNas() {
         val settings = latestSettings?.takeIf { it.problems().isEmpty() } ?: return
         if (verification.value.running) return
@@ -86,7 +89,6 @@ class StatusViewModel(
         viewModelScope.launch {
             val result = verifyNas(settings)
             verification.value = Verification(result = result)
-            if (result is VerifyResult.Checked && result.missing > 0) backupNow()
         }
     }
 

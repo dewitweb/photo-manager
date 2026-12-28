@@ -8,13 +8,19 @@ import android.content.ContentUris
 import android.database.Cursor
 import android.net.Uri
 import android.provider.MediaStore
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.MediaTypes
+import java.io.IOException
 
 /**
  * Lists photos (and optionally videos) from MediaStore. Pending (still being written) and trashed items are skipped.
  * The capture date is DATE_TAKEN, falling back to DATE_MODIFIED when the camera did not record one.
+ * Each item's URI names its storage volume, so a file on storage that is not mounted is not taken for a removed file.
  */
 class MediaStoreScanner(private val resolver: ContentResolver) {
+    /** Throws [IOException] when MediaStore gives no answer: an empty list always means the scanned types have no files. */
     fun scan(includeVideos: Boolean): List<ScannedFile> {
         val types = buildList {
             add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE)
@@ -28,7 +34,7 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             selection,
             types.map(Int::toString).toTypedArray(),
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
-        ) ?: return emptyList()
+        ) ?: throw IOException("MediaStore query failed")
         return cursor.use(::readAll)
     }
 
@@ -46,6 +52,7 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
         val modified = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
         val taken = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
         val relative = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+        val volume = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
         val files = ArrayList<ScannedFile>(cursor.count)
         while (cursor.moveToNext()) {
             val mediaId = cursor.getLong(id)
@@ -56,7 +63,7 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             files += ScannedFile(
                 key = "$SOURCE:$mediaId",
                 source = SOURCE,
-                uri = ContentUris.withAppendedId(COLLECTION, mediaId).toString(),
+                uri = itemUri(cursor.getString(volume), mediaId),
                 name = displayName,
                 relativePath = if (folder.isEmpty()) displayName else "$folder/$displayName",
                 size = cursor.getLong(size),
@@ -77,6 +84,31 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.VOLUME_NAME,
         )
+        private val VOLUME = Regex("^content://media/([^/]+)/")
+
+        private fun itemUri(volume: String?, id: Long): String =
+            ContentUris.withAppendedId(MediaStore.Files.getContentUri(volume ?: MediaStore.VOLUME_EXTERNAL), id).toString()
+
+        /**
+         * Which known files a successful [scan] could see, so only those count as removed when it does not find them:
+         * full access to their kind (not only selected photos), their kind is scanned, and their storage volume is mounted.
+         * Files recorded without a volume ("external", before volumes were stored) never count as removed.
+         */
+        fun scope(
+            canReadImages: Boolean,
+            canReadVideos: Boolean,
+            includeVideos: Boolean,
+            mountedVolumes: Set<String>,
+        ): (BackupFileEntity) -> Boolean = { file ->
+            val volume = VOLUME.find(file.uri)?.groupValues?.get(1)
+            val readable = when (MediaTypes.kindOf(file.name)) {
+                MediaKind.IMAGE -> canReadImages
+                MediaKind.VIDEO -> canReadVideos && includeVideos
+                null -> canReadImages && canReadVideos && includeVideos
+            }
+            readable && volume != null && volume != MediaStore.VOLUME_EXTERNAL && volume in mountedVolumes
+        }
     }
 }

@@ -30,11 +30,13 @@ class MediaStoreScannerTest {
         var lastSelection: String = ""
         var openedUri: Uri? = null
         var file: File? = null
+        var answer = true
 
         override fun onCreate() = true
-        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor? {
             lastSelection = selection.orEmpty()
             lastSelectionArgs = args?.toList().orEmpty()
+            if (!answer) return null
             return MatrixCursor(projection).apply { rows.forEach(::addRow) }
         }
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
@@ -55,9 +57,9 @@ class MediaStoreScannerTest {
         provider = Robolectric.setupContentProvider(FakeMediaProvider::class.java, MediaStore.AUTHORITY)
     }
 
-    // Columns in projection order: _id, _display_name, _size, date_modified (s), datetaken (ms), relative_path
-    private fun row(id: Long, name: String?, size: Long, modifiedSec: Long, takenMs: Long?, relative: String?) =
-        arrayOf<Any?>(id, name, size, modifiedSec, takenMs, relative)
+    // Columns in projection order: _id, _display_name, _size, date_modified (s), datetaken (ms), relative_path, volume_name
+    private fun row(id: Long, name: String?, size: Long, modifiedSec: Long, takenMs: Long?, relative: String?, volume: String = "external_primary") =
+        arrayOf<Any?>(id, name, size, modifiedSec, takenMs, relative, volume)
 
     @Test
     fun `maps rows to scanned files with capture date and relative path`() {
@@ -67,7 +69,7 @@ class MediaStoreScannerTest {
 
         assertEquals("media:7", file.key)
         assertEquals("media", file.source)
-        assertEquals("content://media/external/file/7", file.uri)
+        assertEquals("content://media/external_primary/file/7", file.uri)
         assertEquals("IMG_7.jpg", file.name)
         assertEquals("DCIM/Camera/IMG_7.jpg", file.relativePath)
         assertEquals(1234L, file.size)
@@ -81,6 +83,31 @@ class MediaStoreScannerTest {
         val files = MediaStoreScanner(resolver).scan(includeVideos = true)
         assertEquals(listOf(1_700_000_000_000L, 1_700_000_001_000L), files.map { it.capturedAt })
         assertEquals(listOf("a.jpg", "b.jpg"), files.map { it.relativePath })
+    }
+
+    @Test
+    fun `a scan without an answer from MediaStore is an error, not an empty gallery`() {
+        provider.answer = false
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { MediaStoreScanner(resolver).scan(includeVideos = true) }
+    }
+
+    @Test
+    fun `only files the scan could see count as removed`() {
+        fun file(name: String, volume: String = "external_primary") =
+            BackupFileEntity("media:1", "media", "content://media/$volume/file/1", name, name, 1, 1, 1)
+        val full = MediaStoreScanner.scope(canReadImages = true, canReadVideos = true, includeVideos = true, mountedVolumes = setOf("external_primary"))
+        assertEquals(true, full(file("a.jpg")))
+        assertEquals(true, full(file("a.mp4")))
+        assertEquals(false, full(file("a.jpg", volume = "1234-abcd")))
+        assertEquals(false, full(file("a.jpg", volume = "external")))
+
+        val noVideos = MediaStoreScanner.scope(canReadImages = true, canReadVideos = true, includeVideos = false, mountedVolumes = setOf("external_primary"))
+        assertEquals(true, noVideos(file("a.jpg")))
+        assertEquals(false, noVideos(file("a.mp4")))
+        assertEquals(false, noVideos(file("a.unknown")))
+
+        val selectedOnly = MediaStoreScanner.scope(canReadImages = false, canReadVideos = true, includeVideos = true, mountedVolumes = setOf("external_primary"))
+        assertEquals(false, selectedOnly(file("a.jpg")))
     }
 
     @Test

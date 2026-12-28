@@ -35,6 +35,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 }
             }
         }
+        // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
+        if (outcome is BackupOutcome.Finished) container.nasVerifier().verify(settings)
         attentionText(applicationContext, outcome)?.let(::notifyAttention)
         toResult(outcome)
     }
@@ -78,9 +80,11 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             is BackupOutcome.NeedsUser.HostKeyChanged -> context.getString(R.string.attention_host_key_changed)
             BackupOutcome.NoMediaPermission -> context.getString(R.string.attention_no_media_permission)
             is BackupOutcome.NotConfigured -> context.getString(R.string.attention_not_configured)
-            is BackupOutcome.Finished ->
-                if (outcome.unreadableFolders.isEmpty()) null
-                else context.getString(R.string.attention_folder_unreadable, outcome.unreadableFolders.joinToString { it.name })
+            is BackupOutcome.Finished -> listOfNotNull(
+                context.getString(R.string.attention_media_unreadable).takeIf { outcome.mediaUnreadable },
+                outcome.unreadableFolders.takeIf { it.isNotEmpty() }
+                    ?.let { folders -> context.getString(R.string.attention_folder_unreadable, folders.joinToString { it.name }) },
+            ).joinToString(" ").ifEmpty { null }
             is BackupOutcome.Unreachable -> null
         }
     }

@@ -22,6 +22,7 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -57,6 +58,9 @@ class BackupCoordinatorTest {
     private var folderFiles = mutableListOf<ScannedFile>()
     private var mediaPermission = true
     private var folderReadable = true
+    private var mediaScanFails = false
+    /** Known photos/videos the media scan may see (e.g. not with partial access). */
+    private var covers: (String) -> Boolean = { true }
     private var connect: () -> RemoteFs = nas::connect
 
     private fun photo(id: Int, size: Int = 1000): ScannedFile {
@@ -76,7 +80,12 @@ class BackupCoordinatorTest {
     private fun coordinator() = BackupCoordinator(
         dao = db.files(),
         index = RoomUploadIndex(db.contentIndex()),
-        scanMedia = { if (!mediaPermission) throw SecurityException("no permission") else mediaFiles.toList() },
+        scanMedia = { videos ->
+            if (!mediaPermission) throw SecurityException("no permission")
+            if (mediaScanFails) throw java.io.IOException("no answer")
+            mediaFiles.filter { (videos || !it.name.endsWith(".mp4")) && covers(it.key) }
+        },
+        mediaScope = { videos -> { e -> (videos || !e.name.endsWith(".mp4")) && covers(e.key) } },
         scanFolder = { if (!folderReadable) throw SecurityException("revoked") else folderFiles.toList() },
         openFile = { e ->
             val category = if (e.source == "media") MediaCategory.of(e.relativePath) else null
@@ -237,16 +246,106 @@ class BackupCoordinatorTest {
     }
 
     @Test
-    fun `regression - a backup that disappeared from the NAS while moving is uploaded again`() = runTest {
+    fun `a backup that disappeared from the NAS while moving is not uploaded again without consent`() = runTest {
         photo(1)
         coordinator().run(settings.copy(photoFolderPerApp = false))
         nas.files.clear()
 
-        coordinator().run(settings)
-        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals("/photo/Phone/2026/03/IMG_1.jpg", db.files().get("media:1")!!.remotePath)
 
+        NasVerifier(db.files(), { { nas.connect() } }).verify(settings)
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertTrue(nas.files.isEmpty())
+
+        db.files().rebackup(listOf("media:1"))
         assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(settings))
         assertArrayEquals(localData["media:1"], nas.files["/photo/Phone/Camera/2026/03/IMG_1.jpg"])
+    }
+
+    @Test
+    fun `a photo removed by another app is kept as evidence and a failed or partial scan removes nothing`() = runTest {
+        photo(1)
+        photo(2)
+        coordinator().run(settings.copy(folders = emptyList()))
+        mediaFiles.removeAll { it.key == "media:1" }
+        var covered = false
+        var scanFails = true
+        val coordinator = BackupCoordinator(
+            dao = db.files(), index = RoomUploadIndex(db.contentIndex()),
+            scanMedia = { if (scanFails) throw java.io.IOException("no answer") else mediaFiles.toList() },
+            mediaScope = { { covered } },
+            scanFolder = { emptyList() },
+            openFile = { e -> TestFile(e.name, localData.getValue(e.key), Instant.ofEpochMilli(e.capturedAt), e.relativePath, e.key, MediaCategory.of(e.relativePath)) },
+            connector = { { nas.connect() } }, zone = ZoneId.of("UTC"),
+        )
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true), coordinator.run(settings.copy(folders = emptyList())))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+
+        scanFails = false
+        coordinator.run(settings.copy(folders = emptyList()))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+
+        covered = true
+        mediaFiles.clear()
+        coordinator.run(settings.copy(folders = emptyList()))
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:2")!!.status)
+        assertEquals("/photo/Phone/Camera/2026/03/IMG_1.jpg", db.files().get("media:1")!!.remotePath)
+    }
+
+    @Test
+    fun `regression - queued videos after turning videos off and photos outside partial access are not uploaded`() = runTest {
+        photo(1)
+        photo(3)
+        val video = ScannedFile("media:2", "media", "content://media/2", "VID_2.mp4", "DCIM/Camera/VID_2.mp4", 500, 1, march)
+        localData[video.key] = Random(2).nextBytes(500)
+        mediaFiles += video
+        db.files().applyScan("media", mediaFiles.toList())
+        covers = { it != "media:3" }
+
+        val outcome = coordinator().run(settings.copy(includeVideos = false, folders = emptyList()))
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertEquals(setOf("/photo/Phone/Camera/2026/03/IMG_1.jpg"), nas.files.keys)
+        assertEquals(0, db.files().pending().size)
+
+        covers = { true }
+        assertEquals(BackupOutcome.Finished(uploaded = 2, alreadyPresent = 0, failed = 0), coordinator().run(settings.copy(folders = emptyList())))
+    }
+
+    @Test
+    fun `a failed media scan is reported and backs up nothing`() = runTest {
+        photo(1)
+        db.files().applyScan("media", mediaFiles.toList())
+        mediaScanFails = true
+
+        val outcome = coordinator().run(settings.copy(folders = emptyList()))
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true), outcome)
+        assertTrue(nas.files.isEmpty())
+        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - a backed-up photo under a new MediaStore ID is not uploaded again nor reported missing`() = runTest {
+        val old = photo(1)
+        coordinator().run(settings.copy(folders = emptyList()))
+        val path = db.files().get("media:1")!!.remotePath
+        mediaFiles.clear()
+        mediaFiles += old.copy(key = "media:100", uri = "content://media/100")
+        localData["media:100"] = localData.getValue("media:1")
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings.copy(folders = emptyList())))
+
+        assertEquals(setOf(path), nas.files.keys)
+        assertEquals(null, db.files().get("media:1"))
+        assertEquals(BackupStatus.DONE, db.files().get("media:100")!!.status)
+        assertEquals(path, db.files().get("media:100")!!.remotePath)
+        assertTrue(db.files().gone().first().isEmpty())
     }
 
     @Test

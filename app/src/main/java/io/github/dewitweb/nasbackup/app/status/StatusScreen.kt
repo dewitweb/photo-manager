@@ -36,6 +36,8 @@ fun StatusScreen(
     onRetryFailed: () -> Unit,
     onVerifyNas: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Shows the files removed by another app again, also after the warning was confirmed. */
+    onShowMissing: () -> Unit = {},
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
 ) {
@@ -80,6 +82,12 @@ fun StatusScreen(
                     Count(stringResource(R.string.status_done), state.done, "countDone")
                     Count(stringResource(R.string.status_pending), state.pending, "countPending")
                     Count(stringResource(R.string.status_failed), state.failed, "countFailed")
+                    if (state.missing > 0) {
+                        Count(stringResource(R.string.status_missing), state.missing, "countMissing")
+                        OutlinedButton(onClick = onShowMissing, modifier = Modifier.testTag("showMissing")) {
+                            Text(stringResource(R.string.status_show_missing))
+                        }
+                    }
                 }
             }
         }
