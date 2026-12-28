@@ -45,8 +45,7 @@ class RiskConsentScreenTest {
         show(false)
         compose.onNodeWithText("app content").assertDoesNotExist()
         compose.onNodeWithText(
-            "Ik aanvaard geen enkele aansprakelijkheid voor verlies van gegevens, foto’s of video’s door het gebruik van deze app. " +
-                "Gebruik is geheel op eigen risico.",
+            "De ontwikkelaar aanvaardt geen enkele aansprakelijkheid voor verlies van gegevens, foto\'s of video\'s door het gebruik van deze app. Gebruik is geheel op eigen risico.",
         ).assertIsDisplayed()
         compose.onNodeWithText("onafhankelijke, volledige backup", substring = true).assertExists()
         compose.onNodeWithText("Ik ben bekend met de risico's van gegevensverlies door gebruik van deze app en aanvaard deze")
@@ -75,7 +74,7 @@ class RiskConsentScreenTest {
     @Config(qualifiers = "en")
     fun `the English warning is shown in English`() {
         show(false)
-        compose.onNodeWithText("I accept no liability whatsoever", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("The developer accepts no liability whatsoever for loss of data, photos or videos caused by using this app. Use is entirely at your own risk.", substring = false).assertIsDisplayed()
         compose.onNodeWithText("I do not agree").performScrollTo().assertIsDisplayed()
     }
 }

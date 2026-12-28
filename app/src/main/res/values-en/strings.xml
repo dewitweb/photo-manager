@@ -265,7 +265,7 @@
     <string name="db_snapshot_other_phone">From another phone or installation</string>
 
     <string name="risk_title">Warning: use at your own risk</string>
-    <string name="risk_liability">I accept no liability whatsoever for loss of data, photos or videos caused by the use of this app. Use is entirely at your own risk.</string>
+    <string name="risk_liability">The developer accepts no liability whatsoever for loss of data, photos or videos caused by using this app. Use is entirely at your own risk.</string>
     <string name="risk_explanation">This app is not a guaranteed or complete standard backup. There is no guarantee that every photo or video arrives safely on the NAS or can be restored. Therefore, for important photos and videos, always also make an independent, complete backup in another way.</string>
     <string name="risk_accept">I am aware of the risks of data loss from using this app and I accept them</string>
     <string name="risk_decline">I do not agree</string>
