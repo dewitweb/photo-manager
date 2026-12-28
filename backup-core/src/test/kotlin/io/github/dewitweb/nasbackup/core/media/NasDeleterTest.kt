@@ -8,6 +8,7 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -56,6 +57,40 @@ class NasDeleterTest {
     }
 
     @Test
+    fun `a failed remove has an unknown result, a failed check before it does not`() {
+        nas.put("/p/a.jpg", byteArrayOf(1))
+        val dropped = RemoteFsException("connection dropped")
+        nas.connect().use { base ->
+            val lostAnswer = object : RemoteFs by base {
+                override fun delete(path: String) {
+                    base.delete(path)
+                    throw dropped
+                }
+            }
+            val unknown = assertThrows(RemoveResultUnknown::class.java) { NasDeleter().delete(lostAnswer, "/p/a.jpg") }
+            assertSame(dropped, unknown.cause)
+
+            val offline = object : RemoteFs by base {
+                override fun stat(path: String) = throw dropped
+            }
+            assertSame(dropped, assertThrows(RemoteFsException::class.java) { NasDeleter().delete(offline, "/p/a.jpg") })
+        }
+    }
+
+    @Test
+    fun `an unexpected error in the thumbnail cleanup does not hide that the file was removed`() {
+        nas.put("/p/a.jpg", byteArrayOf(1))
+        nas.put("/p/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
+        val deleted = nas.connect().use { base ->
+            val badList = object : RemoteFs by base {
+                override fun list(path: String) = throw IllegalStateException("bad answer")
+            }
+            NasDeleter().delete(badList, "/p/a.jpg")
+        }
+        assertTrue(deleted)
+    }
+
+    @Test
     fun `the delete of a last copy is true only on the NAS answer and reports a failed thumbnail cleanup`() {
         nas.put("/p/2026/12/a.jpg", byteArrayOf(1))
         nas.put("/p/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
@@ -72,10 +107,10 @@ class NasDeleterTest {
         assertTrue(cleanupFailures.single() is RemoteFsException)
 
         // Already gone or a folder: never taken as deleted.
-        assertThrows(RemoteFsException::class.java) {
+        assertThrows(RemoveResultUnknown::class.java) {
             nas.connect().use { NasDeleter().deleteSoleCopy(it, "/p/2026/12/a.jpg") { cleanupFailures += it } }
         }
-        assertThrows(RemoteFsException::class.java) {
+        assertThrows(RemoveResultUnknown::class.java) {
             nas.connect().use { NasDeleter().deleteSoleCopy(it, "/p/2026/12") { cleanupFailures += it } }
         }
         assertEquals(1, cleanupFailures.size)
