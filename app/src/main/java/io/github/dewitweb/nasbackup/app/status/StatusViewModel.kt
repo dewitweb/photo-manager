@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -27,6 +28,7 @@ data class StatusUiState(
     val done: Int = 0,
     /** Tracked backup records found on the NAS at the last successful verification. */
     val onNasAtVerification: Int? = null,
+    val indexedNasPaths: Long? = null,
     val pending: Int = 0,
     val failed: Int = 0,
     /** Files removed by another app from the phone, the NAS or both; see [BackupStatus.isGone]. */
@@ -51,6 +53,7 @@ class StatusViewModel(
     private val startBackup: (NasSettings) -> Unit,
     private val retryFailed: suspend () -> Unit,
     private val verifyNas: suspend (NasSettings) -> VerifyResult,
+    inventory: Flow<Pair<String, Long>?> = flowOf(null),
 ) : ViewModel() {
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
@@ -75,7 +78,7 @@ class StatusViewModel(
         }
     }
 
-    val state: StateFlow<StatusUiState> = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
+    private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
         val s = snapshot?.settings
         val byStatus = c.associate { it.status to it.count }
         val running = works.firstOrNull { it.state == WorkInfo.State.RUNNING }
@@ -92,6 +95,10 @@ class StatusViewModel(
             verifying = v.running,
             verifyResult = v.result,
         )
+    }
+
+    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings) { state, count, settings ->
+        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
 
     fun backupNow() {

@@ -17,6 +17,7 @@ import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -82,9 +83,42 @@ class DeleteExecutor(
     private val queue: NasDeleteQueue? = null,
     /** A new approval or trash request id. */
     private val newRequestId: () -> String = { UUID.randomUUID().toString() },
+    private val originalContent: suspend (String) -> OriginalContent? = { null },
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
+
+    suspend fun isOriginal(path: String): Boolean = withContext(Dispatchers.IO) {
+        db.nasOriginals().blocks(path, false)
+    }
+
+    /** Called only after the user confirmed the original warning. */
+    suspend fun approveOriginal(plan: DeletePlan): DeletePlan? = withContext(Dispatchers.IO) {
+        val path = plan.nasPath ?: return@withContext plan
+        nasLock.withLock {
+            if (!db.nasOriginals().blocks(path, false)) return@withLock plan
+            val before = files.byRemotePath(path).sortedBy { it.key }
+            val content = originalContent(path) ?: return@withLock null
+            if (content.path != path || settings().deleteScope() != content.scope ||
+                locks.isLocked(LockScope.NAS, path) || path in restoring() ||
+                db.contentIndex().shasAt(path).any { it != content.sha256 } ||
+                files.byRemotePath(path).sortedBy { it.key } != before
+            ) return@withLock null
+            plan.copy(original = OriginalApproval(content, before))
+        }
+    }
+
+    private suspend fun originalStillApproved(plan: DeletePlan, path: String): Boolean {
+        if (!db.nasOriginals().blocks(path, false)) return true
+        val approved = plan.original ?: return false
+        if (approved.content.path != path || settings().deleteScope() != approved.content.scope ||
+            locks.isLocked(LockScope.NAS, path) || path in restoring() ||
+            db.contentIndex().shasAt(path).any { it != approved.content.sha256 } ||
+            files.byRemotePath(path).sortedBy { it.key } != approved.references
+        ) return false
+        return originalContent(path) == approved.content && settings().deleteScope() == approved.content.scope &&
+            files.byRemotePath(path).sortedBy { it.key } == approved.references
+    }
 
     /** A plan that deletes phone files and their NAS file gets the user's approval with the NAS set up now. */
     suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
@@ -167,6 +201,7 @@ class DeleteExecutor(
             if (!trashed) return DeleteOutcome.Cancelled
         }
         if (nasPath != null) nasLock.withLock {
+            if (!originalStillApproved(plan, nasPath)) return DeleteOutcome.Failed(phoneTrashed = false)
             try {
                 deleteOnNas(nasPath)
             } catch (e: CancellationException) {
@@ -241,6 +276,7 @@ class DeleteExecutor(
                 if (!nasLock.tryLock()) return kept("A NAS check runs")
                 try {
                     soleCopyProblem(ref, path, pin, stat)?.let { return kept(it) }
+                    if (!originalStillApproved(plan, path)) return kept("The original was not confirmed or changed")
                     val remove = deleteSoleOnNas ?: return kept("The NAS delete cannot be confirmed")
                     currentCoroutineContext().ensureActive()
                     // All checks passed: a remove once sent gets its answer and its record, also when the caller cancels.
@@ -587,7 +623,13 @@ class DeleteExecutor(
         val sha = first.sha256 ?: return null
         if (rows.any { it.sha256 != sha || it.size != first.size }) return null
         val members = p.phone.map { t -> ArmMember(t.key, t.uri, requestOf[t.key] ?: return null, p.before.getValue(t.key)) }
-        return ArmItem(path, sha, first.size, path.substringAfterLast('/'), first.capturedAt, p.plan.afterNas, members)
+        val original = p.plan.original?.content
+        val approved = original != null && original.path == path && original.sha256 == sha && original.size == first.size &&
+            original.scope == p.plan.approval?.scope
+        return ArmItem(
+            path, sha, first.size, path.substringAfterLast('/'), first.capturedAt, p.plan.afterNas, members,
+            pin = original?.let { NasPin(it.size, it.modifiedAt) }, originalApproved = approved,
+        )
     }
 
     /**

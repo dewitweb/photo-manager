@@ -61,7 +61,10 @@ class DeleteExecutorTest {
     private val inTrash = mutableSetOf<String>()
     private lateinit var queue: NasDeleteQueue
 
-    private fun executor(runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet()) = DeleteExecutor(
+    private fun executor(
+        runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet(),
+        originalContent: suspend (String) -> OriginalContent? = { null },
+    ) = DeleteExecutor(
         db,
         deleteOnNas = { p ->
             nas.connect().use { NasDeleter().delete(it, p) }
@@ -84,6 +87,7 @@ class DeleteExecutorTest {
             nas.connect().use { NasDeleter().deleteSoleCopy(it, p) { e -> cleanupFailures += e } }
         },
         queue = queue,
+        originalContent = originalContent,
     )
 
     // One content for every row: phone files that share a NAS file have the same backup.
@@ -112,6 +116,21 @@ class DeleteExecutorTest {
     private suspend fun intents() = queue.intents.first()
 
     private suspend fun intentOn(nasPath: String) = intents().single { it.nasPath == nasPath }
+
+    @Test
+    fun `indexed original is kept without confirmation or when content changes after confirmation`() = runTest {
+        db.nasOriginals().protect("host", "/photo", listOf(path))
+        var current = OriginalContent(settings.deleteScope(), path, "sha", 1, 1)
+        val executor = executor(originalContent = { current })
+        val plan = (executor.decide(DeleteTarget.Nas(path)) as DeleteDecision.Delete).plan
+        assertTrue(executor.execute(plan) is DeleteOutcome.Failed)
+        val approved = executor.approveOriginal(plan)!!
+        current = current.copy(sha256 = "changed")
+        assertTrue(executor.execute(approved) is DeleteOutcome.Failed)
+        assertTrue(path in nas.files)
+        current = current.copy(sha256 = "sha")
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor.execute(approved))
+    }
 
     @Test
     fun `NAS tab delete of a file no longer on the phone removes it with its thumbnails, index entry and lock`() = runTest {

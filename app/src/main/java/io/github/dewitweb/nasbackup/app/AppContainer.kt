@@ -83,6 +83,11 @@ import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -95,6 +100,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -108,6 +114,7 @@ import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.runDurableTransaction
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.gallery.NasImageStore
@@ -273,7 +280,9 @@ class AppContainer(private val context: Context) {
             PackageManager.PERMISSION_GRANTED
         return BackupCoordinator(
             dao = database.files(),
-            index = RoomUploadIndex(database.contentIndex()),
+            index = io.github.dewitweb.nasbackup.app.indexing.NasIndexUploadIndex(
+                RoomUploadIndex(database.contentIndex()), database.nasIndex(), { runBlocking { settings.current() } },
+            ),
             scanMedia = { includeVideos -> MediaStoreScanner(resolver).scan(includeVideos) },
             mediaScope = ::mediaScope,
             scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, folder.treeUri.toUri())) },
@@ -283,6 +292,34 @@ class AppContainer(private val context: Context) {
             mediaScanLock = mediaScanLock,
             nasLock = nasLock,
             onSettled = ::onSettled,
+            guardRemote = { _, remote ->
+                if (database.nasOriginals().hasRestrictions()) {
+                    io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs(remote) { path, descendants ->
+                        database.nasOriginals().blocks(path, descendants)
+                    }
+                } else remote
+            },
+            recordUpload = { value, path, sha, size, modifiedAt ->
+                val root = io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
+                if (!value.hostKeyFingerprint.isNullOrBlank() &&
+                    io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs.plainAbsolutePath(path) &&
+                    io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs.atOrUnder(path, root) && path != root
+                ) database.runDurableTransaction {
+                    database.nasOriginals().recordManaged(
+                        io.github.dewitweb.nasbackup.app.indexing.NasManagedUpload(value.deleteScope(), path, sha, size, modifiedAt),
+                    )
+                }
+            },
+            moveUpload = { value, from, to ->
+                database.runDurableTransaction {
+                    val ledger = database.nasOriginals()
+                    val scope = value.deleteScope()
+                    ledger.managed(scope, from)?.let { old ->
+                        ledger.recordManaged(old.copy(path = to))
+                        ledger.forgetManaged(scope, from)
+                    }
+                }
+            },
         )
     }
 
@@ -322,6 +359,81 @@ class AppContainer(private val context: Context) {
         FallbackConnector(configs).connect()
     }
 
+    fun nasIndexWorkerDependencies(): io.github.dewitweb.nasbackup.app.indexing.NasIndexWorker.Dependencies =
+        object : io.github.dewitweb.nasbackup.app.indexing.NasIndexWorker.Dependencies {
+            override val dao get() = database.nasIndex()
+
+            private fun matches(value: NasSettings, binding: io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding): Boolean = try {
+                !value.hostKeyFingerprint.isNullOrBlank() &&
+                    value.deleteScope() == binding.scope &&
+                    io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir) == binding.photoRoot
+            } catch (_: Exception) {
+                false
+            }
+
+            override fun current(binding: io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding): Boolean =
+                matches(runBlocking { settings.current() }, binding)
+
+            override fun conditionsMet(): Boolean {
+                val value = runBlocking { settings.current() }
+                return runBlocking { awaitRiskAccepted() } &&
+                    BackupScheduler.conditionsMet(context, value.copy(chargingOnly = false))
+            }
+
+            override suspend fun connect(binding: io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding): RemoteFs {
+                val value = settings.current()
+                check(matches(value, binding) && conditionsMet())
+                return nasConnector(value.sftpConfigs())()
+            }
+
+            override fun tryEnterWork() = operations.tryEnter()
+
+            override suspend fun <T> underNasLock(block: suspend () -> T): T = nasLock.withLock { block() }
+
+            override fun foreground() = androidx.work.ForegroundInfo(
+                9,
+                io.github.dewitweb.nasbackup.app.backup.BackupNotifications.progress(
+                    context, 0, 0, context.getString(R.string.nas_index_running),
+                    R.string.nas_index_running, android.R.drawable.ic_menu_search,
+                ),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+
+            override suspend fun saveFolder(
+                id: String, binding: io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding, attempt: String,
+                folder: io.github.dewitweb.nasbackup.app.indexing.NasIndexFolder,
+            ): Boolean {
+                val host = settings.current().hostKeyFingerprint ?: return false
+                if (!current(binding) || !conditionsMet() || !dao.active(id, binding, attempt)) return false
+                return database.runDurableTransaction {
+                    val ledger = database.nasOriginals()
+                    ledger.protect(host, binding.photoRoot, folder.files.filter { ledger.managed(binding.scope, it) == null })
+                    check(current(binding) && conditionsMet() && dao.saveFolder(id, binding, attempt, folder))
+                    true
+                }
+            }
+
+            override suspend fun saveFile(
+                id: String, binding: io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding, attempt: String,
+                file: io.github.dewitweb.nasbackup.app.indexing.NasIndexFile,
+            ): Boolean = nasLock.withLock {
+                if (!current(binding) || !conditionsMet() || !database.nasOriginals().blocks(file.path, false)) return@withLock false
+                val host = settings.current().hostKeyFingerprint ?: return@withLock false
+                database.runDurableTransaction {
+                    val ledger = database.nasOriginals()
+                    val managed = ledger.managed(binding.scope, file.path)
+                    if (managed == null || managed.sha256 != file.sha256 || managed.size != file.node.size ||
+                        managed.modifiedAt != file.node.modifiedAt?.toEpochMilli()
+                    ) {
+                        ledger.protect(host, binding.photoRoot, listOf(file.path))
+                        ledger.forgetManaged(binding.scope, file.path)
+                    }
+                    check(current(binding) && conditionsMet() && dao.saveFile(id, binding, attempt, file))
+                    true
+                }
+            }
+        }
+
     /** Shared NAS connection for the gallery (browsing and thumbnails). */
     val nasSessions: NasSessionProvider by lazy {
         NasSessionProvider({ settings.current() }, appScope, connector = ::nasConnector)
@@ -352,8 +464,64 @@ class AppContainer(private val context: Context) {
             restoring = { restoreQueue.allPaths() },
             deleteSoleOnNas = ::removeSoleCopy,
             queue = nasDeletes,
+            originalContent = ::readOriginalForApproval,
         )
     }
+
+    private suspend fun readOriginalForApproval(path: String): io.github.dewitweb.nasbackup.app.delete.OriginalContent? =
+        kotlinx.coroutines.supervisorScope {
+            val value = settings.current()
+            val binding = try {
+                val root = io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
+                io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding(value.deleteScope(), root, root, 0)
+            } catch (_: IllegalArgumentException) {
+                return@supervisorScope null
+            }
+            val deps = nasIndexWorkerDependencies()
+            if (!deps.current(binding)) return@supervisorScope null
+            val remote = try {
+                nasConnector(value.sftpConfigs())()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@supervisorScope null
+            }
+            val last = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+            val work = async(Dispatchers.IO) {
+                val scan = io.github.dewitweb.nasbackup.app.indexing.NasIndexScan(
+                    remote, binding, current = deps::current,
+                    checkCancelled = {
+                        if (!isActive) throw CancellationException("Original check cancelled")
+                        last.set(System.nanoTime())
+                    },
+                )
+                val file = (scan.hashFile(path) as? io.github.dewitweb.nasbackup.app.indexing.NasIndexResult.Done<io.github.dewitweb.nasbackup.app.indexing.NasIndexFile>)?.value
+                val size = file?.node?.size
+                val modified = file?.node?.modifiedAt
+                if (file == null || size == null || modified == null) null else
+                    io.github.dewitweb.nasbackup.app.delete.OriginalContent(binding.scope, path, file.sha256, size, modified.toEpochMilli())
+            }
+            val watchdog = launch(Dispatchers.Default) {
+                while (isActive) {
+                    delay(1_000)
+                    if ((System.nanoTime() - last.get()) / 1_000_000 > 60_000) {
+                        runCatching { remote.close() }
+                        break
+                    }
+                }
+            }
+            try {
+                work.await()
+            } catch (e: CancellationException) {
+                runCatching { remote.close() }
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                watchdog.cancelAndJoin()
+                runCatching { remote.close() }
+            }
+        }
 
     /** This installation's own id for queued NAS deletes; not in backups, so a restored database never runs them. */
     private val installIdentity: InstallIdentity by lazy { InstallIdentity(File(context.noBackupFilesDir, "nas-delete")) }
@@ -399,10 +567,22 @@ class AppContainer(private val context: Context) {
      * Saved results are display only. Only a refresh in this process proves a side.
      */
     val differences: StateFlow<DiffSnapshot> by lazy {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val indexed = settings.settings.flatMapLatest { current ->
+            val binding = try {
+                if (current.hostKeyFingerprint.isNullOrBlank()) null
+                else current.deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(current.photoBaseDir)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (binding == null) flowOf(null) else database.nasIndex().observeFiles(binding.first, binding.second)
+                .map { binding.first to it.map { file -> file.path } }
+        }
         val imports = database.imports()
-        val rows = combine(imports.observeFiles(), imports.observeIndex()) { files, index -> files to index }
-        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, _, current ->
+        val rows = combine(imports.observeFiles(), imports.observeIndex(), indexed) { _, _, physical -> physical }
+        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, physical, current ->
             val scope = current.diffScope()
+            val physicalPaths = physical?.takeIf { it.first == scope }?.second.orEmpty()
             val (files, index) = withContext(Dispatchers.IO) {
                 database.withTransaction { imports.allFiles() to imports.allIndex() }
             }
@@ -412,13 +592,13 @@ class AppContainer(private val context: Context) {
                 diffEvidence.compareAndSet(evidence, DiffEvidence(null, null))
             }
             if (valid) {
-                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
             } else if (saved.saved != null) {
-                DifferencesIndex.saved(files, index, scope, intents, saved.saved).let {
+                DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths).let {
                     if (it.cacheProblem == null) it.copy(cacheProblem = saved.problem) else it
                 }
             } else {
-                DifferencesIndex.build(files, index, null, null, scope, intents).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
             }
         }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
@@ -853,6 +1033,94 @@ class AppContainer(private val context: Context) {
         )
     }
 
+    /** A display-only comparison. It never saves a phone row or uses the indexed hash as proof. */
+    suspend fun checkIndexedOnPhone(path: String): io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck = kotlinx.coroutines.supervisorScope {
+        fun unknown() = io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck(PhonePresence.UNKNOWN)
+        val value = settings.current()
+        val binding = try {
+            val root = io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
+            io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding(value.deleteScope(), root, root, 0)
+        } catch (_: IllegalArgumentException) {
+            return@supervisorScope unknown()
+        }
+        val deps = nasIndexWorkerDependencies()
+        if (!deps.current(binding) || !deps.conditionsMet()) return@supervisorScope unknown()
+        val remote = try {
+            deps.connect(binding)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@supervisorScope unknown()
+        }
+        val last = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        val work = async(Dispatchers.IO) {
+            val access = {
+                PhoneAccess(
+                    canReadImages = canReadImages(), canReadVideos = canReadVideos(), includeVideos = true,
+                    canReadOriginals = granted(Manifest.permission.ACCESS_MEDIA_LOCATION),
+                    storageMounted = AndroidPhoneMedia.storageMounted(context),
+                )
+            }
+            var matches = emptyList<io.github.dewitweb.nasbackup.app.data.ScannedFile>()
+            val search = PhoneSearch(
+                access = access, phone = phoneMedia, connect = ::connectNas, scanEpoch = { scanEpoch },
+                save = { SaveResult.NOT_SAVED },
+                unseenStorage = { seen ->
+                    try {
+                        MediaStoreScanner.onUnseenStorage(
+                            database.files().bySource(MediaStoreScanner.SOURCE), seen, MediaStore.getExternalVolumeNames(context),
+                        )
+                    } catch (_: Exception) {
+                        true
+                    }
+                },
+                onMatches = { matches = it },
+            )
+            val scan = io.github.dewitweb.nasbackup.app.indexing.NasIndexScan(
+                remote, binding, current = { deps.current(it) && deps.conditionsMet() },
+                checkCancelled = {
+                    if (!isActive) throw CancellationException("Phone check cancelled")
+                    last.set(System.nanoTime())
+                },
+            )
+            val matcher = io.github.dewitweb.nasbackup.app.indexing.NasIndexPhoneMatch(
+                scan,
+                completeAccess = {
+                    val a = access()
+                    a.canReadImages && a.canReadVideos && a.canReadOriginals && a.storageMounted
+                },
+                phoneEpoch = {
+                    try { phoneMedia.epoch() to scanEpoch } catch (_: Exception) { null }
+                },
+                search = { media -> search.search(media) { last.set(System.nanoTime()) } },
+            )
+            val presence = matcher.check(path)
+            io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck(
+                presence, if (presence == PhonePresence.PRESENT) matches else emptyList(),
+            )
+        }
+        val watchdog = launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(1_000)
+                if ((System.nanoTime() - last.get()) / 1_000_000 > 60_000) {
+                    runCatching { remote.close() }
+                    break
+                }
+            }
+        }
+        try {
+            work.await()
+        } catch (e: CancellationException) {
+            runCatching { remote.close() }
+            throw e
+        } catch (_: Exception) {
+            unknown()
+        } finally {
+            watchdog.cancelAndJoin()
+            runCatching { remote.close() }
+        }
+    }
+
     /**
      * Saves a match found by "Search on phone" (compare-and-set under [mediaScanLock]): CHANGED when a scan, MediaStore or
      * the file changed since it was hashed; NOT_SAVED while other work runs or when the record is not free.
@@ -996,6 +1264,7 @@ class AppContainer(private val context: Context) {
         restore = missingGroupActions::restore,
         backUpAgain = { row -> backUpAgain(row, startBackup) },
         decideDelete = { row -> withContext(Dispatchers.IO) { deleteExecutor.decideSurvivor(row) } },
+        approveOriginal = deleteExecutor::approveOriginal,
         // A phone file goes as a grouped delete, which checks it again right before Android asks and acts only on the actual trash state.
         scheduleDelete = { plan ->
             if (plan.nasPath == null) {
@@ -1207,6 +1476,10 @@ class AppContainer(private val context: Context) {
         askManageMedia = ::askManageMedia,
         declineManageMedia = { settings.setManageMediaDeclined(true) },
         scheduleDelete = { plan -> deletions.scheduleBatch(plan) != null },
+        hasOriginals = { plan ->
+            withContext(Dispatchers.IO) { plan.plans.any { it.nasPath?.let { path -> database.nasOriginals().blocks(path, false) } == true } }
+        },
+        approveOriginal = deleteExecutor::approveOriginal,
     )
 
     /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */
@@ -1331,6 +1604,19 @@ class AppContainer(private val context: Context) {
 
     fun statusViewModel(scheduler: BackupScheduler): StatusViewModel {
         val dao = database.files()
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val inventory = settings.settings.flatMapLatest { value ->
+            val binding = try {
+                if (value.hostKeyFingerprint.isNullOrBlank()) null
+                else value.deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (binding == null) flowOf(null) else combine(
+                database.nasIndex().observeLatest(binding.first, binding.second),
+                database.nasIndex().observeCount(binding.first, binding.second),
+            ) { run, count -> if (run == null) null else binding.first to count }
+        }
         return StatusViewModel(
             settings = settings.settings,
             counts = dao.statusCounts(),
@@ -1339,6 +1625,7 @@ class AppContainer(private val context: Context) {
             startBackup = scheduler::runNow,
             retryFailed = dao::retryFailed,
             verifyNas = nasVerifier()::verify,
+            inventory = inventory,
         )
     }
 

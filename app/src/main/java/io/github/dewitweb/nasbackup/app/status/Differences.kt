@@ -47,7 +47,7 @@ class DifferenceGroup private constructor(
     companion object {
         /** Snapshot of the entries of [side] with a backup row, starting at [startId] when it is one of them. */
         fun of(side: DiffSide, entries: List<DiffEntry>, startId: String? = null): DifferenceGroup? {
-            val items = entries.filter { it.side == side }.distinctBy { it.id }.mapNotNull { e -> e.row?.let { DifferenceItem(e, it) } }
+            val items = entries.filter { it.side == side && !it.viewOnly }.distinctBy { it.id }.mapNotNull { e -> e.row?.let { DifferenceItem(e, it) } }
             val start = items.firstOrNull { it.id == startId } ?: items.firstOrNull() ?: return null
             return DifferenceGroup(side, items, start.id)
         }

@@ -95,6 +95,7 @@ class MissingGroupViewModel(
     private val restoredCopy: suspend (BackupFileEntity) -> Boolean,
     /** A fresh look at the NAS copy of an item, when the viewer first shows it. */
     private val previewNas: suspend (BackupFileEntity) -> NasPreview,
+    private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
 ) : ViewModel() {
     private val _state = MutableStateFlow<MissingGroupState?>(null)
     val state: StateFlow<MissingGroupState?> = _state.asStateFlow()
@@ -218,9 +219,14 @@ class MissingGroupViewModel(
                 update { it.copy(working = null, block = key to block) }
                 return@child
             }
-            deletes[key] = plan.nasPath ?: plan.phone.first().key
+            val approved = try { approveOriginal(plan) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (approved == null) {
+                update { it.copy(working = null, block = key to MissingBlock.CHANGED) }
+                return@child
+            }
+            deletes[key] = approved.nasPath ?: approved.phone.first().key
             seenHidden -= key
-            if (!scheduleDelete(plan)) {
+            if (!scheduleDelete(approved)) {
                 deletes -= key
                 update { it.copy(working = null, block = key to MissingBlock.BUSY) }
                 return@child

@@ -12,6 +12,8 @@ import io.github.dewitweb.nasbackup.app.delete.BatchSummary
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.delete.OriginalApproval
+import io.github.dewitweb.nasbackup.app.delete.OriginalContent
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +80,8 @@ class PhoneGalleryViewModelTest {
         decide: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
         schedule: (BatchPlan) -> Boolean = { false },
         askManageMedia: suspend () -> Boolean = { false },
+        hasOriginals: suspend (BatchPlan) -> Boolean = { false },
+        approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
     ) = PhoneGalleryViewModel(
         scan = ::scan,
         statuses = statuses,
@@ -94,7 +98,106 @@ class PhoneGalleryViewModelTest {
         decideDelete = decide,
         scheduleDelete = schedule,
         askManageMedia = askManageMedia,
+        hasOriginals = hasOriginals,
+        approveOriginal = approveOriginal,
     )
+
+    @Test
+    fun `grouped BOTH deletion asks before approving protected originals but not ordinary backups`() = runTest {
+        val target = PhoneTarget("a", "content://media/a")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target), nasPath = "/p/a.jpg")))
+        val approved = OriginalApproval(OriginalContent("scope", "/p/a.jpg", "sha", 1, 1), emptyList())
+        val scheduled = mutableListOf<BatchPlan>()
+        val protected = vm(
+            decide = { _, _ -> BatchDecision.Delete(plan) },
+            schedule = { scheduled += it; true },
+            hasOriginals = { true },
+            approveOriginal = { it.copy(original = approved) },
+        )
+        protected.deleteTargets(listOf(target))
+        assertTrue(protected.deleteStep.value is PhoneDeleteStep.ConfirmOriginals)
+        assertTrue(scheduled.isEmpty())
+        protected.confirmOriginals()
+        assertEquals(approved, scheduled.single().plans.single().original)
+
+        val ordinary = vm(decide = { _, _ -> BatchDecision.Delete(plan) }, schedule = { scheduled += it; true })
+        ordinary.deleteTargets(listOf(target))
+        assertEquals(2, scheduled.size)
+        assertNull(ordinary.deleteStep.value)
+    }
+
+    @Test
+    fun `changed protected content stops a grouped BOTH deletion`() = runTest {
+        val target = PhoneTarget("a", "content://media/a")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target), nasPath = "/p/a.jpg")))
+        var scheduled = false
+        val vm = vm(
+            decide = { _, _ -> BatchDecision.Delete(plan) },
+            schedule = { scheduled = true; true },
+            hasOriginals = { true },
+            approveOriginal = { null },
+        )
+        vm.deleteTargets(listOf(target))
+        vm.confirmOriginals()
+        assertEquals(PhoneDeleteStep.Failed, vm.deleteStep.value)
+        assertTrue(!scheduled)
+    }
+
+    @Test
+    fun `confirmed originals keep the differences guard, also after the Media beheren question`() = runTest {
+        val target = PhoneTarget("a", "content://media/a")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target), nasPath = "/p/a.jpg")))
+        val approved = OriginalApproval(OriginalContent("scope", "/p/a.jpg", "sha", 1, 1), emptyList())
+        var scheduled = 0
+        val guarded = mutableListOf<BatchPlan>()
+        for (ask in listOf(false, true)) {
+            val vm = vm(
+                decide = { _, _ -> BatchDecision.Delete(plan) },
+                schedule = { scheduled++; true },
+                askManageMedia = { ask },
+                hasOriginals = { true },
+                approveOriginal = { it.copy(original = approved) },
+            )
+            vm.deleteTargets(listOf(target)) { guarded += it; null }
+            vm.confirmOriginals()
+            if (ask) {
+                assertEquals(approved, (vm.deleteStep.value as PhoneDeleteStep.ManageMedia).plan.plans.single().original)
+                vm.deleteWithoutManageMedia()
+            }
+            assertEquals(PhoneDeleteStep.Changed, vm.deleteStep.value)
+        }
+        assertEquals(0, scheduled)
+        assertEquals(listOf(approved, approved), guarded.map { it.plans.single().original })
+    }
+
+    @Test
+    fun `a replaced request ignores a late original approval`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val target = PhoneTarget("a", "content://media/a")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target), nasPath = "/p/a.jpg")))
+        val release = CompletableDeferred<Unit>()
+        var originals = true
+        var guardCalls = 0
+        var scheduled = 0
+        val vm = vm(
+            decide = { _, _ -> BatchDecision.Delete(plan) },
+            schedule = { scheduled++; true },
+            hasOriginals = { originals },
+            approveOriginal = { withContext(NonCancellable) { release.await() }; it },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.deleteTargets(listOf(target)) { guardCalls++; true }
+        vm.confirmOriginals()
+        vm.dismissDeleteStep()
+        originals = false
+        vm.startSelection("media:1")
+        vm.deleteSelected()
+        assertEquals(1, scheduled)
+        release.complete(Unit)
+        assertNull(vm.deleteStep.value)
+        assertEquals(0, guardCalls)
+        assertEquals(1, scheduled)
+    }
 
     private val hidden = MutableStateFlow(setOf<String>())
     private val trashed = kotlinx.coroutines.flow.MutableSharedFlow<Set<String>>(extraBufferCapacity = 1)

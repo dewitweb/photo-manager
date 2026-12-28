@@ -5,6 +5,9 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import android.os.Build
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +41,7 @@ private sealed interface DeleteDialog {
     data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean) : DeleteDialog
     data class AskPhone(val target: PhoneTarget, val question: DeleteDecision.NeedsChoice) : DeleteDialog
     data class ManageMedia(val plan: DeletePlan) : DeleteDialog
+    data class Original(val plan: DeletePlan) : DeleteDialog
 }
 
 /** Full-screen viewer for a phone or NAS item, wired to the locks and deletions of the tab it was opened from. */
@@ -69,7 +73,7 @@ fun ViewerHost(
         LockScope.NAS -> nasState.locked
     }
 
-    fun schedule(plan: DeletePlan) {
+    fun scheduleConfirmed(plan: DeletePlan) {
         val granted = phoneTrash.manageMediaGranted()
         val declined = ManageMediaPrompt.declinedAfter(manageMediaDeclined, granted)
         if (declined != manageMediaDeclined) scope.launch { onSetManageMediaDeclined(declined) }
@@ -77,6 +81,14 @@ fun ViewerHost(
             dialog = DeleteDialog.ManageMedia(plan)
         } else {
             deletions.schedule(plan)
+        }
+    }
+
+    fun schedule(plan: DeletePlan) {
+        scope.launch {
+            val path = plan.nasPath
+            if (path != null && deleter.isOriginal(path)) dialog = DeleteDialog.Original(plan)
+            else scheduleConfirmed(plan)
         }
     }
 
@@ -171,6 +183,22 @@ fun ViewerHost(
                 deletions.schedule(d.plan)
             },
             onDismiss = { dialog = null },
+        )
+        is DeleteDialog.Original -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text(stringResource(R.string.nas_original_delete_title)) },
+            text = { Text(stringResource(R.string.nas_original_delete_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = null
+                    scope.launch {
+                        val approved = deleter.approveOriginal(d.plan)
+                        if (approved == null) snackbar.showSnackbar(context.getString(R.string.nas_original_changed))
+                        else scheduleConfirmed(approved)
+                    }
+                }) { Text(stringResource(R.string.nas_original_delete_confirm)) }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

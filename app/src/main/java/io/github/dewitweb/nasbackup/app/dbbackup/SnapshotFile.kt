@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit
 
 /** The database layouts this app can read: per Room version its identity, tables, columns and indexes (see `app/schemas`). */
 object SnapshotSchema {
-    const val VERSION = 4
+    const val VERSION = 5
     const val MAX_DB_BYTES = 256L * 1024 * 1024
 
     val IDENTITY = mapOf(
@@ -23,6 +23,7 @@ object SnapshotSchema {
         2 to "7dd0d5189ab73b681998d2f31604f73c",
         3 to "efa660749475ef24b1f0fbfa7df85b3b",
         4 to "dad28d9f3b1c2154955daa106138475a",
+        5 to "24cff570a9230155bd36ea0a3bac1b9b",
     )
 
     private val FILES = setOf(
@@ -41,8 +42,15 @@ object SnapshotSchema {
         put("content_index", if (version >= 3) INDEX + "captured_at" else INDEX)
         if (version >= 2) put("locks", setOf("scope", "id"))
         if (version >= 4) {
-            put("nas_delete_intents", INTENTS)
+            put("nas_delete_intents", if (version >= 5) INTENTS + "original_approved" else INTENTS)
             put("nas_delete_members", MEMBERS)
+        }
+        if (version >= 5) {
+            put("nas_index_runs", setOf("id", "scope", "photoRoot", "selectedRoot", "generation", "state", "attempt", "problem", "completedFiles", "completedFolders"))
+            put("nas_index_pending", setOf("runId", "path", "kind"))
+            put("nas_index_files", setOf("scope", "photoRoot", "path", "size", "modifiedAt", "sha256", "seenRun"))
+            put("nas_originals", setOf("host", "root", "path"))
+            put("nas_managed_uploads", setOf("scope", "path", "sha256", "size", "modifiedAt"))
         }
         put("room_master_table", setOf("id", "identity_hash"))
     }
@@ -58,6 +66,12 @@ object SnapshotSchema {
             add("index_nas_delete_intents_approval_id")
             add("index_nas_delete_intents_nas_path")
             add("index_nas_delete_members_request_id")
+        }
+        if (version >= 5) {
+            add("index_nas_index_runs_scope")
+            add("index_nas_index_pending_runId")
+            add("index_nas_index_files_sha256")
+            add("index_nas_originals_path")
         }
         tables(version).keys.filter { it != "room_master_table" }.forEach { add("sqlite_autoindex_${it}_1") }
     }
@@ -93,6 +107,17 @@ object SnapshotValidator {
             // Queued NAS deletes belong to the installation that made them; a backup holding any is never taken over.
             if (version >= 4 && (count(db, "nas_delete_intents") != 0 || count(db, "nas_delete_members") != 0)) {
                 throw InvalidSnapshotException("Database backup holds queued NAS deletes")
+            }
+            if (version >= 5) {
+                if (count(db, "nas_index_runs") != 0 || count(db, "nas_index_pending") != 0 ||
+                    count(db, "nas_index_files") != 0 || count(db, "nas_managed_uploads") != 0
+                ) {
+                    throw InvalidSnapshotException("Database backup holds local NAS index data")
+                }
+                val bound = db.rawQuery("SELECT COUNT(*) FROM nas_originals WHERE host != ''", null).use {
+                    it.moveToFirst(); it.getLong(0)
+                }
+                if (bound != 0L) throw InvalidSnapshotException("Database backup holds local NAS identity")
             }
             SnapshotInfo(
                 version,
@@ -201,6 +226,17 @@ class SnapshotCreator(
             // Queued NAS deletes belong to this installation only.
             db.execSQL("DELETE FROM nas_delete_members")
             db.execSQL("DELETE FROM nas_delete_intents")
+            // Cache and work are local. Only conservative root/path restrictions are portable.
+            db.execSQL(
+                "INSERT OR IGNORE INTO nas_originals(host, root, path) " +
+                    "SELECT '', r.photoRoot, p.path FROM nas_index_pending p JOIN nas_index_runs r ON r.id = p.runId WHERE p.kind = 'FILE'",
+            )
+            db.execSQL("DELETE FROM nas_index_pending")
+            db.execSQL("DELETE FROM nas_index_runs")
+            db.execSQL("DELETE FROM nas_index_files")
+            db.execSQL("DELETE FROM nas_managed_uploads")
+            db.execSQL("INSERT OR IGNORE INTO nas_originals(host, root, path) SELECT '', root, path FROM nas_originals")
+            db.execSQL("DELETE FROM nas_originals WHERE host != ''")
             // Rewrites the file so the cleared values are not left in free pages.
             db.execSQL("VACUUM")
         }

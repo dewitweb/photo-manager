@@ -125,6 +125,7 @@ class PhoneSearch(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val stallMillis: Long = STALL_MS,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val onMatches: (List<ScannedFile>) -> Unit = {},
 ) {
     suspend fun search(media: NasMedia, onProgress: (SearchProgress) -> Unit = {}): PhoneSearchResult {
         val access = access()
@@ -292,6 +293,7 @@ class PhoneSearch(
         if (nas.bytes != before.size) return done(PresenceReason.NAS_CHANGED)
         verified(remote, before, phoneEpoch, epoch, candidates)?.let { return it }
         val matches = candidates.filter { phoneHashes.getValue(it) == nas.hex }
+        onMatches(matches)
         return when (matches.size) {
             0 -> absent(scan)
             1 -> Outcome.Unique(FoundMatch(matches.single(), nas.hex, media.path, phoneEpoch, epoch, before))

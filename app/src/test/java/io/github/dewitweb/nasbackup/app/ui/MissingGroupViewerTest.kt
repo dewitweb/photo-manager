@@ -155,6 +155,7 @@ class MissingGroupViewerTest {
         state = MissingGroupState(phoneGone, confirm = "p" to DeletePlan(nasPath = "/nas/p.jpg", soleRef = "p", nasPin = NasPin(1, 5)))
         compose.onNodeWithText(
             "Dit bestand is al van de telefoon verwijderd. De NAS-kopie is mogelijk de laatste kopie. Na verwijderen is het bestand niet meer terug te zetten.",
+            substring = true,
         ).assertExists()
         compose.onNodeWithTag("missingGroupConfirmDelete:p").assertTextEquals("NAS-kopie verwijderen")
     }

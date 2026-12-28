@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.delete
 
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -39,6 +40,7 @@ data class DeletePlan(
      * queued for the NAS set up then ([NasApproval.scope]); without an approval the NAS file is kept.
      */
     val approval: NasApproval? = null,
+    val original: OriginalApproval? = null,
 ) {
     /** Phone keys and NAS path hidden from the gallery while the deletion can be undone. */
     val ids: Set<String> get() = phone.mapTo(LinkedHashSet()) { it.key } + listOfNotNull(nasPath)
@@ -46,6 +48,10 @@ data class DeletePlan(
 
 /** One approval of a phone and NAS delete: its [id] and the NAS set up when the user chose it ([deleteScope]). */
 data class NasApproval(val id: String, val scope: String)
+
+data class OriginalContent(val scope: String, val path: String, val sha256: String, val size: Long, val modifiedAt: Long)
+
+data class OriginalApproval(val content: OriginalContent, val references: List<BackupFileEntity>)
 
 /** Size and modification time (epoch millis) of a NAS file as read at one moment. */
 data class NasPin(val size: Long, val modifiedAt: Long)

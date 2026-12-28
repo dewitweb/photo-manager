@@ -36,6 +36,7 @@ data class DiffEntry(
     val nasPath: String?,
     val deletedInApp: Boolean,
     val intentId: String?,
+    val viewOnly: Boolean = false,
 )
 
 /**
@@ -51,6 +52,7 @@ data class DiffSnapshot(
     val scope: String? = null,
     val cached: Boolean = false,
     val cacheProblem: DiffCacheProblem? = null,
+    val inventoryScope: String? = null,
 ) {
     fun count(side: DiffSide): Int = entries.count { it.side == side }
 
@@ -149,8 +151,9 @@ object DifferencesIndex {
         scope: String?,
         intents: List<PendingNasDelete>,
         saved: SavedComparison,
+        physicalPaths: List<String> = emptyList(),
     ): DiffSnapshot {
-        val unknown = build(rows, index, null, null, scope, intents)
+        val unknown = build(rows, index, null, null, scope, intents, physicalPaths)
         if (scope == null || scope != saved.scope) return unknown.copy(cacheProblem = DiffCacheProblem.SCOPE_CHANGED)
         return unknown.copy(
             checkedAt = saved.checkedAt, scannedAt = saved.scannedAt, scope = saved.scope, cached = true,
@@ -176,15 +179,16 @@ object DifferencesIndex {
         nas: NasEvidence?,
         scope: String?,
         intents: List<PendingNasDelete>,
+        physicalPaths: List<String> = emptyList(),
     ): DiffSnapshot {
         val checked = nas?.takeIf { scope != null && it.scope == scope }
         val open = intents.filterNot { it.state.terminal }.associateBy({ it.nasPath }, { it.id })
         val entries = rows.mapTo(ArrayList()) { entry(it, phone, checked, open) }
         val tracked = rows.mapNotNullTo(HashSet()) { it.remotePath }
-        index.map { it.remotePath }.distinct().filter { it !in tracked }.forEach { path ->
+        (index.map { it.remotePath } + physicalPaths).distinct().filter { it !in tracked }.forEach { path ->
             entries += DiffEntry("nas:$path", DiffSide.UNKNOWN, DiffReason.NO_PHONE_RECORD, null, path, false, open[path])
         }
-        return DiffSnapshot(checked?.at, phone?.at, entries, scope = checked?.scope)
+        return DiffSnapshot(checked?.at, phone?.at, entries, scope = checked?.scope, inventoryScope = scope)
     }
 
     private fun entry(row: BackupFileEntity, phone: PhoneEvidence?, nas: NasEvidence?, open: Map<String, String>): DiffEntry {

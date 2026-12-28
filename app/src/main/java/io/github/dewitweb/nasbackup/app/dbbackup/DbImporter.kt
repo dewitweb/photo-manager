@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.dbbackup
 
 import androidx.room.withTransaction
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.runDurableTransaction
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
@@ -18,7 +19,12 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import java.io.IOException
 
 /** The rows of an imported database backup, after its migration to the current version. */
-data class ImportedRows(val files: List<BackupFileEntity>, val index: List<ContentIndexEntity>, val locks: List<LockEntity>)
+data class ImportedRows(
+    val files: List<BackupFileEntity>,
+    val index: List<ContentIndexEntity>,
+    val locks: List<LockEntity>,
+    val originals: List<io.github.dewitweb.nasbackup.app.indexing.NasOriginal> = emptyList(),
+)
 
 /** What an import added. Rows already known on this phone are kept as they are. */
 data class ImportResult(
@@ -43,7 +49,7 @@ class DbImporter(private val database: BackupDatabase) {
     /** Reads the rows from [copy], an imported backup opened (and so migrated) by Room. */
     suspend fun read(copy: BackupDatabase): ImportedRows {
         val imports = copy.imports()
-        return ImportedRows(imports.allFiles(), imports.allIndex(), imports.allLocks())
+        return ImportedRows(imports.allFiles(), imports.allIndex(), imports.allLocks(), copy.nasOriginals().all())
     }
 
     /** NAS paths (with their size) whose presence [merge] needs: backed-up photos/videos and the content index. */
@@ -62,6 +68,9 @@ class DbImporter(private val database: BackupDatabase) {
     suspend fun merge(rows: ImportedRows, photoBaseDir: String, present: Map<String, Boolean>): ImportResult {
         val base = RemotePaths.normalizeBaseDir(photoBaseDir)
         val imports = database.imports()
+        if (rows.originals.isNotEmpty()) {
+            database.runDurableTransaction { database.nasOriginals().importRestrictions(rows.originals) }
+        }
         return database.withTransaction {
             val known = imports.knownSha256().toHashSet()
             val evidence = evidence(rows, base).filter { it.sha256 !in known }.map { row ->

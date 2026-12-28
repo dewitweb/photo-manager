@@ -83,6 +83,7 @@ data class NasOnlyItem(
     val keys: Set<String>,
     val pin: NasPin,
     val scope: String,
+    val originalApproved: Boolean = false,
 )
 
 /** One phone item of a BOTH delete as checked right before Android is asked in its trash request [requestId]. */
@@ -98,6 +99,7 @@ data class ArmItem(
     val afterNas: AfterNasDelete,
     val members: List<ArmMember>,
     val pin: NasPin? = null,
+    val originalApproved: Boolean = false,
 )
 
 /** Request ids that now wait for the NAS, that were cancelled (NAS kept), and that still wait for another Android request. */
@@ -185,6 +187,8 @@ class NasDeleteQueue(
 ) : NasDeleteQueueApi {
     private val dao get() = db.nasDeletes()
 
+    fun isOriginal(path: String): Boolean = db.nasOriginals().blocks(path, false)
+
     private suspend fun install(): String = withContext(Dispatchers.IO) { checkedInstallId() }
 
     private fun checkedInstallId(): String = try {
@@ -232,6 +236,7 @@ class NasDeleteQueue(
                     approvalScope != current -> IntentNote.SCOPE_CHANGED
                     item.nasPath in duplicates -> IntentNote.ALREADY_QUEUED
                     item.members.isEmpty() -> IntentNote.REF_CHANGED
+                    db.nasOriginals().blocks(item.nasPath, false) && !item.originalApproved -> IntentNote.NEEDS_USER
                     dao.activeOn(install, item.nasPath) -> IntentNote.ALREADY_QUEUED
                     else -> null
                 }
@@ -245,6 +250,7 @@ class NasDeleteQueue(
                     nasPath = item.nasPath, sha256 = item.sha256, size = item.size, scope = approvalScope, afterNas = item.afterNas,
                     name = item.name, capturedAt = item.capturedAt, state = IntentState.ARMED, pinSize = item.pin?.size,
                     pinModifiedAt = item.pin?.modifiedAt, createdAt = now, updatedAt = now,
+                    originalApproved = item.originalApproved,
                 )
                 item.members.distinctBy { it.key }.mapTo(members) {
                     NasDeleteMemberEntity(id, it.key, it.requestId, it.uri, it.before.size, it.before.modifiedAt)
@@ -350,7 +356,11 @@ class NasDeleteQueue(
             val members = ArrayList<NasDeleteMemberEntity>()
             for (item in items) {
                 val rows = db.files().byRemotePath(item.nasPath)
-                val note = if (item.nasPath in duplicates) IntentNote.ALREADY_QUEUED else nasOnlyProblem(install, scope, item, rows, restore)
+                val note = when {
+                    item.nasPath in duplicates -> IntentNote.ALREADY_QUEUED
+                    db.nasOriginals().blocks(item.nasPath, false) && !item.originalApproved -> IntentNote.NEEDS_USER
+                    else -> nasOnlyProblem(install, scope, item, rows, restore)
+                }
                 if (note != null) {
                     item.keys.ifEmpty { setOf("nas:${item.nasPath}") }.forEach { refused[it] = note }
                     continue
@@ -361,6 +371,7 @@ class NasDeleteQueue(
                     sha256 = item.sha256, size = item.size, scope = item.scope, afterNas = AfterNasDelete.BACK_UP_AGAIN, name = item.name,
                     capturedAt = item.capturedAt, state = IntentState.WAITING, pinSize = item.pin.size,
                     pinModifiedAt = item.pin.modifiedAt, createdAt = now, updatedAt = now,
+                    originalApproved = item.originalApproved,
                 )
                 rows.mapTo(members) { NasDeleteMemberEntity(id, it.key, approval, it.uri, it.size, it.modifiedAt, provenAt = now) }
             }
@@ -469,6 +480,7 @@ class NasDeleteQueue(
         val keys = members.mapTo(HashSet()) { it.phoneKey }
         val refs = dao.refsAt(intent.nasPath)
         return when {
+            db.nasOriginals().blocks(intent.nasPath, false) && !intent.originalApproved -> IntentNote.NEEDS_USER
             refs.any { it.key !in keys } -> IntentNote.SHARED
             refs.size != keys.size -> IntentNote.REF_CHANGED
             refs.any { it.status != BackupStatus.PHONE_GONE || it.sha256 != intent.sha256 || it.size != intent.size } -> IntentNote.REF_CHANGED

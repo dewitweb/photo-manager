@@ -73,7 +73,8 @@ fun MissingGroupViewer(
         val nas = plan.nasPath != null
         ChoiceDialog(
             title = stringResource(R.string.missing_group_confirm_title),
-            message = stringResource(if (nas) R.string.missing_group_confirm_nas else R.string.missing_group_confirm_phone),
+            message = stringResource(if (nas) R.string.missing_group_confirm_nas else R.string.missing_group_confirm_phone) +
+                if (nas) "\n" + stringResource(R.string.nas_original_possible) else "",
             choices = listOf(
                 DialogChoice(
                     stringResource(if (nas) R.string.missing_group_delete_nas else R.string.missing_group_delete_phone),

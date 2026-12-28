@@ -111,6 +111,28 @@ class NasDeleteQueueTest {
     }
 
     @Test
+    fun `an older BOTH approval cannot delete a path indexed after it was queued`() = runTest {
+        val q = queue()
+        val original = waiting(q, "/p/a.jpg", "media:1")
+        val normal = waiting(q, "/p/b.jpg", "media:2")
+        db.nasOriginals().protect("host", "/p", listOf("/p/a.jpg"))
+        val owner = identity.owner("run")
+        assertTrue(q.claim(original, owner))
+        assertEquals(SendPermit.Refused(IntentState.NEEDS_REVIEW, IntentNote.NEEDS_USER), q.markSent(original, owner))
+        assertTrue(q.claim(normal, owner))
+        assertEquals(SendPermit.Sent, q.markSent(normal, owner))
+    }
+
+    @Test
+    fun `a protected original needs its own explicit approval`() = runTest {
+        val q = queue()
+        db.nasOriginals().protect("host", "/p", listOf("/p/a.jpg"))
+        val item = item("/p/a.jpg", "media:1" to "r1")
+        assertEquals(IntentNote.NEEDS_USER, q.arm("approval", SCOPE, listOf(item)).skipped["/p/a.jpg"])
+        assertTrue(q.arm("approved", SCOPE, listOf(item.copy(originalApproved = true))).armed.containsKey("/p/a.jpg"))
+    }
+
+    @Test
     fun `only Android's OK with every phone item in the trash lets a NAS delete wait, and only once`() = runTest {
         val q = queue()
         val ids = q.arm(

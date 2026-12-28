@@ -10,6 +10,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.AutoMigrationSpec
 import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexDao
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexPending
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexPhysicalFile
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexRun
+import io.github.dewitweb.nasbackup.app.indexing.NasOriginal
+import io.github.dewitweb.nasbackup.app.indexing.NasOriginalLedger
+import io.github.dewitweb.nasbackup.app.indexing.NasManagedUpload
 import io.github.dewitweb.nasbackup.core.backup.UploadIndex
 import java.util.concurrent.Callable
 
@@ -17,12 +24,13 @@ import java.util.concurrent.Callable
     entities = [
         BackupFileEntity::class, ContentIndexEntity::class, LockEntity::class, NasDeleteIntentEntity::class,
         NasDeleteMemberEntity::class,
+        NasIndexRun::class, NasIndexPending::class, NasIndexPhysicalFile::class, NasOriginal::class, NasManagedUpload::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3, spec = BackupDatabase.Migration2To3::class),
-        AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
     ],
 )
 abstract class BackupDatabase : RoomDatabase() {
@@ -31,6 +39,8 @@ abstract class BackupDatabase : RoomDatabase() {
     abstract fun locks(): LockDao
     abstract fun imports(): ImportDao
     abstract fun nasDeletes(): NasDeleteDao
+    abstract fun nasIndex(): NasIndexDao
+    abstract fun nasOriginals(): NasOriginalLedger
 
     /** The opened database the per-connection setting was made on; a reopened one gets it again. */
     @Volatile

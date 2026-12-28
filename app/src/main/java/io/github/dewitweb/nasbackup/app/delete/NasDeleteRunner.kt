@@ -201,6 +201,10 @@ class NasDeleteRunner(
         val id = intent.id
         val path = intent.nasPath
         val offline = Step.Wait(WaitReason.OFFLINE, stopRun = true)
+        val beforeOriginalChain = if (queue.isOriginal(path)) {
+            if (!intent.originalApproved) return release(IntentState.NEEDS_REVIEW, IntentNote.NEEDS_USER, Step.Ended)
+            originalChain(remote, current, path) ?: return release(IntentState.NEEDS_REVIEW, IntentNote.NAS_CHANGED, Step.Ended)
+        } else null
         val first = try {
             // A share that is not mounted shows no files: that is never taken as a deleted file.
             if (!nasBaseFolderThere(current, path) { stat(remote, it) }) {
@@ -223,6 +227,9 @@ class NasDeleteRunner(
             return release(IntentState.WAITING, null, offline)
         }
         if (again == null || again != first) return release(IntentState.NEEDS_REVIEW, IntentNote.NAS_CHANGED, Step.Ended)
+        if (beforeOriginalChain != null && originalChain(remote, current, path) != beforeOriginalChain) {
+            return release(IntentState.NEEDS_REVIEW, IntentNote.NAS_CHANGED, Step.Ended)
+        }
         val scope = try {
             settings().deleteScope()
         } catch (e: IllegalArgumentException) {
@@ -364,6 +371,31 @@ class NasDeleteRunner(
         data class Failed(val cause: Exception) : Op<Nothing>
 
         data object TimedOut : Op<Nothing>
+    }
+
+    private suspend fun originalChain(
+        remote: RemoteFs, settings: NasSettings, path: String,
+    ): List<io.github.dewitweb.nasbackup.core.remote.RemoteNode>? {
+        val guard = io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs
+        val root = try { io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(settings.photoBaseDir) }
+        catch (_: IllegalArgumentException) { return null }
+        if (!guard.plainAbsolutePath(path) || path == root || !guard.atOrUnder(path, root)) return null
+        val result = bounded(remote) { fs ->
+            val parts = path.removePrefix("/").split('/')
+            var current = ""
+            parts.mapIndexed { i, part ->
+                current += "/$part"
+                val node = fs.lstat(current) ?: throw IOException("Path missing")
+                val expected = if (i == parts.lastIndex) io.github.dewitweb.nasbackup.core.remote.RemoteNodeType.FILE
+                    else io.github.dewitweb.nasbackup.core.remote.RemoteNodeType.DIRECTORY
+                if (node.type != expected || node.modifiedAt == null) throw IOException("Path is not a verified file")
+                node
+            }
+        }
+        return when (result) {
+            is Op.Ok -> result.value
+            is Op.Failed, Op.TimedOut -> null
+        }
     }
 
     /**

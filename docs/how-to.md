@@ -80,6 +80,14 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 3. Tap a photo or video to open it in the full-screen viewer.
 4. In the full-screen viewer, swipe up/down to browse other items. Swipe left deletes (can be permanent); swipe right locks.
 
+### Index existing NAS photos
+1. In the **NAS** tab menu, choose **Index existing NAS photos**, or long-press a folder and choose **Index this folder**. The folder must be the configured photo backup root or a folder inside it.
+2. Read the explanation and start the scan. The app reads files in place. It does not move, upload, delete, or change files, folders, or dates. Other backup roots are not scanned.
+3. Watch progress or cancel. Resume a stopped scan when the NAS and its configured scope are available. To choose another folder instead, discard the paused unfinished scan. Indexed results and original protection remain. Scanning reads file contents and follows the Wi-Fi preference. Hidden and NAS system folders, including the database backup folder, are not scanned.
+4. In **Differences**, use **Check content on phone** for an indexed path. The app compares originals by size and SHA-256, not filenames. An incomplete or unreadable phone check gives Unknown, not Only on NAS. The indexed comparison is view-only.
+5. The indexed inventory counts distinct physical NAS paths and can be partial or historical. It is separate from tracked **On NAS (last verification)** records. A later backup reuses a copy only after a fresh safety check.
+6. Indexed pre-existing files are protected from automatic backup moves and replacement. Older app backups without recorded upload provenance are protected too. Explicit NAS deletion asks for confirmation and makes fresh checks.
+
 ### Lock or unlock media
 1. While viewing a photo full-screen, tap **Lock** (or swipe right) to prevent accidental deletion.
 2. A locked photo shows a grey **Locked** button in the viewer. Swipe right does nothing on a locked photo. The viewer has no unlock button.

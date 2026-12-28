@@ -261,6 +261,11 @@ class MainActivity : ComponentActivity() {
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
         val nasVm = viewModel { container.nasGalleryViewModel() }
+        val nasIndexVm = viewModel {
+            io.github.dewitweb.nasbackup.app.indexing.NasIndexViewModel(
+                container.settings.settings, container.database, WorkManager.getInstance(applicationContext),
+            )
+        }
         val restoreVm = viewModel { container.restoreViewModel() }
         // Kept restore lists continue when the app opens and each time it returns to the foreground (also without notifications).
         LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { restoreVm.resume() } }
@@ -296,6 +301,8 @@ class MainActivity : ComponentActivity() {
                         container.scheduleDifferencePhone(proof, plan)
                     }
                 },
+                checkIndexed = container::checkIndexedOnPhone,
+                phoneChanges = io.github.dewitweb.nasbackup.app.source.MediaStoreChanges.of(contentResolver),
             )
         }
         val settingsVm = viewModel {
@@ -505,6 +512,11 @@ class MainActivity : ComponentActivity() {
                         onDismissRestore = nasVm::dismissRestore,
                         restore = restoreVm.state.collectAsStateWithLifecycle().value,
                         onDismissRestoreFinished = restoreVm::dismissFinished,
+                        index = nasIndexVm.progress.collectAsStateWithLifecycle().value,
+                        onIndex = { nasIndexVm.start(it) },
+                        onCancelIndex = { nasIndexVm.cancel() },
+                        onResumeIndex = { nasIndexVm.resume() },
+                        onDiscardIndex = { id, generation -> nasIndexVm.discard(id, generation) },
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -578,6 +590,7 @@ class MainActivity : ComponentActivity() {
             step = phoneVm.deleteStep.collectAsStateWithLifecycle().value,
             snackbar = snackbar,
             onChoose = phoneVm::chooseDelete,
+            onConfirmOriginals = phoneVm::confirmOriginals,
             onContinueWithoutManageMedia = phoneVm::deleteWithoutManageMedia,
             onOpenManageMediaSettings = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) startActivity(container.phoneTrash.manageMediaSettings())
@@ -644,10 +657,13 @@ class MainActivity : ComponentActivity() {
                 onCheckArm = diffVm::checkArm,
                 onDismissNote = diffVm::dismissNote,
                 onClose = {
+                    diffVm.cancelIndexed()
                     diffVm.close()
                     showDifferences = false
                 },
                 snackbar = snackbar,
+                onCheckIndexed = diffVm::checkIndexed,
+                onCancelIndexed = diffVm::cancelIndexed,
             )
             diffGroup?.let { g ->
                 DifferenceGroupViewer(

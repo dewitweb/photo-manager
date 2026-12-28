@@ -17,6 +17,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DifferencesIndexTest {
+    @Test
+    fun `indexed physical paths are view only and do not duplicate tracked paths`() {
+        val row = row("a", BackupStatus.DONE)
+        val snapshot = DifferencesIndex.build(
+            listOf(row), listOf(ContentIndexEntity("s", "/p/other.jpg", 1)), null, null, SCOPE, emptyList(),
+            listOf("/p/a.jpg", "/p/other.jpg", "/p/third.jpg", "/p/third.jpg"),
+        )
+        assertEquals(3, snapshot.entries.size)
+        assertEquals(DiffSide.UNKNOWN, snapshot.entries.single { it.nasPath == "/p/third.jpg" }.side)
+        assertNull(snapshot.entries.single { it.nasPath == "/p/third.jpg" }.row)
+    }
+
     private fun row(key: String, status: BackupStatus, lastError: String? = null) = BackupFileEntity(
         key = key, source = "media", uri = "content://$key", name = "$key.jpg", relativePath = "DCIM", size = 1, modifiedAt = 1,
         capturedAt = 1, status = status, sha256 = "s-$key", remotePath = "/p/$key.jpg", lastError = lastError,
@@ -121,6 +133,27 @@ class DifferencesIndexTest {
         assertEquals("i", entry.intentId)
         assertEquals(DiffReason.PHONE_MISSING, entry.reason)
         assertNull(build(intents = listOf(intent.copy(state = IntentState.DONE))).of("c").intentId)
+    }
+
+    @Test
+    fun `a saved comparison shows indexed physical paths once as unknown and never saves them`() {
+        val saved = requireNotNull(DifferencesIndex.comparison(rows, emptyList(), phone(rows), nas(rows), SCOPE))
+        val physical = listOf("/p/a.jpg", "/p/x.jpg", "/p/x.jpg")
+        val shown = DifferencesIndex.saved(rows, emptyList(), SCOPE, emptyList(), saved, physical)
+
+        assertTrue(shown.cached)
+        assertEquals(rows.size + 1, shown.entries.size)
+        assertEquals(build().of("a").side, shown.of("a").side)
+        val extra = shown.of("nas:/p/x.jpg")
+        assertEquals(DiffSide.UNKNOWN, extra.side)
+        assertNull(extra.row)
+        assertEquals(saved.rows.keys, SavedComparison.of(shown).rows.keys)
+        assertNull(DifferenceGroup.of(DiffSide.UNKNOWN, shown.entries, "nas:/p/x.jpg")?.items?.firstOrNull { it.id == "nas:/p/x.jpg" })
+
+        val otherNas = DifferencesIndex.saved(rows, emptyList(), "other", emptyList(), saved, listOf("/p/x.jpg"))
+        assertEquals(DiffCacheProblem.SCOPE_CHANGED, otherNas.cacheProblem)
+        assertEquals(false, otherNas.cached)
+        assertTrue(otherNas.entries.all { it.side == DiffSide.UNKNOWN })
     }
 
     @Test

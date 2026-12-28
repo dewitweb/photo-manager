@@ -255,7 +255,10 @@
     <string name="diff_reason_phone_missing">Missing on the phone</string>
     <string name="diff_reason_both_missing">Missing on the phone and the NAS</string>
     <string name="diff_deleted_in_app">Deleted from the phone with this app</string>
-    <string name="diff_untracked">Not in the app\'s backup list. No actions here.</string>
+    <string name="diff_untracked">Not in the app\'s backup list. View only.</string>
+    <string name="diff_check_indexed_phone">Check content on phone</string>
+    <string name="diff_index_match_viewonly">Content matches. View only.</string>
+    <string name="nas_original_batch_message">The selection contains protected, existing NAS files. Deletion is permanent. Confirm that you also want to delete these NAS files.</string>
     <string name="diff_intentional">Of these, deleted from the phone with this app: %1$d</string>
     <string name="diff_queue_title">NAS delete queue</string>
     <string name="diff_queue_empty">The queue is empty.</string>
@@ -614,4 +617,22 @@
     <string name="update_link_releases">Releases on GitHub</string>
     <string name="update_link_failed">Could not open the page. Check that a browser is enabled and try again.</string>
     <string name="update_check_now">Look now</string>
+    <string name="nas_index_menu">NAS indexing</string>
+    <string name="nas_index_all">Index existing NAS photos</string>
+    <string name="nas_index_folder">Index this folder</string>
+    <string name="nas_index_start">Start indexing</string>
+    <string name="nas_index_resume">Resume indexing</string>
+    <string name="nas_index_discard">Discard unfinished scan</string>
+    <string name="nas_index_discard_explanation">This scan can no longer be resumed. Indexed results and original protection are kept. No NAS files are changed or deleted.</string>
+    <string name="nas_index_running">Indexing NAS photos</string>
+    <string name="nas_index_explanation">Index %1$s in place. The app reads files to compare their size and content. It does not move, upload, delete, or change them. Scanned originals are protected from automatic backup changes. You can cancel and resume.</string>
+    <string name="nas_index_status">Index: %1$s. Files: %2$d. Folders: %3$d.</string>
+    <string name="nas_index_bytes">Current file: %1$d / %2$d bytes</string>
+    <string name="nas_index_problem">Index paused: %1$s</string>
+    <string name="nas_index_inventory">Indexed physical NAS paths, partial or historical</string>
+    <string name="nas_original_delete_title">Delete indexed original?</string>
+    <string name="nas_original_delete_message">This NAS file is an indexed original. Deleting it removes the original in place. The app will check its identity and shared references again.</string>
+    <string name="nas_original_delete_confirm">Delete original</string>
+    <string name="nas_original_changed">The original could not be checked. It was kept.</string>
+    <string name="nas_original_possible">This NAS file may be an indexed original. Deletion removes it in place after its identity and shared references are checked.</string>
 </resources>

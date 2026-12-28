@@ -26,6 +26,8 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreProgress
 import io.github.dewitweb.nasbackup.app.restore.RestoreState
 import io.github.dewitweb.nasbackup.app.restore.RestoreSummary
 import io.github.dewitweb.nasbackup.app.gallery.monthTitle
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexProgress
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexRun
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
@@ -75,6 +77,44 @@ class NasGalleryScreenTest {
         compose.onNodeWithTag("nasTile:a.jpg").performClick()
         compose.onNodeWithTag("nasUp").performClick()
         assertEquals(listOf("folder:/p/Camera/2026", "open:a.jpg", "up"), events)
+    }
+
+    @Test
+    fun folder_index_asks_before_start_and_an_interrupted_run_can_resume() {
+        val folder = NasFolder("/p", listOf(entry("/p/Album", true)), emptyList())
+        val run = NasIndexRun("r", "scope", "/p", "/p", 1, state = "RUNNING")
+        compose.setContent {
+            NasGalleryScreen(
+                NasGalleryState(root = "/p", path = "/p", loading = false, folder = folder),
+                onOpenFolder = {}, onUp = {}, onRetry = {}, onOpenSettings = {}, onOpen = {},
+                index = NasIndexProgress(run = run, workActive = false),
+                onIndex = { events += "index:$it" },
+                onResumeIndex = { events += "resume" },
+            )
+        }
+        compose.onNodeWithTag("nasFolder:Album").performTouchInput { longClick() }
+        compose.onNodeWithTag("indexFolderMenuItem").performClick()
+        assertEquals(emptyList<String>(), events)
+        compose.onNodeWithText("Indexeren starten").performClick()
+        compose.onNodeWithText("Indexeren hervatten").performClick()
+        assertEquals(listOf("index:/p/Album", "resume"), events)
+    }
+
+    @Test
+    fun discarding_a_paused_index_requires_confirmation() {
+        val run = NasIndexRun("r", "scope", "/p", "/p", 7, state = "PAUSED")
+        compose.setContent {
+            NasGalleryScreen(
+                NasGalleryState(root = "/p", path = "/p", loading = false),
+                onOpenFolder = {}, onUp = {}, onRetry = {}, onOpenSettings = {}, onOpen = {},
+                index = NasIndexProgress(run = run),
+                onDiscardIndex = { id, generation -> events += "discard:$id:$generation" },
+            )
+        }
+        compose.onNodeWithTag("nasIndexDiscard").performClick()
+        assertEquals(emptyList<String>(), events)
+        compose.onNodeWithTag("nasIndexDiscardConfirm").performClick()
+        assertEquals(listOf("discard:r:7"), events)
     }
 
     @Test

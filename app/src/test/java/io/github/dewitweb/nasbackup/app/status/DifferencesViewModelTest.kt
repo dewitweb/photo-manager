@@ -8,6 +8,9 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentOrigin
 import io.github.dewitweb.nasbackup.app.data.IntentState
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck
 import io.github.dewitweb.nasbackup.app.delete.CancelResult
 import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
 import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -53,6 +57,8 @@ class DifferencesViewModelTest {
     private var enqueueResult: (NasOnlyItem) -> EnqueueResult = { EnqueueResult.Queued(listOf("r")) }
     private var restoreGate: CompletableDeferred<Unit>? = null
     private var checkGate: CompletableDeferred<Unit>? = null
+    private var indexedResult = IndexedPhoneCheck(PhonePresence.UNKNOWN)
+    private val phoneChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -112,6 +118,8 @@ class DifferencesViewModelTest {
             MissingRestore(workId = UUID.randomUUID())
         },
         guardedBackup = guardedBackup ?: { proof -> backups += proof.row.key; null },
+        checkIndexed = { indexedResult },
+        phoneChanges = phoneChanges,
     ).also { vm -> watchers += CoroutineScope(Dispatchers.Main).launch { vm.watch() } }
 
     @Test
@@ -140,9 +148,47 @@ class DifferencesViewModelTest {
         vm.confirmQueue()
         vm.act("a", DiffAction.QUEUE_NAS_DELETE)
 
-        assertEquals(listOf(listOf(expected)), enqueued)
+        assertEquals(listOf(listOf(expected.copy(originalApproved = true))), enqueued)
         assertEquals(DiffMark(DiffAction.QUEUE_NAS_DELETE), vm.group.value!!.marks["a"])
         assertNull(vm.group.value!!.confirm)
+    }
+
+    @Test
+    fun `indexed phone checks remain view only and do not duplicate the matching phone row`() {
+        val tracked = row("a").copy(status = BackupStatus.DONE)
+        val physical = entry("physical", DiffSide.UNKNOWN, row = null).copy(nasPath = "/nas/physical.jpg")
+        snapshots.value = snapshot(entry("a", DiffSide.UNKNOWN, row = tracked), physical)
+        indexedResult = IndexedPhoneCheck(PhonePresence.PRESENT, listOf(ScannedFile(
+            tracked.key, tracked.source, tracked.uri, tracked.name, tracked.relativePath,
+            tracked.size, tracked.modifiedAt, tracked.capturedAt,
+        )))
+        val vm = vm()
+        vm.checkIndexed("/nas/physical.jpg")
+        val result = vm.state.value.snapshot!!
+        assertEquals(1, result.entries.size)
+        assertEquals(DiffSide.BOTH, result.entries.single().side)
+        assertTrue(result.entries.single().viewOnly)
+        vm.open(DiffSide.BOTH)
+        assertNull(vm.group.value)
+
+        snapshots.value = snapshots.value!!.copy(inventoryScope = "changed")
+        assertEquals(2, vm.state.value.snapshot!!.entries.size)
+        assertEquals(DiffSide.UNKNOWN, vm.state.value.snapshot!!.entries.last().side)
+    }
+
+    @Test
+    fun `only a complete phone absence check classifies an indexed file as NAS only`() {
+        snapshots.value = snapshot(entry("physical", DiffSide.UNKNOWN, row = null))
+        val vm = vm()
+        vm.checkIndexed("/nas/physical.jpg")
+        assertEquals(DiffSide.UNKNOWN, vm.state.value.snapshot!!.entries.single().side)
+        indexedResult = IndexedPhoneCheck(PhonePresence.ABSENT)
+        vm.checkIndexed("/nas/physical.jpg")
+        assertEquals(DiffSide.NAS_ONLY, vm.state.value.snapshot!!.entries.single().side)
+        vm.open(DiffSide.NAS_ONLY)
+        assertNull(vm.group.value)
+        assertTrue(phoneChanges.tryEmit(Unit))
+        assertEquals(DiffSide.UNKNOWN, vm.state.value.snapshot!!.entries.single().side)
     }
 
     @Test

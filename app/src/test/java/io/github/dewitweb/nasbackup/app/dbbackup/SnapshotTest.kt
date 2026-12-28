@@ -68,6 +68,37 @@ class SnapshotTest {
     private fun creator(random: String = "0123abcd") = SnapshotCreator(db, dir, clock = { now }, random = { random })
 
     @Test
+    fun `snapshot keeps restrictions without host identity or index work and import adds them`() = runTest {
+        db.nasOriginals().protect("secret-host-pin", "/p", listOf("/p/a.jpg"))
+        val run = io.github.dewitweb.nasbackup.app.indexing.NasIndexRun("r", "secret-scope", "/p", "/p", 1)
+        assertTrue(db.nasIndex().start(run))
+        assertEquals(1, db.nasIndex().claim(run.id, run.generation, "attempt"))
+        db.nasOriginals().recordManaged(io.github.dewitweb.nasbackup.app.indexing.NasManagedUpload("secret-scope", "/p/pending.jpg", "sha", 3, 1000))
+        assertTrue(db.nasIndex().saveFolder(run.id, run.binding(), "attempt",
+            io.github.dewitweb.nasbackup.app.indexing.NasIndexFolder("/p", emptyList(), listOf("/p/pending.jpg"))))
+        val file = creator().create(ORIGIN).file
+        openReadOnly(file).use { copy ->
+            copy.rawQuery("SELECT host, root, path FROM nas_originals ORDER BY path", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("", it.getString(0))
+                assertEquals("/p/a.jpg", it.getString(2))
+                assertTrue(it.moveToNext())
+                assertEquals("/p/pending.jpg", it.getString(2))
+            }
+            copy.rawQuery("SELECT COUNT(*) FROM nas_index_runs", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+            copy.rawQuery("SELECT COUNT(*) FROM nas_managed_uploads", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        }
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("secret-host-pin"))
+        db.nasOriginals().protect("other", "/p", listOf("/p/existing.jpg"))
+        val rows = ImportedRows(emptyList(), emptyList(), emptyList(), listOf(
+            io.github.dewitweb.nasbackup.app.indexing.NasOriginal("", "/p", "/p/imported.jpg"),
+        ))
+        DbImporter(db).merge(rows, "/p", emptyMap())
+        assertTrue(db.nasOriginals().blocks("/p/existing.jpg", false))
+        assertTrue(db.nasOriginals().blocks("/p/imported.jpg", false))
+    }
+
+    @Test
     fun `a snapshot is a consistent checked copy without phone URIs or volume names`() = runTest {
         fill()
         val snapshot = creator().create(ORIGIN)
@@ -135,8 +166,8 @@ class SnapshotTest {
         }
 
         val newer = File(tmp.newFolder(), "n.db").also { file.copyTo(it) }
-        change(newer, "PRAGMA user_version = 5")
-        assertEquals(5, assertThrows(NewerSnapshotException::class.java) { SnapshotValidator.validate(newer) }.version)
+        change(newer, "PRAGMA user_version = ${SnapshotSchema.VERSION + 1}")
+        assertEquals(SnapshotSchema.VERSION + 1, assertThrows(NewerSnapshotException::class.java) { SnapshotValidator.validate(newer) }.version)
     }
 
     @Test

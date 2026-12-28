@@ -17,6 +17,7 @@ import io.github.dewitweb.nasbackup.core.backup.BackupRunner
 import io.github.dewitweb.nasbackup.core.backup.DateTargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.LocalFile
 import io.github.dewitweb.nasbackup.core.backup.MirrorTargetStrategy
+import io.github.dewitweb.nasbackup.core.backup.ProtectedOriginalException
 import io.github.dewitweb.nasbackup.core.backup.Relocator
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
@@ -95,6 +96,10 @@ class BackupCoordinator(
     private val nasLock: Mutex = Mutex(),
     /** Called after a scan found backed-up files under a new key (see [settleMoves]), so data tied to the key can follow. */
     private val onSettled: suspend (Settled) -> Unit = {},
+    /** Wraps automatic backup I/O with the current durable original restrictions, under [nasLock]. */
+    private val guardRemote: (NasSettings, RemoteFs) -> RemoteFs = { _, remote -> remote },
+    private val recordUpload: (NasSettings, String, String, Long, Long) -> Unit = { _, _, _, _, _ -> },
+    private val moveUpload: (NasSettings, String, String) -> Unit = { _, _, _ -> },
 ) {
     /** [held]: waiting files not to upload in this run (see [io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler.held]). */
     suspend fun run(
@@ -152,6 +157,9 @@ class BackupCoordinator(
 
             override fun onItemFinished(item: BackupItem, result: UploadResult) {
                 done++
+                if (result is UploadResult.Uploaded) result.managedModifiedAt?.let {
+                    recordUpload(settings, result.remotePath, result.sha256, item.file.size, it)
+                }
                 dao.markDone(item.file.id, result.sha256, result.remotePath, clock())
                 progress.update(done, items.size, null, 0, 0)
             }
@@ -164,8 +172,8 @@ class BackupCoordinator(
             }
         }
 
-        val runner = BackupRunner(connector(settings.sftpConfigs()), UploadEngine(index), retry)
-        val report = runner.run(items, listener)
+        val runner = BackupRunner({ guardedConnect(settings) }, UploadEngine(index), retry)
+        val report = nasLock.withLock { runner.run(items, listener) }
 
         return when (val stop = report.stopReason) {
             null -> BackupOutcome.Finished(
@@ -220,21 +228,42 @@ class BackupCoordinator(
         val emptied = linkedSetOf<String>()
         var moved = 0
         try {
-            connector(settings.sftpConfigs())().use { remote ->
+            guardedConnect(settings).use { remote ->
                 for ((owners, from, to) in moves) {
-                    val target = relocator.move(remote, from, to) ?: continue
+                    val target = try {
+                        relocator.move(remote, from, to)
+                    } catch (_: ProtectedOriginalException) {
+                        continue
+                    } ?: continue
                     dao.moveRemotePath(from, target)
+                    moveUpload(settings, from, target)
                     onMoved(from, target)
                     owners.first().sha256?.let { index.record(it, target, owners.first().size, owners.first().capturedAt) }
                     emptied += RemotePaths.parent(from)
                     moved++
                 }
-                emptied.forEach { relocator.removeEmptyDirs(remote, it, base) }
+                emptied.forEach {
+                    try {
+                        relocator.removeEmptyDirs(remote, it, base)
+                    } catch (_: ProtectedOriginalException) {
+                        // A protected descendant prevents automatic removal of this folder.
+                    }
+                }
             }
         } catch (_: IOException) {
             // NAS unreachable or a move failed: what was moved is recorded; the rest is retried next run.
         }
         moved
+    }
+
+    private fun guardedConnect(settings: NasSettings): RemoteFs {
+        val remote = connector(settings.sftpConfigs())()
+        return try {
+            guardRemote(settings, remote)
+        } catch (e: Exception) {
+            runCatching { remote.close() }
+            throw e
+        }
     }
 
     /** [planned] (`.../yyyy/MM/<name>`) with the year/month folder of [current]; null when [current] has none. */

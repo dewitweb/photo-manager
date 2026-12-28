@@ -83,6 +83,12 @@ fun StatusScreen(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Count(stringResource(R.string.status_done), state.done, "countDone")
                     Count(stringResource(R.string.status_on_nas_at_verification), state.onNasAtVerification, "countOnNasAtVerification")
+                    state.indexedNasPaths?.let {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.nas_index_inventory), Modifier.weight(1f))
+                            Text(it.toString(), Modifier.testTag("countIndexedNasPaths"), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
                     Count(stringResource(R.string.status_pending), state.pending, "countPending")
                     Count(stringResource(R.string.status_failed), state.failed, "countFailed")
                     if (state.missing > 0) {

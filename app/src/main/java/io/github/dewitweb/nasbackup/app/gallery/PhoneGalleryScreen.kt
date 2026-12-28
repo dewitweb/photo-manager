@@ -51,6 +51,8 @@ import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.delete.BatchChoiceDialog
+import io.github.dewitweb.nasbackup.app.delete.ChoiceDialog
+import io.github.dewitweb.nasbackup.app.delete.DialogChoice
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.batchNothingText
@@ -238,6 +240,7 @@ fun PhoneDeleteDialogs(
     onContinueWithoutManageMedia: () -> Unit,
     onOpenManageMediaSettings: () -> Unit,
     onDismiss: () -> Unit,
+    onConfirmOriginals: () -> Unit = {},
 ) {
     val resources = LocalResources.current
     val message = when (step) {
@@ -257,6 +260,12 @@ fun PhoneDeleteDialogs(
     }
     when (step) {
         is PhoneDeleteStep.Ask -> BatchChoiceDialog(step.question, onChoose = onChoose, onDismiss = onDismiss)
+        is PhoneDeleteStep.ConfirmOriginals -> ChoiceDialog(
+            title = stringResource(R.string.nas_original_delete_title),
+            message = stringResource(R.string.nas_original_batch_message),
+            choices = listOf(DialogChoice(stringResource(R.string.nas_original_delete_confirm), "confirmOriginalBatch", onClick = onConfirmOriginals)),
+            onDismiss = onDismiss,
+        )
         is PhoneDeleteStep.ManageMedia -> ManageMediaDialog(
             onOpenSettings = {
                 onDismiss()

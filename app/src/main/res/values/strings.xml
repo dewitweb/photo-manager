@@ -255,7 +255,10 @@
     <string name="diff_reason_phone_missing">Ontbreekt op de telefoon</string>
     <string name="diff_reason_both_missing">Ontbreekt op de telefoon en de NAS</string>
     <string name="diff_deleted_in_app">Met deze app van de telefoon verwijderd</string>
-    <string name="diff_untracked">Niet in de back-uplijst van de app. Hier geen acties.</string>
+    <string name="diff_untracked">Niet in de back-uplijst van de app. Alleen bekijken.</string>
+    <string name="diff_check_indexed_phone">Controleer inhoud op telefoon</string>
+    <string name="diff_index_match_viewonly">Inhoud komt overeen. Alleen bekijken.</string>
+    <string name="nas_original_batch_message">De selectie bevat beschermde, bestaande NAS-bestanden. Verwijderen is blijvend. Bevestig dat je ook deze NAS-bestanden wilt verwijderen.</string>
     <string name="diff_intentional">Waarvan met deze app van de telefoon verwijderd: %1$d</string>
     <string name="diff_queue_title">Wachtrij NAS-verwijderingen</string>
     <string name="diff_queue_empty">Er staat niets in de wachtrij.</string>
@@ -616,4 +619,22 @@
     <string name="update_link_releases">Versies op GitHub</string>
     <string name="update_link_failed">Kan de pagina niet openen. Controleer of er een browser is ingeschakeld en probeer het opnieuw.</string>
     <string name="update_check_now">Nu zoeken</string>
+    <string name="nas_index_menu">NAS-indexering</string>
+    <string name="nas_index_all">Bestaande NAS-foto\'s indexeren</string>
+    <string name="nas_index_folder">Deze map indexeren</string>
+    <string name="nas_index_start">Indexeren starten</string>
+    <string name="nas_index_resume">Indexeren hervatten</string>
+    <string name="nas_index_discard">Onvoltooide scan verwijderen</string>
+    <string name="nas_index_discard_explanation">Deze scan kan niet meer worden hervat. Geïndexeerde resultaten en bescherming van originelen blijven bewaard. Er worden geen NAS-bestanden gewijzigd of verwijderd.</string>
+    <string name="nas_index_running">NAS-foto\'s indexeren</string>
+    <string name="nas_index_explanation">Indexeer %1$s op de huidige plaats. De app leest bestanden om hun grootte en inhoud te vergelijken. Bestanden worden niet verplaatst, geüpload, verwijderd of gewijzigd. Gescande originelen zijn beschermd tegen automatische back-upwijzigingen. Je kunt annuleren en hervatten.</string>
+    <string name="nas_index_status">Index: %1$s. Bestanden: %2$d. Mappen: %3$d.</string>
+    <string name="nas_index_bytes">Huidig bestand: %1$d / %2$d bytes</string>
+    <string name="nas_index_problem">Index gepauzeerd: %1$s</string>
+    <string name="nas_index_inventory">Geïndexeerde fysieke NAS-paden, gedeeltelijk of historisch</string>
+    <string name="nas_original_delete_title">Geïndexeerd origineel verwijderen?</string>
+    <string name="nas_original_delete_message">Dit NAS-bestand is een geïndexeerd origineel. Verwijderen wist het origineel op de NAS. De app controleert de inhoud en gedeelde verwijzingen opnieuw.</string>
+    <string name="nas_original_delete_confirm">Origineel verwijderen</string>
+    <string name="nas_original_changed">Het origineel kon niet worden gecontroleerd en is behouden.</string>
+    <string name="nas_original_possible">Dit NAS-bestand kan een geïndexeerd origineel zijn. Na controle van de inhoud en gedeelde verwijzingen wordt het op de NAS verwijderd.</string>
 </resources>

@@ -72,6 +72,8 @@ fun DifferencesScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    onCheckIndexed: (String) -> Unit = {},
+    onCancelIndexed: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val snapshot = state.snapshot
@@ -150,7 +152,7 @@ fun DifferencesScreen(
                 }
             }
             items(snapshot?.filtered(state.filter).orEmpty(), key = { "entry:" + it.id }) { entry ->
-                EntryRow(entry, state.intentOf(entry), onOpen)
+                EntryRow(entry, state.intentOf(entry), onOpen, state.checkingIndexed, onCheckIndexed, onCancelIndexed)
             }
             item { Text(stringResource(R.string.diff_queue_title), style = MaterialTheme.typography.titleMedium) }
             if (open.isEmpty()) item { Text(stringResource(R.string.diff_queue_empty), Modifier.testTag("diffQueueEmpty")) }
@@ -166,15 +168,31 @@ fun DifferencesScreen(
 }
 
 @Composable
-private fun EntryRow(entry: DiffEntry, intent: PendingNasDelete?, onOpen: (DiffSide, String) -> Unit) {
+private fun EntryRow(
+    entry: DiffEntry, intent: PendingNasDelete?, onOpen: (DiffSide, String) -> Unit, checking: String?,
+    onCheckIndexed: (String) -> Unit, onCancelIndexed: () -> Unit,
+) {
     val row = entry.row
     val base = Modifier.fillMaxWidth().testTag("diffEntry:${entry.id}")
-    Column(if (row != null) base.clickable { onOpen(entry.side, entry.id) } else base) {
+    Column(if (row != null && !entry.viewOnly) base.clickable { onOpen(entry.side, entry.id) } else base) {
         Text(row?.relativePath ?: entry.nasPath ?: entry.id)
         val reason = entry.reason?.let { stringResource(it.text) }
         Text(listOfNotNull(stringResource(entry.side.label), reason).joinToString(": "), style = MaterialTheme.typography.bodySmall)
         if (entry.deletedInApp) Text(stringResource(R.string.diff_deleted_in_app), style = MaterialTheme.typography.bodySmall)
-        if (row == null) Text(stringResource(R.string.diff_untracked), style = MaterialTheme.typography.bodySmall)
+        if (row == null || entry.viewOnly) {
+            Text(stringResource(if (entry.viewOnly) R.string.diff_index_match_viewonly else R.string.diff_untracked), style = MaterialTheme.typography.bodySmall)
+            if (entry.viewOnly) entry.nasPath?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (row == null) entry.nasPath?.let { path ->
+                if (checking == path) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    TextButton(onClick = onCancelIndexed) { Text(stringResource(R.string.cancel)) }
+                } else {
+                    TextButton(onClick = { onCheckIndexed(path) }, enabled = checking == null) {
+                        Text(stringResource(R.string.diff_check_indexed_phone))
+                    }
+                }
+            }
+        }
         intent?.let {
             Text(
                 stringResource(it.state.text),
@@ -261,7 +279,7 @@ fun DifferenceGroupViewer(
     state.confirm?.let { c ->
         ChoiceDialog(
             title = stringResource(R.string.diff_queue_confirm_title),
-            message = stringResource(R.string.diff_queue_confirm),
+            message = stringResource(R.string.diff_queue_confirm) + "\n" + stringResource(R.string.nas_original_possible),
             choices = listOf(DialogChoice(stringResource(R.string.diff_action_queue), "diffConfirmQueue:${c.id}", onClick = onConfirmQueue)),
             onDismiss = onDismissConfirm,
         )

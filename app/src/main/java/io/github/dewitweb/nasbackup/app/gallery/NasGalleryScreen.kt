@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MobileOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QuestionMark
@@ -60,6 +61,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexProgress
+import io.github.dewitweb.nasbackup.app.indexing.NasIndexRun
 import io.github.dewitweb.nasbackup.app.restore.RestoreState
 import io.github.dewitweb.nasbackup.app.restore.RestoreStatus
 import io.github.dewitweb.nasbackup.core.media.MediaKind
@@ -92,7 +95,15 @@ fun NasGalleryScreen(
     /** Progress and result of the background restore. */
     restore: RestoreState? = null,
     onDismissRestoreFinished: () -> Unit = {},
+    index: NasIndexProgress = NasIndexProgress(),
+    onIndex: (String) -> Unit = {},
+    onCancelIndex: () -> Unit = {},
+    onResumeIndex: () -> Unit = {},
+    onDiscardIndex: (String, Long) -> Unit = { _, _ -> },
 ) {
+    var menu by remember { mutableStateOf(false) }
+    var confirmIndex by remember { mutableStateOf<String?>(null) }
+    var discardIndex by remember { mutableStateOf<NasIndexRun?>(null) }
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
     val tiles = NasTileActions(
@@ -126,6 +137,59 @@ fun NasGalleryScreen(
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp),
             )
             IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, stringResource(R.string.gallery_nas_refresh)) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.nas_index_menu)) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.nas_index_all)) },
+                        enabled = state.root != null,
+                        onClick = { menu = false; confirmIndex = state.root },
+                    )
+                }
+            }
+        }
+        confirmIndex?.let { path ->
+            AlertDialog(
+                onDismissRequest = { confirmIndex = null },
+                title = { Text(stringResource(R.string.nas_index_all)) },
+                text = { Text(stringResource(R.string.nas_index_explanation, path)) },
+                confirmButton = { TextButton(onClick = { confirmIndex = null; onIndex(path) }) { Text(stringResource(R.string.nas_index_start)) } },
+                dismissButton = { TextButton(onClick = { confirmIndex = null }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+        discardIndex?.let { run ->
+            AlertDialog(
+                onDismissRequest = { discardIndex = null },
+                title = { Text(stringResource(R.string.nas_index_discard)) },
+                text = { Text(stringResource(R.string.nas_index_discard_explanation)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = { discardIndex = null; onDiscardIndex(run.id, run.generation) },
+                        modifier = Modifier.testTag("nasIndexDiscardConfirm"),
+                    ) {
+                        Text(stringResource(R.string.nas_index_discard))
+                    }
+                },
+                dismissButton = { TextButton(onClick = { discardIndex = null }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+        index.run?.let { run ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text(stringResource(R.string.nas_index_status, run.state, run.completedFiles, run.completedFolders))
+                if (index.total > 0) Text(stringResource(R.string.nas_index_bytes, index.bytes, index.total))
+                run.problem?.let { Text(stringResource(R.string.nas_index_problem, it)) }
+                if (run.state == "RUNNING" || run.state == "QUEUED") {
+                    TextButton(onClick = onCancelIndex) { Text(stringResource(R.string.cancel)) }
+                }
+                if (run.state == "PAUSED" || ((run.state == "RUNNING" || run.state == "QUEUED") && !index.workActive)) {
+                    TextButton(onClick = onResumeIndex) { Text(stringResource(R.string.nas_index_resume)) }
+                }
+                if (run.state == "PAUSED") {
+                    TextButton(onClick = { discardIndex = run }, modifier = Modifier.testTag("nasIndexDiscard")) {
+                        Text(stringResource(R.string.nas_index_discard))
+                    }
+                }
+            }
         }
         restore?.let { RestoreStatus(it, onDismissRestoreFinished) }
         NasRestoreMessage(state.restore, onDismissRestore)
@@ -144,7 +208,11 @@ fun NasGalleryScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(state.folder.folders, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { folder ->
-                    NasFolderItem(folder.name, onClick = { onOpenFolder(folder.path) }, onRestore = onRestoreFolder?.let { r -> { r(folder.path) } })
+                    NasFolderItem(
+                        folder.name, onClick = { onOpenFolder(folder.path) },
+                        onRestore = onRestoreFolder?.let { r -> { r(folder.path) } },
+                        onIndex = { confirmIndex = folder.path },
+                    )
                 }
                 items(state.folder.media, key = { it.path }) { media -> MediaTile(media, media.path in state.locked, tiles) }
             }
@@ -262,16 +330,16 @@ internal fun presenceText(info: PresenceInfo): Int = when (info.reason) {
 /** Folder in the NAS tab: a tap opens it, a long press offers restoring all of it when [onRestore] is set. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NasFolderItem(name: String, onClick: () -> Unit, onRestore: (() -> Unit)?) {
+private fun NasFolderItem(name: String, onClick: () -> Unit, onRestore: (() -> Unit)?, onIndex: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         NasFolderRow(
             name,
-            Modifier.combinedClickable(onClick = onClick, onLongClick = onRestore?.let { { menu = true } }).testTag("nasFolder:$name"),
+            Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }).testTag("nasFolder:$name"),
             onClick = null,
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
+            if (onRestore != null) DropdownMenuItem(
                 text = { Text(stringResource(R.string.restore_folder)) },
                 leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
                 onClick = {
@@ -279,6 +347,11 @@ private fun NasFolderItem(name: String, onClick: () -> Unit, onRestore: (() -> U
                     onRestore?.invoke()
                 },
                 modifier = Modifier.testTag("restoreFolderMenuItem"),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.nas_index_folder)) },
+                onClick = { menu = false; onIndex() },
+                modifier = Modifier.testTag("indexFolderMenuItem"),
             )
         }
     }

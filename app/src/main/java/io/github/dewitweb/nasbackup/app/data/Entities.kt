@@ -128,6 +128,7 @@ data class NasDeleteIntentEntity(
     @ColumnInfo(name = "pin_modified_at") val pinModifiedAt: Long? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "original_approved", defaultValue = "0") val originalApproved: Boolean = false,
 )
 
 /**

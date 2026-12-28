@@ -11,6 +11,7 @@ import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.BatchDecision
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
@@ -69,6 +70,8 @@ sealed interface PhoneDeleteStep {
 
     /** "Media beheren" is asked about first, as before a swipe delete. */
     data class ManageMedia(val plan: BatchPlan) : PhoneDeleteStep
+
+    data class ConfirmOriginals(val plan: BatchPlan) : PhoneDeleteStep
 
     /** Every selected item is left out (e.g. locked); [summary] tells why. */
     data class NothingToDelete(val summary: BatchSummary) : PhoneDeleteStep
@@ -154,6 +157,8 @@ class PhoneGalleryViewModel(
     private val declineManageMedia: suspend () -> Unit = {},
     /** Schedules a grouped delete; false while another one is scheduled or running. */
     private val scheduleDelete: (BatchPlan) -> Boolean = { false },
+    private val hasOriginals: suspend (BatchPlan) -> Boolean = { false },
+    private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
 ) : ViewModel() {
     private val scanned = MutableStateFlow<Scan?>(null)
     private val removed = MutableStateFlow(emptySet<String>())
@@ -328,6 +333,37 @@ class PhoneGalleryViewModel(
         }
     }
 
+    fun confirmOriginals() {
+        val step = _deleteStep.value as? PhoneDeleteStep.ConfirmOriginals ?: return
+        val request = deleteRequest ?: return
+        if (deciding?.isActive == true) return
+        _deleteStep.value = null
+        deciding = viewModelScope.launch {
+            try {
+                val approved = ArrayList<DeletePlan>(step.plan.plans.size)
+                for (plan in step.plan.plans) {
+                    val checked = approveOriginal(plan)
+                    currentCoroutineContext().ensureActive()
+                    if (deleteRequest !== request) return@launch
+                    if (checked == null) {
+                        _deleteStep.value = PhoneDeleteStep.Failed
+                        return@launch
+                    }
+                    approved += checked
+                }
+                val plan = step.plan.copy(plans = approved)
+                val ask = askManageMedia()
+                currentCoroutineContext().ensureActive()
+                if (deleteRequest !== request) return@launch
+                if (ask) _deleteStep.value = PhoneDeleteStep.ManageMedia(plan) else schedule(request, plan)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (deleteRequest === request) _deleteStep.value = PhoneDeleteStep.Failed
+            }
+        }
+    }
+
     fun dismissDeleteStep() {
         _deleteStep.value = null
         deleteRequest = null
@@ -346,6 +382,7 @@ class PhoneGalleryViewModel(
                     is BatchDecision.NeedsChoice -> PhoneDeleteStep.Ask(request.targets, decision)
                     is BatchDecision.Delete -> when {
                         decision.plan.plans.isEmpty() -> PhoneDeleteStep.NothingToDelete(decision.plan.summary)
+                        hasOriginals(decision.plan) -> PhoneDeleteStep.ConfirmOriginals(decision.plan)
                         askManageMedia() -> PhoneDeleteStep.ManageMedia(decision.plan)
                         else -> {
                             schedule(request, decision.plan)

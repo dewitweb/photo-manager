@@ -15,6 +15,8 @@ import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.delete.ReviewDecision
 import io.github.dewitweb.nasbackup.app.delete.WaitReason
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +66,7 @@ data class DifferencesUiState(
     val wait: WaitReason? = null,
     val filter: DiffSide? = null,
     val note: QueueNote? = null,
+    val checkingIndexed: String? = null,
 ) {
     fun intentOf(entry: DiffEntry): PendingNasDelete? = entry.intentId?.let { id -> intents.firstOrNull { it.id == id } }
 }
@@ -203,6 +207,8 @@ class DifferencesViewModel(
     private val guardedRestore: suspend (DifferenceProof) -> MissingRestore = { restore(it.row) },
     private val guardedBackup: suspend (DifferenceProof) -> MissingBlock? = { backUpAgain(it.row) },
     private val guardedPhone: (DifferenceProof) -> Unit = { deletePhone(it.row) },
+    private val checkIndexed: suspend (String) -> IndexedPhoneCheck = { IndexedPhoneCheck(PhonePresence.UNKNOWN) },
+    private val phoneChanges: Flow<Unit> = emptyFlow(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(DifferencesUiState())
     val state: StateFlow<DifferencesUiState> = _state.asStateFlow()
@@ -213,11 +219,29 @@ class DifferencesViewModel(
     /** Parent of all work of the open group; cancelled when it closes. */
     private var groupScope: CoroutineScope? = null
     private val previewing = HashSet<String>()
+    private var baseSnapshot: DiffSnapshot? = null
+    private var indexedCheck: Job? = null
 
     /** Follows the comparison and the queue while the overview is shown; ends with the caller. */
     suspend fun watch(): Unit = coroutineScope {
+        _state.update { it.copy(snapshot = baseSnapshot) }
         launch { snapshots.collect { s ->
-            _state.update { it.copy(snapshot = s) }
+            val base = baseSnapshot
+            if (base != null && s != null && s != base && s.content() == base.content()) {
+                // Only the queue badges changed; keep a phone check result and its running check.
+                baseSnapshot = s
+                val badges = s.entries.associate { it.id to it.intentId }
+                _state.update { state ->
+                    state.copy(snapshot = state.snapshot?.let { shown ->
+                        shown.copy(entries = shown.entries.map { it.copy(intentId = badges[it.id]) })
+                    })
+                }
+            } else if (s != base) {
+                indexedCheck?.cancel()
+                indexedCheck = null
+                baseSnapshot = s
+                _state.update { it.copy(snapshot = s, checkingIndexed = null) }
+            }
             _group.update { group ->
                 group?.copy(currentSnapshot = s)?.let { current ->
                     current.copy(previews = current.previews.filterKeys { id ->
@@ -233,9 +257,71 @@ class DifferencesViewModel(
             _group.update { it?.copy(liveIntents = i) }
         } }
         launch { waits.collect { w -> _state.update { it.copy(wait = w) } } }
+        launch {
+            phoneChanges.collect {
+                cancelIndexed()
+                _state.update { it.copy(snapshot = baseSnapshot) }
+            }
+        }
     }
 
-    fun refresh() = startRefresh()
+    fun refresh() {
+        cancelIndexed()
+        _state.update { it.copy(snapshot = baseSnapshot) }
+        startRefresh()
+    }
+
+    fun cancelIndexed() {
+        indexedCheck?.cancel()
+        indexedCheck = null
+        _state.update { it.copy(checkingIndexed = null) }
+    }
+
+    fun checkIndexed(path: String) {
+        val snapshot = _state.value.snapshot ?: return
+        if (snapshot.entries.none { it.row == null && it.nasPath == path }) return
+        cancelIndexed()
+        _state.update { it.copy(checkingIndexed = path) }
+        indexedCheck = viewModelScope.launch {
+            val result = try {
+                checkIndexed.invoke(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                IndexedPhoneCheck(PhonePresence.UNKNOWN)
+            }
+            _state.update { current ->
+                if (current.checkingIndexed != path ||
+                    baseSnapshot?.content() != snapshot.content() && current.snapshot?.content() != snapshot.content()
+                ) current
+                else {
+                    val side = when (result.presence) {
+                        PhonePresence.PRESENT -> DiffSide.BOTH
+                        PhonePresence.ABSENT -> DiffSide.NAS_ONLY
+                        PhonePresence.UNKNOWN -> DiffSide.UNKNOWN
+                    }
+                    val entries = current.snapshot?.entries.orEmpty()
+                    val paired = if (side == DiffSide.BOTH) entries.firstOrNull { entry ->
+                        val row = entry.row
+                        row != null && !entry.viewOnly && result.matches.any { match ->
+                            row.key == match.key && row.source == match.source && row.uri == match.uri &&
+                                row.size == match.size && row.modifiedAt == match.modifiedAt
+                        }
+                    } else null
+                    val updated = entries.mapNotNull { entry ->
+                        when {
+                            entry == paired -> entry.copy(side = DiffSide.BOTH, reason = null, nasPath = path, viewOnly = true)
+                            entry.row == null && entry.nasPath == path && paired != null -> null
+                            entry.row == null && entry.nasPath == path ->
+                                entry.copy(side = side, reason = if (side == DiffSide.NAS_ONLY) DiffReason.PHONE_MISSING else null)
+                            else -> entry
+                        }
+                    }
+                    current.copy(checkingIndexed = null, snapshot = current.snapshot?.copy(entries = updated))
+                }
+            }
+        }
+    }
 
     fun filter(side: DiffSide?) = _state.update { it.copy(filter = side) }
 
@@ -351,7 +437,7 @@ class DifferencesViewModel(
                     write { it.copy(working = null, block = c.id to MissingBlock.CHANGED) }
                     return@launchInGroup
                 }
-                when (val r = withContext(NonCancellable) { guardedEnqueue(state.proof(item), listOf(c.item)) }) {
+                when (val r = withContext(NonCancellable) { guardedEnqueue(state.proof(item), listOf(c.item.copy(originalApproved = true))) }) {
                     is EnqueueResult.Queued -> DiffMark(DiffAction.QUEUE_NAS_DELETE)
                     is EnqueueResult.Refused -> DiffMark(DiffAction.QUEUE_NAS_DELETE, failed = true, note = r.byKey[item.row.key])
                     null -> {
@@ -468,3 +554,6 @@ class DifferencesViewModel(
         _group.update { it?.let(change) }
     }
 }
+
+/** The snapshot without its queue badges; a badge change does not end a phone check. */
+private fun DiffSnapshot.content() = copy(entries = entries.map { it.copy(intentId = null) })
