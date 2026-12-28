@@ -3,10 +3,10 @@
 Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 
 ## AI-supervisor en subworkers
-- **Supervisor:** Opus 5.5 met standaard effort. De supervisor plant, delegeert en verifieert, maar schrijft geen code, tekst of configuratie en voert geen builds uit. De supervisor is verantwoordelijk voor het werk van de subworkers.
-- **Implementatieworkers:** Haiku voor normale taken. Opus 5.5 met standaard effort voor complexe taken, zoals concurrency, gegevensintegriteit, database-migraties, platform-API's en wijzigingen over veel bestanden.
-- **Reviewers en mechanische controles:** Opus 5.5 met standaard effort.
-- **Technische reviewers:** Opus 5.5 met extra/max effort, afhankelijk van de complexiteit. Alleen voor ontwerpcontrole en kritische review van resultaten die slagen of bijna slagen. Geef alleen korte samenvattingsbestanden, geen webtoegang, en vraag een vast antwoordformaat van maximaal 300 woorden.
+- **Supervisor:** Opus 5.6 met standaard effort. De supervisor plant, delegeert en verifieert, maar schrijft geen code, tekst of configuratie en voert geen builds uit. De supervisor is verantwoordelijk voor het werk van de subworkers.
+- **Implementatieworkers:** Haiku voor normale taken. Opus 5.6 met standaard effort voor complexe taken, zoals concurrency, gegevensintegriteit, database-migraties, platform-API's en wijzigingen over veel bestanden.
+- **Reviewers en mechanische controles:** Opus 5.6 met standaard effort.
+- **Technische reviewers:** Opus 5.6 met extra/max effort, afhankelijk van de complexiteit. Alleen voor ontwerpcontrole en kritische review van resultaten die slagen of bijna slagen. Geef alleen korte samenvattingsbestanden, geen webtoegang, en vraag een vast antwoordformaat van maximaal 300 woorden.
 - **Modelkeuze:** stel bij elke subagent-aanroep het model expliciet in volgens deze rollen. De assistent kiest niet zelfstandig een ander model.
 - **Eerst plannen:** de supervisor noemt alle benodigde bestanden. De worker leest die in een ronde voordat hij iets wijzigt.
 - **Uitvoering:** subworkers doen alle edits en draaien daarna de tests eenmaal voor de complete wijziging. Bij noodzakelijke herstelwijzigingen volgt opnieuw de vereiste testcontrole.
