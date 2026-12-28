@@ -222,6 +222,7 @@ No release has been published yet, so for now a check reports that there is no p
 1. Open **Settings → App updates**.
 2. Switch off **Look for a new version every day** to stop the daily contact with GitHub (GitHub sees your IP address when the app checks).
 3. Tap **Look now** to check yourself, and **Install** when a newer version is shown.
+4. Tap **How-to guide**, **Features** or **Releases on GitHub** to open that page on GitHub in your browser. If a page is not published or your account has no access, GitHub may show "not found". Private pages may require sign-in. If the app says it could not open the page, check that a browser is enabled and try again.
 
 **Note**: The app is a management tool, not a guaranteed backup. See [features.md: Important scope note](features.md#important-scope-note). Always keep independent, versioned backups outside this app.
 

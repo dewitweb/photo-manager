@@ -4,10 +4,17 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.update.ReleaseInfo
 import io.github.dewitweb.nasbackup.app.update.StoredUpdate
@@ -80,5 +87,67 @@ class UpdateUiTest {
         compose.onNodeWithTag("updateCheckNow").performClick()
         compose.onNodeWithTag("updateInstallSettings").performClick()
         assertEquals(listOf("auto:false", "check", "install"), events)
+    }
+
+    private val opened = mutableListOf<String>()
+
+    private fun settingsWithLinks(open: (String) -> Unit) = compose.setContent {
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) = open(uri)
+        }
+        CompositionLocalProvider(LocalUriHandler provides handler) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                UpdateSettings(
+                    StoredUpdate(latest = release, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle,
+                    onAutoCheck = { events += "auto:$it" }, onCheckNow = { events += "check" },
+                    onInstall = { events += "install" }, onCancel = { events += "cancel" },
+                )
+            }
+        }
+    }
+
+    private fun failThenRecover(failure: RuntimeException) {
+        var browser = false
+        settingsWithLinks { url ->
+            if (!browser) throw failure
+            opened += url
+        }
+        compose.onNodeWithTag("updateLinkReleases").performScrollTo().performClick()
+        compose.onNodeWithTag("updateLinkError").performScrollTo()
+        compose.onNodeWithText("Could not open the page", substring = true).assertExists()
+        browser = true
+        compose.onNodeWithTag("updateLinkHowTo").performScrollTo().performClick()
+        compose.onNodeWithTag("updateLinkError").assertDoesNotExist()
+        assertEquals(listOf("https://github.com/dewitweb/nas-backup/blob/main/docs/how-to.md"), opened)
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test
+    fun `the help links open only the three fixed pages and start no check or install`() {
+        settingsWithLinks { opened += it }
+        assertEquals(emptyList<String>(), opened)
+        compose.onNodeWithTag("updateLinkHowTo").performScrollTo().performClick()
+        compose.onNodeWithTag("updateLinkFeatures").performScrollTo().performClick()
+        compose.onNodeWithTag("updateLinkReleases").performScrollTo().performClick()
+        assertEquals(
+            listOf(
+                "https://github.com/dewitweb/nas-backup/blob/main/docs/how-to.md",
+                "https://github.com/dewitweb/nas-backup/blob/main/docs/features.md",
+                "https://github.com/dewitweb/nas-backup/releases",
+            ),
+            opened,
+        )
+        assertEquals(emptyList<String>(), events)
+        compose.onNodeWithTag("updateLinkError").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a link without a browser shows a message that a later link clears`() {
+        failThenRecover(IllegalArgumentException("Can't open the page."))
+    }
+
+    @Test
+    fun `a link blocked by Android shows a message that a later link clears`() {
+        failThenRecover(SecurityException("Blocked"))
     }
 }

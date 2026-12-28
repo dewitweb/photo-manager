@@ -109,6 +109,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **Never during work**: no install starts while a backup, restore, delete or database import runs. While an install waits, a delete or database import that you start is refused with a message (nothing changes; start it again after the update). Background backups and restores start later by themselves; a waiting restore keeps its list of files. This lasts until Android no longer has the installation open, not for a fixed time; if Android keeps it open (also after the app was stopped, or after you left Android's screen with Home), the app says so when you open it and **Stop** tries to end it. A waiting backup or restore shows a notification.
 - **After the install**: Android closes the app; open it again to use the new version.
 - **Test (debug) versions** cannot be updated with an official release. The app never uninstalls anything itself.
+- **Help links**: **Settings → App updates** has links to the how-to guide, this feature list and the releases page on GitHub. They open GitHub in your browser only when you tap them. If a page is not published or your account has no access, GitHub may show "not found". Private pages may require sign-in. If the page cannot be opened, the app shows a message.
 
 ## Important scope note
 

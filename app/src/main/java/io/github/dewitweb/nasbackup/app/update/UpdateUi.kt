@@ -18,12 +18,23 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
+
+private const val HOW_TO_URL = "https://github.com/${UpdateSource.OWNER}/${UpdateSource.REPO}/blob/main/docs/how-to.md"
+private const val FEATURES_URL = "https://github.com/${UpdateSource.OWNER}/${UpdateSource.REPO}/blob/main/docs/features.md"
 
 /** Whether the popup offers [stored]'s release: newer than installed, not dismissed, and no update step is shown. */
 fun shouldOffer(stored: StoredUpdate, installedCode: Long, phase: UpdatePhase): Boolean {
@@ -180,6 +191,43 @@ fun UpdateSettings(
         }
         if (phase is UpdatePhase.Downloading || phase == UpdatePhase.Installing || phase == UpdatePhase.Failed(UpdateProblem.INSTALL_PENDING)) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.testTag("updateCancelSettings")) { Text(stringResource(R.string.update_cancel)) }
+        }
+    }
+    UpdateHelpLinks()
+}
+
+@Composable
+private fun UpdateHelpLinks() {
+    val uriHandler = LocalUriHandler.current
+    var linkFailed by rememberSaveable { mutableStateOf(false) }
+    val open = { url: String ->
+        linkFailed = try {
+            uriHandler.openUri(url)
+            false
+        } catch (e: IllegalArgumentException) {
+            true
+        } catch (e: SecurityException) {
+            true
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(stringResource(R.string.update_links_title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.update_links_note), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { open(HOW_TO_URL) }, modifier = Modifier.testTag("updateLinkHowTo")) {
+            Text(stringResource(R.string.update_link_how_to))
+        }
+        TextButton(onClick = { open(FEATURES_URL) }, modifier = Modifier.testTag("updateLinkFeatures")) {
+            Text(stringResource(R.string.update_link_features))
+        }
+        TextButton(onClick = { open(UpdateSource.RELEASES_PAGE) }, modifier = Modifier.testTag("updateLinkReleases")) {
+            Text(stringResource(R.string.update_link_releases))
+        }
+        if (linkFailed) {
+            Text(
+                stringResource(R.string.update_link_failed),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("updateLinkError").semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

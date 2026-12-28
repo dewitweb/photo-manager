@@ -498,5 +498,11 @@
     <string name="update_never_checked">Nog niet gezocht.</string>
     <string name="update_last_checked">Laatst gezocht: %1$s</string>
     <string name="update_up_to_date">Je hebt de nieuwste versie.</string>
+    <string name="update_links_title">Hulp en versies</string>
+    <string name="update_links_note">Links openen GitHub in je browser. Als een pagina niet is gepubliceerd of je account geen toegang heeft, kan GitHub \"niet gevonden\" tonen. Voor privépagina\'s moet je misschien inloggen.</string>
+    <string name="update_link_how_to">Handleiding</string>
+    <string name="update_link_features">Functies</string>
+    <string name="update_link_releases">Versies op GitHub</string>
+    <string name="update_link_failed">Kan de pagina niet openen. Controleer of er een browser is ingeschakeld en probeer het opnieuw.</string>
     <string name="update_check_now">Nu zoeken</string>
 </resources>

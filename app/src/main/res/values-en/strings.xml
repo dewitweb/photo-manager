@@ -496,5 +496,11 @@
     <string name="update_never_checked">Not looked yet.</string>
     <string name="update_last_checked">Last looked: %1$s</string>
     <string name="update_up_to_date">You have the newest version.</string>
+    <string name="update_links_title">Help and versions</string>
+    <string name="update_links_note">Links open GitHub in your browser. If a page is not published or your account has no access, GitHub may show \"not found\". Private pages may require sign-in.</string>
+    <string name="update_link_how_to">How-to guide</string>
+    <string name="update_link_features">Features</string>
+    <string name="update_link_releases">Releases on GitHub</string>
+    <string name="update_link_failed">Could not open the page. Check that a browser is enabled and try again.</string>
     <string name="update_check_now">Look now</string>
 </resources>
