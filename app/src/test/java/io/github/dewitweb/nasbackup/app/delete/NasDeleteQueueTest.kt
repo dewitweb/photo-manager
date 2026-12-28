@@ -442,6 +442,51 @@ class NasDeleteQueueTest {
         assertTrue(state(q, a).sent)
     }
 
+    @Test
+    fun `a late answer finds the phone items its request asked for until they are proven`() = runTest {
+        val q = queue()
+        q.arm("approval", SCOPE, listOf(item("/p/a.jpg", "media:1" to "r1", "media:2" to "r1"), item("/p/b.jpg", "media:3" to "r2")))
+        assertEquals(listOf(uri("media:1"), uri("media:2")), q.armedUris("r1").sorted())
+        assertTrue(q.armedUris("unknown").isEmpty())
+
+        q.onTrashResult("r1", ok = true, states = mapOf(uri("media:1") to trashed, uri("media:2") to trashed))
+        assertTrue(q.armedUris("r1").isEmpty())
+        assertEquals(listOf(uri("media:3")), q.armedUris("r2"))
+    }
+
+    @Test
+    fun `a restore pauses open requests, also a claimed one, and only a confirmed restore cancels them`() = runTest {
+        val q = queue()
+        val a = waiting(q, "/p/a.jpg", "media:1")
+        val b = waiting(q, "/p/b.jpg", "media:2")
+        val owner = identity.owner("run")
+        assertTrue(q.claim(a, owner))
+
+        assertEquals(mapOf(a to "/p/a.jpg", b to "/p/b.jpg"), q.pauseForRestore(listOf("/p/a.jpg", "/p/b.jpg")))
+        // The worker lost its claim before SENT: it sends nothing.
+        assertFalse(q.stillClaimed(a, owner))
+        assertEquals(SendPermit.Lost, q.markSent(a, owner))
+        assertEquals(IntentState.BLOCKED, state(q, a).state)
+        assertEquals(IntentNote.RESTORE_QUEUED, state(q, a).note)
+        assertTrue(q.runnable().isEmpty())
+        assertFalse(q.claim(b, owner))
+        assertFalse(q.recover())
+
+        // A confirmed restore cancels; a failed one leaves the request paused for the user, never PHONE_RESTORED.
+        assertEquals(listOf(a), q.onRestored("/p/a.jpg"))
+        assertEquals(IntentState.CANCELLED, state(q, a).state)
+        assertEquals(IntentNote.PHONE_RESTORED, state(q, a).note)
+        assertEquals(IntentState.BLOCKED, state(q, b).state)
+        assertEquals(IntentNote.RESTORE_QUEUED, state(q, b).note)
+
+        // A restore that ended without the file lets the request wait for the NAS again.
+        val before = kicks
+        q.unpause(listOf(a, b))
+        assertEquals(IntentState.CANCELLED, state(q, a).state)
+        assertEquals(IntentState.WAITING, state(q, b).state)
+        assertEquals(before + 1, kicks)
+    }
+
     private companion object {
         const val SCOPE = "nas"
         val SHA = "a".repeat(64)

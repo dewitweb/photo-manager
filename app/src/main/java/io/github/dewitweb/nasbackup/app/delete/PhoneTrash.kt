@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 /**
  * What MediaStore says about one phone item right now, trashed items included. [modifiedAt] is in millis like the
@@ -34,8 +35,11 @@ data class PhoneItemState(val trashed: Boolean, val size: Long, val modifiedAt: 
     fun sameContent(other: PhoneItemState): Boolean = size == other.size && modifiedAt == other.modifiedAt
 }
 
-/** One Android trash confirmation for the activity to launch; [id] ties the dialog result to this request. */
-class TrashRequest(val id: Long, val sender: IntentSender) {
+/**
+ * One Android trash confirmation for the activity to launch; [id] ties the dialog result to this request. It is unique,
+ * also across process restarts, so a late result can find the queued NAS deletes that wait for it.
+ */
+class TrashRequest(val id: String, val sender: IntentSender) {
     internal val shown = CompletableDeferred<Unit>()
     internal val result = CompletableDeferred<Boolean>()
 
@@ -66,18 +70,17 @@ class PhoneTrash(
     private val lock = Any()
     private val _requests = Channel<TrashRequest>(Channel.UNLIMITED)
     val requests: Flow<TrashRequest> = _requests.receiveAsFlow()
-    private var lastId = 0L
     private var launched: TrashRequest? = null
 
-    suspend fun trash(uris: List<String>): Boolean = mutex.withLock { ask(create(uris)) }
+    suspend fun trash(uris: List<String>): Boolean = mutex.withLock { ask(UUID.randomUUID().toString(), create(uris)) }
 
     /**
-     * Builds Android's confirmation for [uris] now and returns the step that shows it and waits for the answer. A grouped
-     * delete builds it under the operation gate and waits outside it.
+     * Builds Android's confirmation [id] for [uris] now and returns the step that shows it and waits for the answer. A
+     * grouped delete builds it under the operation gate and waits outside it.
      */
-    fun request(uris: List<String>): suspend () -> Boolean {
+    fun request(id: String, uris: List<String>): suspend () -> Boolean {
         val sender = create(uris)
-        return { mutex.withLock { ask(sender) } }
+        return { mutex.withLock { ask(id, sender) } }
     }
 
     private fun create(uris: List<String>): IntentSender = try {
@@ -87,8 +90,8 @@ class PhoneTrash(
         throw e
     }
 
-    private suspend fun ask(sender: IntentSender): Boolean {
-        val request = TrashRequest(synchronized(lock) { ++lastId }, sender)
+    private suspend fun ask(id: String, sender: IntentSender): Boolean {
+        val request = TrashRequest(id, sender)
         try {
             _requests.send(request)
             val shown = withTimeoutOrNull(timeoutMillis) { request.shown.await() } != null
@@ -135,13 +138,15 @@ class PhoneTrash(
         true
     }
 
-    /** Answers for requests other than the one on screen (stale dialogs) are ignored. */
-    fun onResult(id: Long, trashed: Boolean) {
-        synchronized(lock) {
-            val request = launched?.takeIf { it.id == id } ?: return
-            launched = null
-            request.result.complete(trashed)
-        }
+    /**
+     * Gives the answer to the request on screen; false for any other request (a stale dialog, or one of a process that
+     * died), which the caller may still give to the NAS delete queue.
+     */
+    fun onResult(id: String, trashed: Boolean): Boolean = synchronized(lock) {
+        val request = launched?.takeIf { it.id == id } ?: return false
+        launched = null
+        request.result.complete(trashed)
+        true
     }
 
     /**

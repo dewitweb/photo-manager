@@ -30,7 +30,15 @@ import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
+import io.github.dewitweb.nasbackup.app.status.DiffRefresh
+import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
+import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
+import io.github.dewitweb.nasbackup.app.status.MissingGroupActions
+import io.github.dewitweb.nasbackup.app.status.NasEvidence
+import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
+import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.app.status.afterNasCheck
 import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingRestore
 import io.github.dewitweb.nasbackup.app.status.NasPreview
@@ -44,6 +52,13 @@ import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NasPin
 import io.github.dewitweb.nasbackup.app.delete.nasBaseFolderThere
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
+import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteQueue
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteQueueApi
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteRunner
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker
+import io.github.dewitweb.nasbackup.app.delete.WaitReason
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.ApkDownloader
 import io.github.dewitweb.nasbackup.app.update.HttpsTransport
@@ -67,6 +82,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -326,7 +343,189 @@ class AppContainer(private val context: Context) {
             runLock = dbBackup.runLock,
             restoring = { restoreQueue.allPaths() },
             deleteSoleOnNas = ::removeSoleCopy,
+            queue = nasDeletes,
         )
+    }
+
+    /** This installation's own id for queued NAS deletes; not in backups, so a restored database never runs them. */
+    private val installIdentity: InstallIdentity by lazy { InstallIdentity(File(context.noBackupFilesDir, "nas-delete")) }
+
+    /** NAS files the user chose to delete with their phone files, deleted when the NAS can be reached; see [NasDeleteQueue]. */
+    internal val nasDeletes: NasDeleteQueue by lazy {
+        NasDeleteQueue(
+            database,
+            installIdentity,
+            scope = { settings.current().deleteScope() },
+            phoneStates = phoneTrash::state,
+            recordTrashed = { deleteExecutor.recordTrashed(it) },
+            restoring = { restoreQueue.allPaths() },
+            kickWorker = ::kickNasDeletes,
+        )
+    }
+
+    /** The queued NAS deletes for the screens. */
+    val nasDeleteQueue: NasDeleteQueueApi get() = nasDeletes
+
+    /** The proof of the last refresh in this process: its phone scan (with the rows taken with it) and its NAS check. */
+    private class DiffEvidence(val phone: PhoneEvidence?, val nas: NasEvidence?)
+
+    private val diffEvidence = MutableStateFlow(DiffEvidence(null, null))
+    private val diffRefreshState = MutableStateFlow(DiffRefresh())
+    private val diffRefreshing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** A refresh running, or why the last one did not check the NAS. */
+    val diffRefresh: StateFlow<DiffRefresh> = diffRefreshState.asStateFlow()
+
+    /**
+     * The differences between phone and NAS, built again when the rows, the queued NAS deletes or the settings change.
+     * Only the last refresh ([refreshDiffs]) proves a side; without it every item is UNKNOWN. Nothing is hashed for it.
+     */
+    val differences: StateFlow<DiffSnapshot> by lazy {
+        combine(diffEvidence, nasDeleteQueue.intents, database.files().statusCounts(), settings.settings) { evidence, intents, _, current ->
+            val scope = try {
+                current.deleteScope()
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+            withContext(Dispatchers.IO) {
+                val imports = database.imports()
+                DifferencesIndex.build(imports.allFiles(), imports.allIndex(), evidence.phone, evidence.nas, scope, intents)
+            }
+        }.catch { e ->
+            Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
+        }.stateIn(appScope, SharingStarted.WhileSubscribed(DIFF_STOP_MS), DiffSnapshot(null, null, emptyList()))
+    }
+
+    /**
+     * Scans the phone and checks the NAS copies of the backup records (sizes, no hashes), as the proof for [differences].
+     * A refresh that runs already is not started again. A failed scan or NAS check leaves that side UNKNOWN; old proof
+     * is not kept.
+     */
+    fun refreshDiffs() {
+        if (!diffRefreshing.compareAndSet(false, true)) return
+        diffRefreshState.value = DiffRefresh(running = true)
+        appScope.launch(Dispatchers.IO) {
+            var error: VerifyResult? = null
+            try {
+                val current = settings.current()
+                var phone = if (scanPhone(current) != null) lastScan else null
+                var nas: NasEvidence? = null
+                val scope = try {
+                    current.deleteScope()
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
+                if (current.targetState != BackupTargetState.NONE && current.canConnect && scope != null) {
+                    val (result, facts) = nasVerifier().verifyWithFacts(current)
+                    if (result is VerifyResult.Checked) {
+                        val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key })
+                        nas = checked
+                        // The check itself moved rows between DONE and NAS_GONE: the scan still proves their phone side.
+                        phone = phone?.let { (evidence, scanned) ->
+                            evidence.afterNasCheck(scanned, database.files().bySource(MediaStoreScanner.SOURCE), checked) to scanned
+                        }
+                        kickNasDeletes()
+                    } else {
+                        error = result
+                    }
+                }
+                diffEvidence.value = DiffEvidence(phone?.first, nas)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(MISSING_TAG, "Differences not refreshed: ${e.javaClass.simpleName}")
+                diffEvidence.value = DiffEvidence(null, null)
+                error = VerifyResult.Unreachable
+            } finally {
+                diffRefreshState.value = DiffRefresh(running = false, error = error)
+                diffRefreshing.set(false)
+            }
+        }
+    }
+
+    /** Why the queued NAS deletes wait now, as the last run found; null while none waits. Set by [NasDeleteWorker]. */
+    val nasDeleteWait = MutableStateFlow<WaitReason?>(null)
+
+    /** One run over the queued NAS deletes, each on its own new NAS connection. */
+    fun nasDeleteRunner() = NasDeleteRunner(
+        queue = nasDeletes,
+        identity = installIdentity,
+        settings = { settings.current() },
+        connect = { current -> withContext(Dispatchers.IO) { nasConnector(current.sftpConfigs())() } },
+        forget = deleteExecutor::forgetSent,
+        gate = { operations.tryEnter() },
+        runLock = dbBackup.runLock,
+        mediaScanLock = mediaScanLock,
+        nasLock = nasLock,
+        phoneStates = phoneTrash::state,
+    )
+
+    /**
+     * Starts a run of the queued NAS deletes when any can run (claims of a process that died are given back first);
+     * [attempt] counts the waits in a row. It never polls the NAS while nothing is queued. Never throws.
+     */
+    fun queueNasDeletes(attempt: Int = 0) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                if (!awaitRiskAccepted() || !nasDeletes.recover()) return@launch
+                NasDeleteWorker.enqueue(WorkManager.getInstance(context), settings.current().wifiOnly, attempt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(NasDeleteRunner.TAG, "Queued NAS deletes not started", e)
+            }
+        }
+    }
+
+    /** The NAS was reached or a delete may run now; see [queueNasDeletes]. */
+    fun kickNasDeletes() = queueNasDeletes(0)
+
+    /** After the app started: queued NAS deletes of an earlier process go on. */
+    fun resumeNasDeletes() = queueNasDeletes(0)
+
+    /** Plans the next run after the [attempt]th wait in a row. */
+    fun nasDeletesLater(attempt: Int) {
+        try {
+            NasDeleteWorker.later(WorkManager.getInstance(context), attempt)
+        } catch (e: Exception) {
+            Log.w(NasDeleteRunner.TAG, "No later run of the queued NAS deletes planned", e)
+        }
+    }
+
+    /**
+     * Android's answer [ok] to trash request [id] that no live delete waits for (the process died while Android asked).
+     * Only the actual MediaStore trash state of the phone items its queued NAS deletes wait for can prove them; the
+     * answer alone never does. While an app update holds the gate they stay as they are, for the user to decide.
+     */
+    fun trashResult(id: String, ok: Boolean) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val uris = nasDeletes.armedUris(id)
+                if (uris.isEmpty()) return@launch
+                val states = phoneTrash.state(uris)
+                val ticket = operations.tryEnter()
+                if (ticket == null) {
+                    Log.w(NasDeleteRunner.TAG, "A late trash answer is not applied while an app update is installed")
+                    return@launch
+                }
+                ticket.use { mediaScanLock.withLock { nasDeletes.onTrashResult(id, ok, states) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(NasDeleteRunner.TAG, "A late trash answer was not applied", e)
+            }
+        }
+    }
+
+    /**
+     * Pauses the queued NAS deletes of [paths] before their restore is queued by [start], also one a worker is checking
+     * (it sends nothing then). When the pause fails, the error goes to the caller and no restore starts. Paused deletes
+     * stay paused, also when the restore is not queued or fails: only a restored file ends them (cancelled), or the user.
+     * A remove already sent cannot be stopped.
+     */
+    private suspend fun <T> pausingNasDeletes(paths: Collection<String>, start: suspend () -> T): T {
+        nasDeletes.pauseForRestore(paths)
+        return start()
     }
 
     /** Swipe deletes from the gallery viewer and grouped deletes from the Phone tab, run after an undo window even when the screen was closed. */
@@ -449,7 +648,7 @@ class AppContainer(private val context: Context) {
         if (dbBackup.reconcileIfIdle(current) != null && scanned != null) updatePresence(scanned, current.includeVideos)
         if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
             val result = nasVerifier().verify(current)
-            if (result !is VerifyResult.Checked) Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
+            if (result is VerifyResult.Checked) kickNasDeletes() else Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
         }
     }
 
@@ -459,6 +658,10 @@ class AppContainer(private val context: Context) {
     /** Counts the phone scans applied by [scanPhone]; changed under [mediaScanLock]. */
     @Volatile
     private var scanEpoch = 0L
+
+    /** The last applied phone scan with the rows taken together with it, under [mediaScanLock]; null after a failed scan. */
+    @Volatile
+    private var lastScan: Pair<PhoneEvidence, List<BackupFileEntity>>? = null
 
     private val phoneMedia by lazy { AndroidPhoneMedia(context) }
 
@@ -569,15 +772,21 @@ class AppContainer(private val context: Context) {
                 val open = openLocal()
                 onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
                 updatePresence(keys, current.includeVideos)
+                val rows = dao.bySource(MediaStoreScanner.SOURCE)
+                lastScan = phonePresence.value?.let { presence ->
+                    PhoneEvidence(scanEpoch, System.currentTimeMillis(), presence, rows.associate { it.key to RowFingerprint.of(it) }) to rows
+                }
                 keys
             }
         } catch (_: SecurityException) {
             // No media access: nothing can be found missing.
             phonePresence.value = null
+            lastScan = null
             null
         } catch (e: IOException) {
             Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
             phonePresence.value = null
+            lastScan = null
             null
         }
     }
@@ -623,29 +832,9 @@ class AppContainer(private val context: Context) {
      */
     fun missingGroupViewModel(startBackup: (NasSettings) -> Unit) = MissingGroupViewModel(
         rows = ::observeRows,
-        check = ::checkMissingCopy,
-        restore = { row ->
-            withContext(Dispatchers.IO) {
-                // Queued under the scan lock, which a last-copy NAS delete also holds: it sees this restore, or it ran first.
-                mediaScanLock.withLock {
-                    val path = row.remotePath
-                    when {
-                        path == null || !unchanged(row) -> MissingRestore(block = MissingBlock.CHANGED)
-                        path in restoreQueue.allPaths() -> MissingRestore(block = MissingBlock.BUSY)
-                        else -> RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, listOf(path)).workId
-                            ?.let { MissingRestore(workId = it) } ?: MissingRestore(block = MissingBlock.BUSY)
-                    }
-                }
-            }
-        },
-        backUpAgain = { row ->
-            if (backUpMissingAgain(listOf(row.key)) > 0) {
-                startBackup(settings.current())
-                null
-            } else {
-                MissingBlock.CHANGED
-            }
-        },
+        check = missingGroupActions::check,
+        restore = missingGroupActions::restore,
+        backUpAgain = { row -> backUpAgain(row, startBackup) },
         decideDelete = { row -> withContext(Dispatchers.IO) { deleteExecutor.decideSurvivor(row) } },
         // A phone file goes as a grouped delete, which checks it again right before Android asks and acts only on the actual trash state.
         scheduleDelete = { plan ->
@@ -674,8 +863,48 @@ class AppContainer(private val context: Context) {
             sha != null && path != null &&
                 withContext(Dispatchers.IO) { database.files().get(row.key) == null && database.files().hasDoneAt(sha, path) }
         },
-        previewNas = ::previewNas,
+        previewNas = missingGroupActions::previewNas,
     )
+
+    /**
+     * The explicit actions on one missing or different file, for the missing-file viewer and the differences list. Each
+     * checks the file again first; a NAS delete goes through [deletions] like the viewer's.
+     */
+    val missingGroupActions: MissingGroupActions by lazy {
+        object : MissingGroupActions {
+            override suspend fun check(row: BackupFileEntity): MissingBlock? = checkMissingCopy(row)
+
+            override suspend fun restore(row: BackupFileEntity): MissingRestore = withContext(Dispatchers.IO) {
+                // A queued NAS delete of it is paused first, so it gives up the scan lock instead of holding it.
+                pausingNasDeletes(listOfNotNull(row.remotePath)) {
+                    // Queued under the scan lock, which a last-copy NAS delete also holds: it sees this restore, or it ran first.
+                    mediaScanLock.withLock {
+                        val path = row.remotePath
+                        when {
+                            path == null || !unchanged(row) -> MissingRestore(block = MissingBlock.CHANGED)
+                            path in restoreQueue.allPaths() -> MissingRestore(block = MissingBlock.BUSY)
+                            else -> RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, listOf(path)).workId
+                                ?.let { MissingRestore(workId = it) } ?: MissingRestore(block = MissingBlock.BUSY)
+                        }
+                    }
+                }
+            }
+
+            override suspend fun backUpAgain(row: BackupFileEntity): MissingBlock? =
+                backUpAgain(row) { BackupScheduler(WorkManager.getInstance(context)).runNow(it) }
+
+            override suspend fun previewNas(row: BackupFileEntity): NasPreview = this@AppContainer.previewNas(row)
+        }
+    }
+
+    /** Queues the phone file of [row] for a new backup and starts it with [startBackup]; null when queued. */
+    private suspend fun backUpAgain(row: BackupFileEntity, startBackup: (NasSettings) -> Unit): MissingBlock? =
+        if (backUpMissingAgain(listOf(row.key)) > 0) {
+            startBackup(settings.current())
+            null
+        } else {
+            MissingBlock.CHANGED
+        }
 
     private fun observeRows(keys: List<String>): Flow<List<BackupFileEntity>> {
         val parts = keys.chunked(MAX_KEYS).map { database.files().observe(it) }
@@ -882,7 +1111,16 @@ class AppContainer(private val context: Context) {
             mediaScanLock = mediaScanLock,
             warn = { Log.w(RESTORE_TAG, it) },
         )
-        return RestoreRunner(nasConnector(settings.sftpConfigs()), restorer)
+        return RestoreRunner(nasConnector(settings.sftpConfigs()), restorer, onRestored = { path ->
+            // The user wants the file on the phone: a NAS delete queued for it that sent nothing is cancelled.
+            try {
+                nasDeletes.onRestored(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(RESTORE_TAG, "A queued NAS delete of a restored file was not cancelled", e)
+            }
+        })
     }
 
     /**
@@ -893,7 +1131,11 @@ class AppContainer(private val context: Context) {
         val current = settings.current()
         val index = if (scanPhone(current) != null) phonePresence.value else null
         val (onPhone, rest) = paths.distinct().partition { index?.of(it) == PhonePresence.PRESENT }
-        val queued = if (rest.isEmpty()) RestoreQueued(queued = 0) else RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, rest)
+        val queued = if (rest.isEmpty()) {
+            RestoreQueued(queued = 0)
+        } else {
+            pausingNasDeletes(rest) { RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, rest) }
+        }
         queued.copy(onPhone = onPhone.size)
     }
 
@@ -943,6 +1185,9 @@ class AppContainer(private val context: Context) {
     private companion object {
         const val RESTORE_TAG = "NasBackupRestore"
         const val MISSING_TAG = "NasBackupMissing"
+
+        /** How long [differences] keeps being built after its last watcher left. */
+        const val DIFF_STOP_MS = 5_000L
         const val MISSING_DEBOUNCE_MS = 1_000L
         const val MAX_KEYS = 500
     }

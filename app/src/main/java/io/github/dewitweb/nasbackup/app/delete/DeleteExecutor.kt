@@ -8,6 +8,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -21,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /** What the user swiped away: a phone item or a NAS file, with the user's answer if the dialog asked one. */
 sealed interface DeleteTarget {
@@ -38,7 +40,10 @@ fun interface DeleteGate {
 
 /**
  * Loads the facts for [DeletePolicy] and carries out a [DeletePlan]: phone files to the Android trash first, then the
- * NAS file, then the database. Locks, shared NAS files and whether a NAS is set up are checked again right before deleting.
+ * NAS file, then the database. A NAS file deleted with its phone files is never deleted here: it is armed in the
+ * [NasDeleteQueue] before Android is asked and waits there once every phone file is proven in the trash
+ * ([NasDeleteRunner] deletes it when the NAS can be reached). Locks, shared NAS files and whether a NAS is set up are
+ * checked again right before deleting.
  * The app's own deletes update the database right away, under the same locks as the scans and the NAS check, so they are
  * never reported as files removed by another app. A trashed phone file that was backed up keeps its row as restore
  * evidence for the NAS copy ([io.github.dewitweb.nasbackup.app.data.BackupFileDao.forgetTrashed]).
@@ -56,14 +61,14 @@ class DeleteExecutor(
     private val nasLock: Mutex = Mutex(),
     /** The actual MediaStore state of phone items ([PhoneTrash.state]); grouped deletes need it. */
     private val phoneState: (suspend (uris: List<String>) -> Map<String, PhoneItemState>)? = null,
-    /** A fresh look at a NAS file, null when it does not exist; grouped deletes need it. */
+    /** A fresh look at a NAS file, null when it does not exist; the last phone copy of a missing NAS file needs it. */
     private val statOnNas: (suspend (path: String) -> RemoteEntry?)? = null,
     private val maxUrisPerRequest: Int = PhoneTrash.MAX_URIS_PER_REQUEST,
     /**
-     * Builds Android's confirmation for one request of a grouped delete and returns the step that shows it and waits for
-     * the answer ([PhoneTrash.request]); built under the gate, awaited outside it.
+     * Builds Android's confirmation for trash request [id] and returns the step that shows it and waits for the answer
+     * ([PhoneTrash.request]); built under the gate, awaited outside it.
      */
-    private val requestTrash: (uris: List<String>) -> (suspend () -> Boolean) = { uris -> { trashPhone(uris) } },
+    private val requestTrash: (id: String, uris: List<String>) -> (suspend () -> Boolean) = { _, uris -> { trashPhone(uris) } },
     /** Held by a backup run; the NAS copy of a missing file is only deleted while no backup runs. */
     private val runLock: Mutex? = null,
     /** NAS paths in restore lists; such a NAS copy is not deleted. Read under [mediaScanLock]. */
@@ -73,15 +78,37 @@ class DeleteExecutor(
      * ([io.github.dewitweb.nasbackup.core.media.NasDeleter.deleteSoleCopy]). Without it such a copy is kept.
      */
     private val deleteSoleOnNas: (suspend (path: String) -> Boolean)? = null,
+    /** Where a NAS file deleted with its phone files waits; without it such a NAS file is kept. */
+    private val queue: NasDeleteQueue? = null,
+    /** A new approval or trash request id. */
+    private val newRequestId: () -> String = { UUID.randomUUID().toString() },
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
 
+    /** A plan that deletes phone files and their NAS file gets the user's approval with the NAS set up now. */
     suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
         is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), effectiveDeleteMode(settings()), target.choice)
         is DeleteTarget.Nas -> nasFacts(target.path).let { facts ->
             target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts)
         }
+    }.let { decision ->
+        if (decision is DeleteDecision.Delete && decision.plan.needsApproval) {
+            DeleteDecision.Delete(decision.plan.copy(approval = approval()))
+        } else {
+            decision
+        }
+    }
+
+    private val DeletePlan.needsApproval get() = phone.isNotEmpty() && nasPath != null && soleRef == null
+
+    /** The approval of a delete the user chooses now; null (the NAS file is kept) when no valid NAS is set up. */
+    private suspend fun approval(): NasApproval? = try {
+        NasApproval(newRequestId(), settings().deleteScope())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun phoneFacts(target: PhoneTarget): PhoneFacts {
@@ -93,7 +120,8 @@ class DeleteExecutor(
             status = row?.status,
             remotePath = remote,
             nasLocked = remote != null && locks.isLocked(LockScope.NAS, remote),
-            nasSharedWithOthers = remote != null && files.byRemotePath(remote).any { it.key != target.key && !it.deletedInApp },
+            // Every other row counts, also the evidence of a file trashed in the app: its restore needs the NAS file.
+            nasSharedWithOthers = remote != null && files.byRemotePath(remote).any { it.key != target.key },
         )
     }
 
@@ -116,9 +144,10 @@ class DeleteExecutor(
         if (nasPath != null) {
             val keepReason = when {
                 settings().targetState == BackupTargetState.NONE -> NasKeepReason.NOT_CONFIGURED
+                keys.isNotEmpty() && plan.approval == null -> NasKeepReason.NOT_CONFIGURED
                 keys.isNotEmpty() && !allBackedUpTo(keys, nasPath) -> NasKeepReason.NOT_BACKED_UP
                 locks.isLocked(LockScope.NAS, nasPath) -> NasKeepReason.LOCKED
-                keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys && !it.deletedInApp } -> NasKeepReason.SHARED
+                keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys } -> NasKeepReason.SHARED
                 else -> null
             }
             if (keepReason != null) {
@@ -129,6 +158,8 @@ class DeleteExecutor(
                 kept = keepReason
             }
         }
+        // With phone files the NAS file is never deleted here: it waits in the queue once they are proven in the trash.
+        if (keys.isNotEmpty() && nasPath != null) return executeQueued(plan)
         if (keys.isNotEmpty()) {
             val trashed = mediaScanLock.withLock {
                 trashPhone(plan.phone.map { it.uri }).also { if (it) files.forgetTrashed(keys.toList()) }
@@ -153,6 +184,41 @@ class DeleteExecutor(
             forgetNasCopy(nasPath, plan.afterNas)
         }
         return DeleteOutcome.Done(phoneTrashed = keys.isNotEmpty(), nasDeleted = nasPath != null, nasKept = kept)
+    }
+
+    /**
+     * One swipe that deletes phone files and their NAS file: the grouped delete of this one plan, under the operation
+     * ticket the caller holds. Only a NAS file whose every phone file is proven in the trash is queued.
+     */
+    private suspend fun executeQueued(plan: DeletePlan): DeleteOutcome {
+        val report = executeBatch(BatchPlan(listOf(plan))) { AutoCloseable {} }
+        val cause = report.causes.firstOrNull()
+        val result = report.results.singleOrNull()
+        if (result == null) {
+            return when {
+                report.phone.any { it.note == BatchNote.LOCKED } -> DeleteOutcome.Locked
+                report.causes.isEmpty() && report.phone.isNotEmpty() && report.phone.all { it.fate == PhoneFate.DECLINED } -> DeleteOutcome.Cancelled
+                else -> DeleteOutcome.Failed(phoneTrashed = false, cause = cause ?: IllegalStateException("No phone file is in the trash"))
+            }
+        }
+        val outcome = result.outcome
+        if (outcome !is DeleteOutcome.Done) return outcome
+        if (result.plan.phone.size != plan.phone.size) {
+            return DeleteOutcome.Failed(phoneTrashed = true, cause = cause ?: IllegalStateException("Not every phone file is in the trash; the NAS file is kept"))
+        }
+        if (outcome.nasQueued) return outcome
+        val kept = when (report.nas.singleOrNull()?.note) {
+            BatchNote.SHARED -> NasKeepReason.SHARED
+            BatchNote.LOCKED -> NasKeepReason.LOCKED
+            BatchNote.NOT_BACKED_UP, BatchNote.CHANGED -> NasKeepReason.NOT_BACKED_UP
+            BatchNote.NOT_CONFIGURED -> NasKeepReason.NOT_CONFIGURED
+            else -> null
+        }
+        return if (kept != null) {
+            DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = kept)
+        } else {
+            DeleteOutcome.Failed(phoneTrashed = true, cause = cause ?: IllegalStateException("The NAS file is kept"))
+        }
     }
 
     /**
@@ -263,15 +329,19 @@ class DeleteExecutor(
         }
     }
 
-    /** The grouped Phone-tab delete of [targets]; see [DeletePolicy.phones]. */
+    /** The grouped Phone-tab delete of [targets]; see [DeletePolicy.phones]. Its NAS deletes share one approval. */
     suspend fun decide(targets: List<PhoneTarget>, choice: PhoneChoice? = null): BatchDecision {
         val mode = effectiveDeleteMode(settings())
         val facts = targets.distinctBy { it.key }.map { target ->
             val facts = phoneFacts(target)
-            val refs = facts.remotePath?.let { path -> files.byRemotePath(path).filterNot { it.deletedInApp }.mapTo(HashSet()) { it.key } }
+            val refs = facts.remotePath?.let { path -> files.byRemotePath(path).mapTo(HashSet()) { it.key } }
             BatchPhoneFacts(facts, refs.orEmpty())
         }
-        return DeletePolicy.phones(facts, mode, choice)
+        val decision = DeletePolicy.phones(facts, mode, choice)
+        if (decision !is BatchDecision.Delete || decision.plan.plans.none { it.needsApproval }) return decision
+        val approval = approval()
+        val plans = decision.plan.plans.map { if (it.needsApproval) it.copy(approval = approval) else it }
+        return BatchDecision.Delete(decision.plan.copy(plans = plans))
     }
 
     /** A plan of a grouped delete as checked right before Android is asked. */
@@ -279,75 +349,75 @@ class DeleteExecutor(
         val plan: DeletePlan,
         val phone: List<PhoneTarget>,
         val before: Map<String, PhoneItemState>,
-        /** Content hash per phone key, from the backup row that proves the NAS copy. */
-        val hashes: Map<String, String>,
+        /** The backup row per phone key; it proves the NAS copy. */
+        val rows: Map<String, BackupFileEntity?>,
         val nasPath: String?,
-        val nasEntry: RemoteEntry?,
-        val nasNote: BatchNote?,
-    )
+        /** Why the NAS file is kept; set before Android is asked. */
+        var nasNote: BatchNote?,
+    ) {
+        /** The queued NAS delete armed for [nasPath]. */
+        var intentId: String? = null
+    }
+
+    /** One Android trash request [id] of a grouped delete with its items and their state before the request. */
+    private class Chunk(val id: String, val items: List<Pair<PhoneTarget, PhoneItemState>>)
 
     /**
      * Runs a grouped delete: the same checks as [execute] per plan, phone files to the Android trash in requests of at
-     * most [maxUrisPerRequest] items, then each NAS file whose every phone file is confirmed in the trash.
+     * most [maxUrisPerRequest] items. A NAS file to delete with them is armed in the [queue] before the first request,
+     * with every phone item and the request that asks for it; it waits for the NAS only when MediaStore reports every
+     * one of them in the trash with the content it had. Anything less keeps the NAS file.
      *
-     * Neither [gate] nor the scan or NAS locks are held while Android's confirmation is on screen; everything is checked
-     * again after it. Each step (the first checks, each request with its checks, each record, the NAS step) enters [gate]
-     * on its own; a closed gate stops the delete there and keeps every NAS file not yet deleted. Only MediaStore's actual
-     * trash state counts, never the dialog's answer. A NAS file is only deleted
-     * when every phone file that used it is in the trash with the content its backup row proves, no other row uses it,
-     * and the NAS file is unchanged since before the confirmation. Anything less keeps the NAS file.
+     * Neither [gate] nor the scan lock is held while Android's confirmation is on screen; everything is checked again
+     * after it. Each step (the first checks with the arming, each request with its checks, each record) enters [gate] on
+     * its own; a closed gate stops the delete there. Only MediaStore's actual trash state counts, never the dialog's
+     * answer. A request that was never asked cancels the queued NAS deletes that wait for it.
      */
     suspend fun executeBatch(batch: BatchPlan, gate: DeleteGate): BatchReport {
         val readPhone = phoneState ?: return BatchReport.none(batch, PhoneFate.NOT_RUN, BatchNote.UNAVAILABLE)
-        val readNas = statOnNas ?: return BatchReport.none(batch, PhoneFate.NOT_RUN, BatchNote.UNAVAILABLE)
         val causes = ArrayList<Throwable>()
         val fates = LinkedHashMap<String, PhoneItemReport>()
         batch.skipped.forEach { (key, why) -> fates[key] = PhoneItemReport(key, PhoneFate.SKIPPED, why.note) }
 
-        val prepared = try {
-            gate.enter { prepare(batch, readPhone, readNas, fates, causes) }
+        val started = try {
+            gate.enter {
+                val prepared = prepare(batch, readPhone, fates, causes)
+                val chunks = chunk(prepared)
+                arm(prepared, chunks)
+                prepared to chunks
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Nothing was asked or deleted yet.
+            // Nothing was asked or deleted yet; what was armed is cancelled again.
             return BatchReport.none(batch, PhoneFate.NOT_RUN, BatchNote.FAILED, e)
         } ?: return BatchReport.none(batch, PhoneFate.NOT_RUN, BatchNote.UPDATE_PENDING)
+        val (prepared, chunks) = started
 
         val unrecorded = HashSet<String>()
-        trashInChunks(prepared, gate, readPhone, fates, unrecorded, causes)
+        val waiting = trashInChunks(prepared, chunks, gate, readPhone, fates, unrecorded, causes)
 
-        val nas = ArrayList<NasFileReport>()
-        val deleted = HashSet<String>()
-        val candidates = prepared.filter { it.nasPath != null }
-        candidates.filter { it.nasNote != null }.forEach { nas += NasFileReport(it.nasPath!!, deleted = false, note = it.nasNote) }
-        val ready = candidates.filter { it.nasNote == null }
-        if (ready.isNotEmpty()) {
-            val ran = gate.enter {
-                // Read again under the gate: only what MediaStore reports in the trash now lets a NAS file go.
-                val now = trashedNow(ready, readPhone, fates, causes)
-                ready.forEach { p ->
-                    val step = if (now == null) {
-                        NasFileReport(p.nasPath!!, deleted = false, note = BatchNote.QUERY_FAILED)
-                    } else {
-                        deleteNasAfterTrash(p, now, unrecorded, readNas, causes)
-                    }
-                    if (step.deleted) deleted += p.nasPath!!
-                    nas += step
-                }
+        val nas = prepared.mapNotNull { p ->
+            val path = p.nasPath ?: return@mapNotNull null
+            when {
+                p.nasNote != null -> NasFileReport(path, deleted = false, note = p.nasNote)
+                p.intentId in waiting -> NasFileReport(path, deleted = false, queued = true)
+                else -> NasFileReport(path, deleted = false, note = keptNote(p, fates))
             }
-            if (ran == null) ready.forEach { nas += NasFileReport(it.nasPath!!, deleted = false, note = BatchNote.UPDATE_PENDING) }
         }
 
         val results = prepared.mapNotNull { p ->
             val trashed = p.phone.filter { fates[it.key]?.fate == PhoneFate.TRASHED }
-            val nasDeleted = p.nasPath != null && p.nasPath in deleted
-            if (trashed.isEmpty() && !nasDeleted) return@mapNotNull null
-            val plan = p.plan.copy(phone = trashed, nasPath = p.nasPath.takeIf { nasDeleted })
+            if (trashed.isEmpty()) return@mapNotNull null
+            val plan = p.plan.copy(phone = trashed, nasPath = null)
             if (p.plan.soleRef != null && trashed.any { it.key in unrecorded }) {
                 // In the trash, but the row still says missing NAS copy: never reported as done.
                 DeleteResult(plan, DeleteOutcome.Failed(phoneTrashed = true, cause = PhoneCopyUnrecorded()))
             } else {
-                DeleteResult(plan, DeleteOutcome.Done(phoneTrashed = trashed.isNotEmpty(), nasDeleted = nasDeleted, nasKept = p.plan.nasKept))
+                DeleteResult(
+                    plan,
+                    DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = p.plan.nasKept, nasQueued = p.intentId in waiting),
+                )
             }
         }
         val order = batch.skipped.keys + batch.plans.flatMap { plan -> plan.phone.map { it.key } }
@@ -361,11 +431,23 @@ class DeleteExecutor(
 
     private inline fun <T> DeleteGate.enter(block: () -> T): T? = tryEnter()?.use { block() }
 
+    /** Why the NAS file of [p] did not get to wait for the NAS, from what happened to its phone items. */
+    private fun keptNote(p: Prepared, fates: Map<String, PhoneItemReport>): BatchNote {
+        val reports = p.phone.map { fates[it.key] }
+        reports.firstNotNullOfOrNull { r ->
+            r?.note?.takeIf { it == BatchNote.RECORD_FAILED || it == BatchNote.UPDATE_PENDING || it == BatchNote.QUERY_FAILED }
+        }?.let { return it }
+        return when {
+            reports.any { it?.fate != PhoneFate.TRASHED } -> BatchNote.PHONE_NOT_TRASHED
+            reports.any { it?.note == BatchNote.CHANGED } -> BatchNote.CHANGED
+            else -> BatchNote.FAILED
+        }
+    }
+
     /** Checks each plan again like [execute] does; a plan that is no longer valid is dropped, the others stay. */
     private suspend fun prepare(
         batch: BatchPlan,
         readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
-        readNas: suspend (String) -> RemoteEntry?,
         fates: MutableMap<String, PhoneItemReport>,
         causes: MutableList<Throwable>,
     ): List<Prepared> {
@@ -402,12 +484,10 @@ class DeleteExecutor(
             }
             val path = plan.nasPath
             if (phone.isEmpty()) {
-                return@mapNotNull path?.let { Prepared(plan, phone, before, emptyMap(), it, null, BatchNote.PHONE_NOT_TRASHED) }
+                return@mapNotNull path?.let { Prepared(plan, phone, before, emptyMap(), it, BatchNote.PHONE_NOT_TRASHED) }
             }
-            if (path == null) return@mapNotNull Prepared(plan, phone, before, emptyMap(), null, null, null)
+            if (path == null) return@mapNotNull Prepared(plan, phone, before, emptyMap(), null, null)
             val rows = phone.associate { it.key to files.get(it.key) }
-            val hashes = rows.mapNotNull { (key, row) -> row?.sha256?.let { key to it } }.toMap()
-            var entry: RemoteEntry? = null
             val note = when {
                 !configured -> BatchNote.NOT_CONFIGURED
                 // A phone file of this NAS copy stays on the phone, so the NAS copy stays too.
@@ -415,36 +495,15 @@ class DeleteExecutor(
                 rows.values.any { it == null || it.status != BackupStatus.DONE || it.remotePath != path || it.sha256 == null } -> BatchNote.NOT_BACKED_UP
                 phone.any { t -> rows[t.key]!!.let { it.size != before[t.key]!!.size || it.modifiedAt != before[t.key]!!.modifiedAt } } -> BatchNote.CHANGED
                 locks.isLocked(LockScope.NAS, path) -> BatchNote.LOCKED
-                files.byRemotePath(path).any { it.key !in rows && !it.deletedInApp } -> BatchNote.SHARED
-                else -> try {
-                    entry = readNas(path)
-                    if (entry == null || entry.isDirectory || entry.modifiedAt == null) BatchNote.NAS_CHANGED else null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    causes += e
-                    BatchNote.FAILED
-                }
+                files.byRemotePath(path).any { it.key !in rows } -> BatchNote.SHARED
+                else -> null
             }
-            Prepared(plan, phone, before, hashes, path, entry, note)
+            Prepared(plan, phone, before, rows, path, note)
         }
     }
 
-    /**
-     * Asks Android per chunk, NAS groups kept together where they fit, and reads back the actual trash state of every
-     * item. Each chunk enters [gate] only to check its items again and to build its request; Android's answer is awaited
-     * outside it. A closed gate builds no request and asks no later chunk. After a declined or failed request the later
-     * chunks are not asked either.
-     */
-    private suspend fun trashInChunks(
-        prepared: List<Prepared>,
-        gate: DeleteGate,
-        readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
-        fates: MutableMap<String, PhoneItemReport>,
-        /** Trashed phone keys whose rows could not be updated; their NAS files are kept. */
-        unrecorded: MutableSet<String>,
-        causes: MutableList<Throwable>,
-    ) {
+    /** The trash requests, NAS groups kept together where they fit; each gets its own id before anything is armed. */
+    private fun chunk(prepared: List<Prepared>): List<Chunk> {
         val chunks = ArrayList<List<Pair<PhoneTarget, PhoneItemState>>>()
         var current = ArrayList<Pair<PhoneTarget, PhoneItemState>>()
         for (p in prepared) {
@@ -463,103 +522,236 @@ class DeleteExecutor(
             }
         }
         if (current.isNotEmpty()) chunks += current
+        return chunks.map { Chunk(newRequestId(), it) }
+    }
+
+    /**
+     * Arms the NAS delete of each plan whose checks passed, once, before the first request: per approval, with every
+     * phone item and the id of the request that asks for it. A NAS file that is not armed is kept ([Prepared.nasNote]).
+     * On an error what was armed is cancelled again.
+     */
+    private suspend fun arm(prepared: List<Prepared>, chunks: List<Chunk>) {
+        val ready = prepared.filter { it.nasPath != null && it.nasNote == null }
+        if (ready.isEmpty()) return
+        val q = queue
+        if (q == null) {
+            ready.forEach { it.nasNote = BatchNote.UNAVAILABLE }
+            return
+        }
+        val requestOf = chunks.flatMap { c -> c.items.map { it.first.key to c.id } }.toMap()
+        val armed = ArrayList<String>()
+        try {
+            for ((approval, group) in ready.groupBy { it.plan.approval }) {
+                if (approval == null) {
+                    group.forEach { it.nasNote = BatchNote.NOT_CONFIGURED }
+                    continue
+                }
+                val items = LinkedHashMap<Prepared, ArmItem>()
+                for (p in group) {
+                    val item = armItem(p, requestOf)
+                    if (item == null) p.nasNote = BatchNote.CHANGED else items[p] = item
+                }
+                val result = q.arm(approval.id, approval.scope, items.values.toList())
+                armed += result.armed.values
+                for ((p, item) in items) {
+                    val id = result.armed[item.nasPath]
+                    if (id != null) {
+                        p.intentId = id
+                    } else {
+                        p.nasNote = when (result.skipped[item.nasPath]) {
+                            IntentNote.SCOPE_CHANGED -> BatchNote.NAS_CHANGED
+                            IntentNote.ALREADY_QUEUED -> BatchNote.SHARED
+                            IntentNote.REF_CHANGED -> BatchNote.CHANGED
+                            else -> BatchNote.FAILED
+                        }
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            withContext(NonCancellable) {
+                try {
+                    q.cancelArmed(armed, IntentNote.PHONE_NOT_TRASHED)
+                } catch (c: Exception) {
+                    e.addSuppressed(c)
+                }
+            }
+            throw e
+        }
+    }
+
+    /** The queued delete of [p]'s NAS file; null when its phone files do not all have one backup with the same content. */
+    private fun armItem(p: Prepared, requestOf: Map<String, String>): ArmItem? {
+        val path = p.nasPath ?: return null
+        val rows = p.phone.map { p.rows[it.key] ?: return null }
+        val first = rows.firstOrNull() ?: return null
+        val sha = first.sha256 ?: return null
+        if (rows.any { it.sha256 != sha || it.size != first.size }) return null
+        val members = p.phone.map { t -> ArmMember(t.key, t.uri, requestOf[t.key] ?: return null, p.before.getValue(t.key)) }
+        return ArmItem(path, sha, first.size, path.substringAfterLast('/'), first.capturedAt, p.plan.afterNas, members)
+    }
+
+    /**
+     * Asks Android per chunk and reads back the actual trash state of every item. Each chunk enters [gate] only to check
+     * its items again and to build its request; Android's answer is awaited outside it. A closed gate builds no request
+     * and asks no later chunk. After a declined or failed request the later chunks are not asked either. Each answer is
+     * given to the [queue] with what MediaStore reports, in the same transaction as the record of the trashed items.
+     * Returns the queued NAS deletes that now wait for the NAS; one that waits for a request never asked is cancelled.
+     */
+    private suspend fun trashInChunks(
+        prepared: List<Prepared>,
+        chunks: List<Chunk>,
+        gate: DeleteGate,
+        readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
+        fates: MutableMap<String, PhoneItemReport>,
+        /** Trashed phone keys whose rows could not be updated; their NAS files are kept. */
+        unrecorded: MutableSet<String>,
+        causes: MutableList<Throwable>,
+    ): Set<String> {
         // Last phone copies of missing NAS files, with the NAS path as the user saw it.
         val survivors = prepared.filter { it.plan.soleRef != null }.flatMap { p -> p.phone.map { it.key to p.plan.missingNasPath } }.toMap()
-
-        var stopped = false
-        var stopNote: BatchNote? = null
-        for (planned in chunks) {
-            if (stopped) {
-                planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, stopNote) }
-                continue
-            }
-            var chunk = planned
-            var ask: (suspend () -> Boolean)? = null
-            var requestNote: BatchNote? = null
-            var checkNote: BatchNote? = null
-            val entered = gate.enter {
-                try {
-                    chunk = recheck(planned, readPhone, fates, survivors)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    causes += e
-                    checkNote = if (e is QueryFailed) BatchNote.QUERY_FAILED else BatchNote.FAILED
+        val armed = prepared.filter { it.intentId != null }
+        val intentOf = armed.flatMap { p -> p.phone.map { it.key to p.intentId!! } }.toMap()
+        val requestOf = chunks.flatMap { c -> c.items.map { it.first.key to c.id } }.toMap()
+        val asked = HashSet<String>()
+        val waiting = HashSet<String>()
+        try {
+            var stopped = false
+            var stopNote: BatchNote? = null
+            for (c in chunks) {
+                val planned = c.items
+                if (stopped) {
+                    planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, stopNote) }
+                    continue
                 }
-                if (checkNote == null && chunk.isNotEmpty()) {
-                    ask = try {
-                        requestTrash(chunk.map { it.first.uri })
+                var chunk = planned
+                var ask: (suspend () -> Boolean)? = null
+                var requestNote: BatchNote? = null
+                var checkNote: BatchNote? = null
+                val entered = gate.enter {
+                    try {
+                        chunk = recheck(planned, readPhone, fates, survivors)
+                        // A NAS file whose phone item is left out stays: its queued delete ends before Android is asked.
+                        val left = chunk.mapTo(HashSet()) { it.first.key }
+                        val dropped = planned.mapNotNull { (t, _) -> intentOf[t.key]?.takeIf { t.key !in left } }.distinct()
+                        if (dropped.isNotEmpty()) queue?.cancelArmed(dropped, IntentNote.PHONE_NOT_TRASHED)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         causes += e
-                        requestNote = BatchNote.REQUEST_FAILED
-                        null
+                        checkNote = if (e is QueryFailed) BatchNote.QUERY_FAILED else BatchNote.FAILED
+                    }
+                    if (checkNote == null && chunk.isNotEmpty()) {
+                        ask = try {
+                            requestTrash(c.id, chunk.map { it.first.uri })
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            causes += e
+                            requestNote = BatchNote.REQUEST_FAILED
+                            null
+                        }
+                        if (ask != null) asked += c.id
                     }
                 }
-            }
-            val notAsked = if (entered == null) BatchNote.UPDATE_PENDING else checkNote
-            if (notAsked != null) {
-                planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, notAsked) }
-                stopped = true
-                stopNote = notAsked
-                continue
-            }
-            if (chunk.isEmpty()) continue
-            val uris = chunk.map { it.first.uri }
-            val answered = try {
-                ask?.invoke() ?: false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                causes += e
-                requestNote = BatchNote.REQUEST_FAILED
-                false
-            }
-            val states = try {
-                readPhone(uris)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                causes += e
-                null
-            }
-            val trashed = ArrayList<String>()
-            for ((target, before) in chunk) {
-                val state = states?.get(target.uri)
-                fates[target.key] = when {
-                    states == null -> PhoneItemReport(target.key, PhoneFate.UNCONFIRMED, BatchNote.QUERY_FAILED)
-                    state?.trashed == true -> {
-                        trashed += target.key
-                        PhoneItemReport(target.key, PhoneFate.TRASHED, if (state.sameContent(before)) null else BatchNote.CHANGED)
-                    }
-                    answered -> PhoneItemReport(target.key, PhoneFate.UNCONFIRMED, if (state == null) BatchNote.GONE else null)
-                    else -> PhoneItemReport(target.key, PhoneFate.DECLINED, requestNote)
+                val notAsked = if (entered == null) BatchNote.UPDATE_PENDING else checkNote
+                if (notAsked != null) {
+                    planned.forEach { (t, _) -> fates[t.key] = PhoneItemReport(t.key, PhoneFate.NOT_RUN, notAsked) }
+                    stopped = true
+                    stopNote = notAsked
+                    continue
                 }
-            }
-            if (trashed.isNotEmpty()) {
-                val recordNote = try {
-                    if (gate.enter { mediaScanLock.withLock { forgetTrashedInBatch(trashed) } } == null) BatchNote.UPDATE_PENDING else null
+                if (chunk.isEmpty()) continue
+                val uris = chunk.map { it.first.uri }
+                val answered = try {
+                    ask?.invoke() ?: false
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     causes += e
-                    BatchNote.RECORD_FAILED
+                    requestNote = BatchNote.REQUEST_FAILED
+                    false
                 }
-                if (recordNote != null) {
-                    // The items are in the trash all the same; only the database does not know it.
-                    unrecorded += trashed
-                    trashed.forEach { key -> fates[key] = fates.getValue(key).copy(note = recordNote) }
+                val states = try {
+                    readPhone(uris)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    causes += e
+                    null
+                }
+                val trashed = ArrayList<String>()
+                for ((target, before) in chunk) {
+                    val state = states?.get(target.uri)
+                    fates[target.key] = when {
+                        states == null -> PhoneItemReport(target.key, PhoneFate.UNCONFIRMED, BatchNote.QUERY_FAILED)
+                        state?.trashed == true -> {
+                            trashed += target.key
+                            PhoneItemReport(target.key, PhoneFate.TRASHED, if (state.sameContent(before)) null else BatchNote.CHANGED)
+                        }
+                        answered -> PhoneItemReport(target.key, PhoneFate.UNCONFIRMED, if (state == null) BatchNote.GONE else null)
+                        else -> PhoneItemReport(target.key, PhoneFate.DECLINED, requestNote)
+                    }
+                }
+                val q = queue
+                val hasIntents = q != null && chunk.any { it.first.key in intentOf }
+                if (trashed.isNotEmpty()) {
+                    val recordNote = try {
+                        val recorded = gate.enter {
+                            mediaScanLock.withLock {
+                                if (hasIntents) {
+                                    waiting += q!!.onTrashResult(c.id, answered, states.orEmpty()) { recordTrashed(trashed) }.waiting
+                                } else {
+                                    recordTrashed(trashed)
+                                }
+                            }
+                        }
+                        if (recorded == null) BatchNote.UPDATE_PENDING else null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        causes += e
+                        BatchNote.RECORD_FAILED
+                    }
+                    if (recordNote != null) {
+                        // The items are in the trash all the same; only the database does not know it. Its queued NAS
+                        // deletes stay ARMED: without a recorded proof only the user can let them go on.
+                        unrecorded += trashed
+                        trashed.forEach { key -> fates[key] = fates.getValue(key).copy(note = recordNote) }
+                        stopped = true
+                        stopNote = recordNote
+                        continue
+                    }
+                } else if (hasIntents && (states != null || !answered)) {
+                    // Nothing is in the trash: its queued NAS deletes end (declined, or not trashed). Without a readable
+                    // state after an OK they stay ARMED for the user.
+                    try {
+                        q!!.onTrashResult(c.id, answered, states.orEmpty()) {}
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        causes += e
+                    }
+                }
+                if (!answered) {
                     stopped = true
-                    stopNote = recordNote
-                    continue
+                    stopNote = requestNote
                 }
             }
-            if (!answered) {
-                stopped = true
-                stopNote = requestNote
+        } finally {
+            // A request that was never asked can prove nothing: the NAS deletes that wait for it end now.
+            val never = armed.mapNotNull { p -> p.intentId?.takeIf { p.phone.any { requestOf[it.key] !in asked } } }
+            val q = queue
+            if (never.isNotEmpty() && q != null) {
+                withContext(NonCancellable) {
+                    try {
+                        q.cancelArmed(never, IntentNote.PHONE_NOT_TRASHED)
+                    } catch (e: Exception) {
+                        causes += e
+                    }
+                }
             }
         }
+        return waiting
     }
 
     /** Thrown by [recheck] when MediaStore could not be read; nothing of the chunk is asked then. */
@@ -621,31 +813,13 @@ class DeleteExecutor(
         }
     }
 
-    /** What MediaStore reports now for the phone items of [ready] that the trash step confirmed; null when it cannot be read. */
-    private suspend fun trashedNow(
-        ready: List<Prepared>,
-        readPhone: suspend (List<String>) -> Map<String, PhoneItemState>,
-        fates: Map<String, PhoneItemReport>,
-        causes: MutableList<Throwable>,
-    ): Map<String, PhoneItemState>? {
-        val confirmed = ready.flatMap { it.phone }.filter { fates[it.key]?.fate == PhoneFate.TRASHED }
-        val states = try {
-            readPhone(confirmed.map { it.uri })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            causes += e
-            return null
-        }
-        return confirmed.mapNotNull { t -> states[t.uri]?.let { t.key to it } }.toMap()
-    }
-
     /**
      * [DeleteExecutor.execute] forgets trashed files under the scan lock it held across the dialog. A grouped delete does
      * not hold it, so a scan may have marked a trashed backed-up file as removed by another app meanwhile; such a row
-     * gets the in-app marker too, so no warning is shown for a file the user deleted here.
+     * gets the in-app marker too, so no warning is shown for a file the user deleted here. Also records a late answer
+     * proven by the [NasDeleteQueue] after the delete itself ended.
      */
-    private suspend fun forgetTrashedInBatch(keys: List<String>) {
+    internal suspend fun recordTrashed(keys: List<String>) {
         files.forgetTrashed(keys)
         keys.forEach { key ->
             val row = files.get(key) ?: return@forEach
@@ -655,101 +829,9 @@ class DeleteExecutor(
         }
     }
 
-    /**
-     * Deletes the NAS file of [p] when every check still holds after the trash. A failed check keeps it; a database error
-     * after the NAS file was deleted still reports it deleted.
-     */
-    private suspend fun deleteNasAfterTrash(
-        p: Prepared,
-        after: Map<String, PhoneItemState>,
-        unrecorded: Set<String>,
-        readNas: suspend (String) -> RemoteEntry?,
-        causes: MutableList<Throwable>,
-    ): NasFileReport {
-        val path = p.nasPath!!
-        fun kept(note: BatchNote) = NasFileReport(path, deleted = false, note = note)
-        for (t in p.phone) {
-            val state = after[t.key]
-            if (state == null || !state.trashed) return kept(BatchNote.PHONE_NOT_TRASHED)
-            if (!state.sameContent(p.before.getValue(t.key))) return kept(BatchNote.CHANGED)
-            if (t.key in unrecorded) return kept(BatchNote.RECORD_FAILED)
-        }
-        return nasLock.withLock {
-            val note = try {
-                deleteCheckedNas(p, path, readNas, causes)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                causes += e
-                return@withLock kept(BatchNote.FAILED)
-            }
-            if (note != null) return@withLock kept(note)
-            try {
-                forgetNasCopy(path, p.plan.afterNas)
-                NasFileReport(path, deleted = true)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                causes += e
-                NasFileReport(path, deleted = true, note = BatchNote.RECORD_FAILED)
-            }
-        }
-    }
-
-    /** The last checks and the NAS delete itself; null when the NAS file is gone, otherwise why it was kept. Runs under [nasLock]. */
-    private suspend fun deleteCheckedNas(
-        p: Prepared,
-        path: String,
-        readNas: suspend (String) -> RemoteEntry?,
-        causes: MutableList<Throwable>,
-    ): BatchNote? {
-        val keys = p.phone.mapTo(HashSet()) { it.key }
-        val rows = files.byRemotePath(path)
-        when {
-            settings().targetState == BackupTargetState.NONE -> return BatchNote.NOT_CONFIGURED
-            locks.isLocked(LockScope.NAS, path) -> return BatchNote.LOCKED
-            rows.any { !it.deletedInApp } -> return BatchNote.SHARED
-            // Each trashed phone file must still be recorded with the content its backup proved.
-            keys.any { key -> rows.none { it.key == key && it.sha256 == p.hashes[key] } } -> return BatchNote.CHANGED
-        }
-        val fresh = try {
-            readNas(path)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            causes += e
-            return BatchNote.FAILED
-        }
-        val before = p.nasEntry
-        if (fresh == null || before == null || fresh.isDirectory || fresh.size != before.size || fresh.modifiedAt != before.modifiedAt) {
-            return BatchNote.NAS_CHANGED
-        }
-        try {
-            deleteOnNas(path)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val gone = try {
-                !existsOnNas(path)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Exception) {
-                false
-            }
-            if (!gone) {
-                causes += e
-                return BatchNote.FAILED
-            }
-        }
-        return null
-    }
-
     /** The NAS file is only deleted with phone files that are safe on it right now; the facts may have changed since the swipe. */
     private suspend fun allBackedUpTo(keys: Set<String>, nasPath: String) =
         keys.all { key -> files.get(key)?.let { it.status == BackupStatus.DONE && it.remotePath == nasPath } == true }
-
-    /** Evidence of a file the user trashed in the app; it does not hold the NAS copy for a phone file. */
-    private val BackupFileEntity.deletedInApp get() = status.isGone && lastError == DELETED_IN_APP
 
     /** No backup row may keep pointing at the deleted file: identical photos share one NAS file. */
     private suspend fun forgetNasCopy(path: String, after: AfterNasDelete) = db.withTransaction {
@@ -763,6 +845,18 @@ class DeleteExecutor(
             }
         }
         locks.unlock(LockScope.NAS, path)
+    }
+
+    /**
+     * Forgets the NAS copy at [path] after the NAS acknowledged a queued remove; called inside the transaction that
+     * completes the request. False (nothing forgotten) when the rows using it are no longer exactly [keys], gone from
+     * the phone with content [sha256].
+     */
+    internal suspend fun forgetSent(path: String, after: AfterNasDelete, keys: Set<String>, sha256: String): Boolean {
+        val rows = files.byRemotePath(path)
+        if (rows.size != keys.size || rows.any { it.key !in keys || it.status != BackupStatus.PHONE_GONE || it.sha256 != sha256 }) return false
+        forgetNasCopy(path, after)
+        return true
     }
 }
 

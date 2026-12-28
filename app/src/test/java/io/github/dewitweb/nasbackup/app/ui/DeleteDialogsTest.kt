@@ -96,7 +96,7 @@ class DeleteDialogsTest {
         compose.setContent { BatchChoiceDialog(BatchDecision.NeedsChoice(phoneOnly, phoneAndNas), onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
         compose.onNodeWithText("4 items verwijderen").assertExists()
         compose.onNodeWithText("2 bestanden van de NAS", substring = true).assertExists()
-        compose.onNodeWithText("NAS-kopie blijft bij 1: een andere foto op de telefoon gebruikt hetzelfde bestand", substring = true).assertExists()
+        compose.onNodeWithText("NAS-kopie blijft bij 1: andere back-upgegevens in de app verwijzen naar dit NAS-bestand", substring = true).assertExists()
         compose.onAllNodesWithText("1 vergrendeld, niet verwijderd.", substring = true).assertCountEquals(2)
         compose.onNodeWithTag("choicePhoneAndNas").performClick()
         assertEquals(listOf<Any>(PhoneChoice.PHONE_AND_NAS), chosen)

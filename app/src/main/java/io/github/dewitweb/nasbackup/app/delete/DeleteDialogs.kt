@@ -203,7 +203,7 @@ fun batchNothingText(resources: Resources, summary: BatchSummary): String =
 
 /**
  * The one notice of a grouped delete that did not fully go as announced: what is in the trash, what is still on the
- * phone, what is not known, which NAS files were deleted or kept, and what the app could not record.
+ * phone, what is not known, which NAS files were deleted, queued or kept, and what the app could not record.
  */
 fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): String {
     val report = notice.report
@@ -219,7 +219,8 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
         q(R.plurals.delete_batch_done_not_deleted, notDeleted),
         q(R.plurals.delete_batch_done_unknown, report.count(PhoneFate.UNCONFIRMED)),
         q(R.plurals.delete_batch_done_nas, report.nas.count { it.deleted }),
-        q(R.plurals.delete_batch_done_nas_kept, report.nas.count { !it.deleted && it.note != BatchNote.UNKNOWN }),
+        q(R.plurals.delete_batch_done_nas_queued, report.nas.count { it.queued }),
+        q(R.plurals.delete_batch_done_nas_kept, report.nas.count { !it.deleted && !it.queued && it.note != BatchNote.UNKNOWN }),
         q(R.plurals.delete_batch_done_nas_unknown, report.nas.count { it.note == BatchNote.UNKNOWN }),
         q(R.plurals.delete_batch_done_unrecorded, unrecorded),
         when {

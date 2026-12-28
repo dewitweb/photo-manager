@@ -34,10 +34,18 @@ data class DeletePlan(
     val nasPin: NasPin? = null,
     /** The missing NAS path of a [soleRef] phone plan as the user saw it; Android is only asked while it is still missing. */
     val missingNasPath: String? = null,
+    /**
+     * The user's approval to delete [nasPath] with the [phone] files, taken when the user chose it. The NAS file is only
+     * queued for the NAS set up then ([NasApproval.scope]); without an approval the NAS file is kept.
+     */
+    val approval: NasApproval? = null,
 ) {
     /** Phone keys and NAS path hidden from the gallery while the deletion can be undone. */
     val ids: Set<String> get() = phone.mapTo(LinkedHashSet()) { it.key } + listOfNotNull(nasPath)
 }
+
+/** One approval of a phone and NAS delete: its [id] and the NAS set up when the user chose it ([deleteScope]). */
+data class NasApproval(val id: String, val scope: String)
 
 /** Size and modification time (epoch millis) of a NAS file as read at one moment. */
 data class NasPin(val size: Long, val modifiedAt: Long)

@@ -19,8 +19,16 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 sealed interface DeleteOutcome {
-    /** [nasKept] tells why the NAS copy stayed, also when that was only decided at execution time. */
-    data class Done(val phoneTrashed: Boolean, val nasDeleted: Boolean, val nasKept: NasKeepReason? = null) : DeleteOutcome
+    /**
+     * [nasKept] tells why the NAS copy stayed, also when that was only decided at execution time. [nasQueued]: the NAS
+     * file waits in the NAS delete queue ([NasDeleteQueue]); it is not deleted yet.
+     */
+    data class Done(
+        val phoneTrashed: Boolean,
+        val nasDeleted: Boolean,
+        val nasKept: NasKeepReason? = null,
+        val nasQueued: Boolean = false,
+    ) : DeleteOutcome
 
     /** The item was locked before the deletion ran; nothing was deleted. */
     data object Locked : DeleteOutcome
@@ -74,9 +82,10 @@ data class PhoneItemReport(val key: String, val fate: PhoneFate, val note: Batch
 
 /**
  * A NAS file a grouped delete planned to delete; [note] tells why it was kept, or with [deleted] what went wrong after.
- * With [BatchNote.UNKNOWN], [deleted] is not known.
+ * With [BatchNote.UNKNOWN], [deleted] is not known. [queued]: every phone file is in the trash and the NAS file waits in
+ * the NAS delete queue; it is not deleted yet.
  */
-data class NasFileReport(val path: String, val deleted: Boolean, val note: BatchNote? = null)
+data class NasFileReport(val path: String, val deleted: Boolean, val note: BatchNote? = null, val queued: Boolean = false)
 
 /**
  * The honest result of a grouped delete, per phone item and per planned NAS file. [results] are the parts that ran, as
@@ -90,9 +99,10 @@ data class BatchReport(
 ) {
     fun count(fate: PhoneFate): Int = phone.count { it.fate == fate }
 
-    /** Every phone item that was not skipped is in the trash and every planned NAS file is deleted. */
+    /** Every phone item that was not skipped is in the trash and every planned NAS file is deleted or queued. */
     val complete: Boolean
-        get() = phone.all { it.fate == PhoneFate.SKIPPED || (it.fate == PhoneFate.TRASHED && it.note == null) } && nas.all { it.deleted }
+        get() = phone.all { it.fate == PhoneFate.SKIPPED || (it.fate == PhoneFate.TRASHED && it.note == null) } &&
+            nas.all { it.deleted || it.queued }
 
     companion object {
         /** Nothing is known to have run: every item of [plan] is reported with [fate] and [note]. */

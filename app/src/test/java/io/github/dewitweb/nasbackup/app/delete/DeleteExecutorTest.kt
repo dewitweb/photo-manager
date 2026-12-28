@@ -12,6 +12,8 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.IntentNote
+import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
@@ -22,6 +24,7 @@ import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
@@ -30,8 +33,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
@@ -48,6 +54,13 @@ class DeleteExecutorTest {
     private var beforeNasDelete: () -> Unit = {}
     private val cleanupFailures = mutableListOf<Exception>()
 
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** Phone URIs MediaStore reports in the trash after a confirmed [DeleteExecutor.execute]. */
+    private val inTrash = mutableSetOf<String>()
+    private lateinit var queue: NasDeleteQueue
+
     private fun executor(runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet()) = DeleteExecutor(
         db,
         deleteOnNas = { p ->
@@ -55,9 +68,14 @@ class DeleteExecutorTest {
             afterNasDelete()
         },
         existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
-        trashPhone = { uris -> trashed += uris; confirmTrash },
+        trashPhone = { uris ->
+            trashed += uris
+            if (confirmTrash) inTrash += uris
+            confirmTrash
+        },
         settings = { settings.copy(phoneSwipeDelete = mode) },
         mediaScanLock = scanLock,
+        phoneState = { uris -> uris.associateWith { PhoneItemState(trashed = it in inTrash, size = 1, modifiedAt = 1) } },
         statOnNas = { p -> nas.connect().use { it.stat(p) } },
         runLock = runLock,
         restoring = { restoring },
@@ -65,11 +83,13 @@ class DeleteExecutorTest {
             beforeNasDelete()
             nas.connect().use { NasDeleter().deleteSoleCopy(it, p) { e -> cleanupFailures += e } }
         },
+        queue = queue,
     )
 
+    // One content for every row: phone files that share a NAS file have the same backup.
     private fun row(id: Int, remotePath: String? = path, status: BackupStatus = BackupStatus.DONE, source: String = "media") = BackupFileEntity(
         key = "$source:$id", source = source, uri = "content://media/$id", name = "a.jpg", relativePath = "DCIM/Camera/a.jpg",
-        size = 1, modifiedAt = 1, capturedAt = 1, status = status, sha256 = "sha$id", remotePath = remotePath,
+        size = 1, modifiedAt = 1, capturedAt = 1, status = status, sha256 = "sha1", remotePath = remotePath,
     )
 
     private fun target(id: Int) = PhoneTarget("media:$id", "content://media/$id")
@@ -79,6 +99,7 @@ class DeleteExecutorTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        queue = NasDeleteQueue(db, InstallIdentity(tmp.newFolder("install"), syncDir = {}), scope = { settings.deleteScope() })
         nas.put(path, byteArrayOf(1))
         nas.put("/photo/Camera/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
     }
@@ -87,6 +108,10 @@ class DeleteExecutorTest {
     fun tearDown() = db.close()
 
     private suspend fun planFor(target: DeleteTarget) = (executor().decide(target) as DeleteDecision.Delete).plan
+
+    private suspend fun intents() = queue.intents.first()
+
+    private suspend fun intentOn(nasPath: String) = intents().single { it.nasPath == nasPath }
 
     @Test
     fun `NAS tab delete of a file no longer on the phone removes it with its thumbnails, index entry and lock`() = runTest {
@@ -124,14 +149,18 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `deleting from the phone too trashes all phone copies first and forgets their rows`() = runTest {
+    fun `deleting from the phone too trashes all phone copies and queues the NAS file only once they are in the trash`() = runTest {
         db.files().upsert(listOf(row(1), row(2)))
         val outcome = executor().execute(planFor(DeleteTarget.Nas(path, PhoneCopyChoice.DELETE_FROM_PHONE)))
 
-        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), outcome)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasQueued = true), outcome)
         assertEquals(listOf(listOf("content://media/1", "content://media/2")), trashed)
-        assertNull(db.files().get("media:1"))
-        assertNull(db.files().get("media:2"))
+        // The NAS file waits for the NAS runner; until then the rows are the app's own deletes.
+        assertTrue(path in nas.files)
+        assertEquals(listOf(DELETED_IN_APP, DELETED_IN_APP), listOf("media:1", "media:2").map { db.files().get(it)!!.lastError })
+        val queued = intentOn(path)
+        assertEquals(IntentState.WAITING, queued.state)
+        assertEquals(listOf("media:1", "media:2"), queued.keys)
     }
 
     @Test
@@ -142,6 +171,8 @@ class DeleteExecutorTest {
         assertEquals(DeleteOutcome.Cancelled, outcome)
         assertTrue(path in nas.files)
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals(IntentState.CANCELLED, intentOn(path).state)
+        assertEquals(IntentNote.DECLINED, intentOn(path).note)
     }
 
     @Test
@@ -182,7 +213,7 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `ask mode with phone and NAS chosen deletes both, or nothing when Android's trash dialog is declined`() = runTest {
+    fun `ask mode with phone and NAS chosen queues the NAS file, or keeps everything when Android's trash dialog is declined`() = runTest {
         mode = PhoneDeleteMode.ASK
         db.files().upsert(listOf(row(1)))
         val plan = planFor(DeleteTarget.Phone(target(1), PhoneChoice.PHONE_AND_NAS))
@@ -194,13 +225,15 @@ class DeleteExecutorTest {
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
 
         confirmTrash = true
-        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), executor().execute(plan))
-        assertFalse(path in nas.files)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasQueued = true), executor().execute(plan))
+        assertTrue(path in nas.files)
+        assertEquals(setOf(IntentState.CANCELLED, IntentState.WAITING), intents().map { it.state }.toSet())
     }
 
     @Test
     fun `the app's own phone delete is never reported as removed by another app`() = runTest {
-        db.files().upsert(listOf(row(1), row(2)))
+        // Other content on the phone: the trashed file's row stays as evidence.
+        db.files().upsert(listOf(row(1), row(2).copy(sha256 = "sha2")))
         executor().execute(planFor(DeleteTarget.Phone(target(1))))
 
         db.files().applyScan("media", emptyList(), covers = { it.key == "media:1" })
@@ -256,17 +289,20 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `evidence of a file trashed in the app does not keep the NAS file of another phone copy as shared`() = runTest {
+    fun `evidence of a file trashed in the app keeps the NAS file of another phone copy as shared`() = runTest {
         db.files().upsert(listOf(row(1), row(2, source = "folder")))
         assertEquals(NasKeepReason.SHARED, planFor(DeleteTarget.Phone(target(1))).nasKept)
         executor().execute(planFor(DeleteTarget.Phone(target(1))))
         assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
 
+        // Its restore needs the NAS file: a delete of the other phone copy keeps it.
         val other = PhoneTarget("folder:2", "content://media/2")
-        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), executor().execute(planFor(DeleteTarget.Phone(other))))
-        assertFalse(path in nas.files)
-        assertNull(db.files().get("media:1"))
-        assertNull(db.files().get("folder:2"))
+        val plan = planFor(DeleteTarget.Phone(other))
+        assertEquals(NasKeepReason.SHARED, plan.nasKept)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.SHARED), executor().execute(plan))
+        assertTrue(path in nas.files)
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertTrue(intents().isEmpty())
     }
 
     @Test
@@ -293,12 +329,26 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `phone tab delete removes both copies when the NAS file is its own`() = runTest {
+    fun `phone tab delete of both copies queues the NAS file once the phone file is in the trash`() = runTest {
         db.files().upsert(listOf(row(1)))
         val outcome = executor().execute(planFor(DeleteTarget.Phone(target(1))))
-        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), outcome)
-        assertFalse(path in nas.files)
-        assertNull(db.files().get("media:1"))
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasQueued = true), outcome)
+        assertTrue(path in nas.files)
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertEquals(IntentState.WAITING, intentOn(path).state)
+    }
+
+    @Test
+    fun `a delete chosen for one NAS is never queued after the NAS settings changed`() = runTest {
+        db.files().upsert(listOf(row(1)))
+        val plan = planFor(DeleteTarget.Phone(target(1)))
+        settings = settings.copy(addresses = listOf(NasAddress("other.local")))
+
+        val outcome = executor().execute(plan) as DeleteOutcome.Failed
+
+        assertTrue(outcome.phoneTrashed)
+        assertTrue(path in nas.files)
+        assertTrue(intents().isEmpty())
     }
 
     @Test
@@ -416,9 +466,10 @@ class DeleteExecutorTest {
         phoneState = { uris -> uris.mapNotNull { u -> phone[u]?.let { u to it } }.toMap() },
         statOnNas = { p -> nas.connect().use { it.stat(p) } },
         maxUrisPerRequest = max,
-        requestTrash = { uris ->
+        requestTrash = { id, uris ->
             // Android's request is built under the gate; it is shown and awaited only after the gate is free again.
             assertEquals(1, gateActive)
+            requestIds += id
             built += uris
             val ask: suspend () -> Boolean = {
                 assertEquals(0, gateActive)
@@ -428,9 +479,11 @@ class DeleteExecutorTest {
             }
             ask
         },
+        queue = queue,
     )
 
     private val built = mutableListOf<List<String>>()
+    private val requestIds = mutableListOf<String>()
 
     private suspend fun onPhone(vararg rows: BackupFileEntity) {
         db.files().upsert(rows.toList())
@@ -488,13 +541,21 @@ class DeleteExecutorTest {
             ),
             report.fates(),
         )
-        assertFalse(path in nas.files)
-        assertTrue("/photo/b.jpg" in nas.files && "/photo/c.jpg" in nas.files)
+        assertEquals(
+            listOf(
+                NasFileReport(path, false, queued = true), NasFileReport("/photo/b.jpg", false, BatchNote.PHONE_NOT_TRASHED),
+                NasFileReport("/photo/c.jpg", false, BatchNote.PHONE_NOT_TRASHED),
+            ),
+            report.nas,
+        )
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files && "/photo/c.jpg" in nas.files)
+        assertEquals(IntentState.WAITING, intentOn(path).state)
+        assertEquals(IntentNote.PHONE_NOT_TRASHED, intentOn("/photo/b.jpg").note)
         assertFalse(report.complete)
     }
 
     @Test
-    fun `a NAS file is kept when its phone item left the trash before the NAS step`() = runTest {
+    fun `a NAS file proven in the trash waits for the NAS even when its phone item leaves the trash later`() = runTest {
         onPhone(row(1), row(2, "/photo/b.jpg"))
         var requests = 0
         answer = { uris ->
@@ -506,12 +567,13 @@ class DeleteExecutorTest {
 
         val report = runBatch(1, 2, max = 1)
 
-        assertEquals(listOf(NasFileReport(path, false, BatchNote.PHONE_NOT_TRASHED), NasFileReport("/photo/b.jpg", true)), report.nas)
-        assertTrue(path in nas.files)
+        // The NAS runner checks the phone again before the remove.
+        assertEquals(listOf(NasFileReport(path, false, queued = true), NasFileReport("/photo/b.jpg", false, queued = true)), report.nas)
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
     }
 
     @Test
-    fun `a mixed grouped delete trashes what is safe and deletes only NAS files no other phone file still uses`() = runTest {
+    fun `a mixed grouped delete trashes what is safe and queues only NAS files no other phone file still uses`() = runTest {
         onPhone(row(1), row(2, remotePath = null, status = BackupStatus.PENDING), row(3, "/photo/b.jpg"), row(4, "/photo/b.jpg"), row(5, "/photo/c.jpg"), row(6, "/photo/d.jpg"))
         db.files().upsert(listOf(row(9, "/photo/c.jpg")))
         db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
@@ -526,8 +588,9 @@ class DeleteExecutorTest {
             ),
             report.fates(),
         )
-        assertEquals(listOf(NasFileReport("/photo/b.jpg", true), NasFileReport("/photo/d.jpg", true)), report.nas)
-        assertEquals(setOf(path, "/photo/c.jpg"), nas.files.keys.filterNot { "@eaDir" in it }.toSet())
+        assertEquals(listOf(NasFileReport("/photo/b.jpg", false, queued = true), NasFileReport("/photo/d.jpg", false, queued = true)), report.nas)
+        assertEquals(setOf(path, "/photo/b.jpg", "/photo/c.jpg", "/photo/d.jpg"), nas.files.keys.filterNot { "@eaDir" in it }.toSet())
+        assertEquals(setOf("/photo/b.jpg", "/photo/d.jpg"), intents().filter { it.state == IntentState.WAITING }.map { it.nasPath }.toSet())
         assertEquals(1, trashed.size)
         assertEquals(BackupStatus.DONE, db.files().get("media:9")!!.status)
     }
@@ -560,7 +623,8 @@ class DeleteExecutorTest {
         assertEquals(listOf(NasFileReport(path, false, BatchNote.PHONE_NOT_TRASHED), NasFileReport("/photo/b.jpg", false, BatchNote.PHONE_NOT_TRASHED)), report.nas)
         assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
         assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
-        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        // Its content is still on the phone in media:2, so the trashed file's row is forgotten.
+        assertNull(db.files().get("media:1"))
         assertFalse(report.complete)
     }
 
@@ -617,23 +681,41 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `a database error after NAS files were deleted still reports what was actually deleted`() = runTest {
-        onPhone(row(1), row(2, "/photo/b.jpg"), row(3, "/photo/c.jpg"))
-        var deletes = 0
-        // A real SQLite error (not a cancellation) from now on: every lock query and lock update fails.
-        afterNasDelete = { if (++deletes == 2) failLockQueries() }
+    fun `a NAS file asked for in two requests stays armed when the second answer is lost, and a repeated first answer proves nothing`() = runTest {
+        onPhone(row(1), row(2))
+        var requests = 0
+        answer = { uris ->
+            if (++requests == 1) {
+                trashOnPhone(uris)
+                true
+            } else {
+                // The process dies while Android shows the second request.
+                throw CancellationException("process died")
+            }
+        }
 
-        val report = runBatch(1, 2, 3)
+        try {
+            runBatch(1, 2, max = 1)
+            fail("The delete must stop with the process")
+        } catch (_: CancellationException) {
+        }
 
-        assertEquals(3, report.count(PhoneFate.TRASHED))
-        assertEquals(
-            listOf(NasFileReport(path, true), NasFileReport("/photo/b.jpg", true, BatchNote.RECORD_FAILED), NasFileReport("/photo/c.jpg", false, BatchNote.FAILED)),
-            report.nas,
+        assertEquals(IntentState.ARMED, intentOn(path).state)
+        val (first, second) = requestIds
+        // Also with the second item in the trash, the first request's answer again never proves it.
+        val states = mapOf(
+            "content://media/1" to phone.getValue("content://media/1"),
+            "content://media/2" to phone.getValue("content://media/2").copy(trashed = true),
         )
-        assertEquals(listOf(path, "/photo/b.jpg"), report.results.mapNotNull { it.plan.nasPath })
-        assertEquals(3, report.results.count { it.phoneTrashed })
-        assertTrue("/photo/c.jpg" in nas.files)
-        assertEquals(2, report.causes.size)
+        queue.onTrashResult(first, ok = true, states = states)
+        assertEquals(IntentState.ARMED, intentOn(path).state)
+        assertTrue(queue.runnable().isEmpty())
+
+        // Android's actual decline of the second request ends it for good.
+        queue.onTrashResult(second, ok = false, states = states)
+        assertEquals(IntentState.CANCELLED, intentOn(path).state)
+        assertEquals(IntentNote.DECLINED, intentOn(path).note)
+        assertTrue(path in nas.files)
     }
 
     @Test
@@ -665,27 +747,16 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `a NAS file that changed while Android asked is kept`() = runTest {
-        onPhone(row(1))
-        answer = { uris ->
-            trashOnPhone(uris)
-            nas.put(path, byteArrayOf(1, 2))
-            true
-        }
-
-        assertEquals(listOf(NasFileReport(path, false, BatchNote.NAS_CHANGED)), runBatch(1).nas)
-        assertTrue(path in nas.files)
-    }
-
-    @Test
-    fun `a NAS group larger than one trash request is split and its NAS file deleted only once all parts are in the trash`() = runTest {
+    fun `a NAS group larger than one trash request is split and its NAS file queued only once all parts are in the trash`() = runTest {
         onPhone(row(1), row(2), row(3))
 
         val report = runBatch(1, 2, 3, max = 2)
 
         assertEquals(listOf(2, 1), trashed.map { it.size })
-        assertEquals(listOf(NasFileReport(path, true)), report.nas)
-        assertFalse(path in nas.files)
+        assertEquals(listOf(NasFileReport(path, false, queued = true)), report.nas)
+        assertTrue(path in nas.files)
+        assertEquals(listOf("media:1", "media:2", "media:3"), intentOn(path).keys)
+        assertEquals(IntentState.WAITING, intentOn(path).state)
     }
 
     @Test
@@ -699,8 +770,9 @@ class DeleteExecutorTest {
 
         val report = runBatch(1)
 
-        assertEquals(listOf(NasFileReport(path, true)), report.nas)
+        assertEquals(listOf(NasFileReport(path, false, queued = true)), report.nas)
         assertTrue(report.complete)
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
     }
 
     @Test

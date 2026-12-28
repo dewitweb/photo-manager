@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
+        // Queued NAS deletes of a process that died go on (after the risk warning was accepted).
+        container.resumeNasDeletes()
         enableEdgeToEdge()
         // Each time the screen is in front with the risk warning accepted (also when the acceptance is only read after
         // a cold start): a pending install is shown, and after Android's "install unknown apps" screen the update goes on.
@@ -303,9 +305,14 @@ class MainActivity : ComponentActivity() {
                 if (name != null) settingsVm.mapFolder(name, folder) else settingsVm.addFolder(folder)
             }
         }
-        var shownTrashRequest by rememberSaveable { mutableStateOf<Long?>(null) }
+        var shownTrashRequest by rememberSaveable { mutableStateOf<String?>(null) }
         val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            shownTrashRequest?.let { container.phoneTrash.onResult(it, result.resultCode == RESULT_OK) }
+            shownTrashRequest?.let { id ->
+                val ok = result.resultCode == RESULT_OK
+                // A result the live request does not take (the process died while Android asked) may still prove the
+                // queued NAS deletes that wait for it, by the actual trash state only.
+                if (!container.phoneTrash.onResult(id, ok)) container.trashResult(id, ok)
+            }
             shownTrashRequest = null
         }
         LaunchedEffect(Unit) {

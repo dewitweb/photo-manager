@@ -38,7 +38,9 @@ class RestoreRunnerTest {
         val notMedia = "/photo/Camera/2026/03/notes.txt"
         nas.put(notMedia, byteArrayOf(1))
 
-        val report = RestoreRunner(nas::connect, restorer).run(listOf(missing, a, notMedia, b, c))
+        val confirmed = mutableListOf<String>()
+
+        val report = RestoreRunner(nas::connect, restorer, onRestored = { confirmed += it }).run(listOf(missing, a, notMedia, b, c))
 
         assertEquals(2, report.restored)
         assertEquals(1, report.alreadyOnPhone)
@@ -46,6 +48,8 @@ class RestoreRunnerTest {
         assertNull(report.stoppedBy)
         assertArrayEquals(nas.files.getValue(a), phone.files["DCIM/Camera/a.jpg"])
         assertArrayEquals(nas.files.getValue(b), phone.files["DCIM/Camera/b.mp4"])
+        // Only files confirmed on the phone may end the queued NAS deletes of their NAS file.
+        assertEquals(listOf(a, b, c), confirmed)
     }
 
     @Test

@@ -39,15 +39,15 @@
     <string name="share_failed">Sharing failed. Check your connection to the NAS.</string>
     <string name="delete_undo">Undo</string>
     <string name="delete_scheduled_phone">Deleted from phone</string>
-    <string name="delete_scheduled_phone_and_nas">Deleted from phone and NAS</string>
+    <string name="delete_scheduled_phone_and_nas">Deleted from phone. The file on the NAS is deleted once the NAS can be reached.</string>
     <string name="delete_scheduled_nas">Permanently deleted from NAS</string>
     <string name="delete_kept_not_backed_up">Deleted from phone. The NAS was not modified: the photo was not yet safely on the NAS.</string>
     <string name="delete_kept_locked">Deleted from phone. The copy on the NAS is kept because it is locked.</string>
-    <string name="delete_kept_shared">Deleted from phone. The copy on the NAS is kept because another photo on the phone uses the same file.</string>
+    <string name="delete_kept_shared">Deleted from phone. The copy on the NAS is kept because other backup records in the app refer to this NAS file.</string>
     <string name="delete_kept_not_configured">Deleted from phone. No NAS is configured, so the NAS was not modified.</string>
     <string name="delete_failed">Deletion failed. The photo is preserved.</string>
     <string name="delete_failed_nas">The NAS is not reachable. The photo on the NAS is preserved.</string>
-    <string name="delete_failed_after_phone">Deleted from phone, but the NAS is not reachable. The photo on the NAS is preserved.</string>
+    <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
     <string name="delete_not_on_nas_title">Not yet safely on NAS</string>
     <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
@@ -65,7 +65,7 @@
     <string name="delete_ask_nas_kept">NAS copy kept: %1$s</string>
     <string name="delete_ask_reason_not_backed_up">not yet safely on NAS</string>
     <string name="delete_ask_reason_locked">locked</string>
-    <string name="delete_ask_reason_shared">another photo on the phone uses the same file</string>
+    <string name="delete_ask_reason_shared">other backup records in the app refer to this NAS file</string>
     <string name="delete_ask_reason_not_configured">no NAS configured</string>
     <plurals name="delete_batch_title">
         <item quantity="one">Delete %1$d item</item>
@@ -97,8 +97,8 @@
         <item quantity="other">%1$d deleted from phone.</item>
     </plurals>
     <plurals name="delete_batch_scheduled_nas">
-        <item quantity="one">%1$d file permanently deleted from NAS.</item>
-        <item quantity="other">%1$d files permanently deleted from NAS.</item>
+        <item quantity="one">%1$d file is deleted from the NAS once the NAS can be reached.</item>
+        <item quantity="other">%1$d files are deleted from the NAS once the NAS can be reached.</item>
     </plurals>
     <plurals name="delete_batch_scheduled_kept">
         <item quantity="one">%1$d NAS copy is kept.</item>
@@ -122,6 +122,10 @@
     <plurals name="delete_batch_done_nas">
         <item quantity="one">%1$d file deleted from NAS.</item>
         <item quantity="other">%1$d files deleted from NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_queued">
+        <item quantity="one">%1$d file is deleted from the NAS once the NAS can be reached.</item>
+        <item quantity="other">%1$d files are deleted from the NAS once the NAS can be reached.</item>
     </plurals>
     <plurals name="delete_batch_done_nas_kept">
         <item quantity="one">%1$d file kept on NAS.</item>
@@ -225,6 +229,7 @@
 
     <!-- Restore -->
     <string name="restore_running">Restoring to phone</string>
+    <string name="nas_delete_running">Deleting files from the NAS</string>
     <string name="restore_finished_title">Restore complete</string>
     <string name="restore_finished">Restored: %1$d. Already on phone: %2$d. Failed: %3$d.</string>
     <string name="restore_finished_dismiss">OK</string>

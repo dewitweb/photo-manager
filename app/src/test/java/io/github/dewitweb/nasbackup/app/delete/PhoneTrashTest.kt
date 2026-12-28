@@ -191,7 +191,7 @@ class PhoneTrashTest {
             created++
             PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE).intentSender
         }
-        val ask = counted.request(listOf("content://media/1"))
+        val ask = counted.request("r-1", listOf("content://media/1"))
         assertEquals(1, created)
         runCurrent()
         assertNull(withTimeoutOrNull(1) { counted.requests.first() })
@@ -199,8 +199,12 @@ class PhoneTrashTest {
         val answer = async { ask() }
         runCurrent()
         val request = counted.requests.first()
+        assertEquals("r-1", request.id)
         assertTrue(counted.launching(request))
-        counted.onResult(request.id, true)
+        // A result for another request (a stale dialog, or one of a process that died) is not this request's answer.
+        assertFalse(counted.onResult("r-0", false))
+        assertTrue(counted.onResult(request.id, true))
         assertTrue(answer.await())
+        assertFalse(counted.onResult(request.id, true))
     }
 }

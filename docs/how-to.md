@@ -100,10 +100,10 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 4. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
    - **Delete only if on NAS**: deletes from phone only if already safely on NAS; otherwise shows "not yet safely on NAS".
-   - **Delete from both**: removes from phone (to Android trash) and removes from NAS (permanent).
+   - **Delete from both**: removes from phone (to Android trash) and removes from NAS (permanent) once the NAS can be reached.
    - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
-6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). NAS deletions are permanent.
+6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). The NAS file waits in a queue on this phone and is deleted when the NAS can be reached, also after the app restarted. Right before that the app checks it again (same NAS, same content, no other backup record refers to it, not locked); if anything changed, it is kept. Android decides the exact time: the app tries after a backup or NAS check, when you open it, and while the NAS cannot be reached again after 15 minutes, then less often (at most every 6 hours); with **Wi-Fi only** it waits for Wi-Fi. When you start a restore of the photo before that, the NAS deletion is paused; a completed restore cancels it. If the restore fails, the NAS file stays kept until you choose. A NAS deletion already sent cannot be stopped. NAS deletions are permanent.
 
 ### Delete a selection from phone (Phone tab)
 1. In the **Phone** tab, long-press a photo, tap **Select**, then tap other photos/videos to add them.
@@ -111,7 +111,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 3. Your **swipe setting** applies to every selected item. With **Always ask**, choose once for the whole selection; each option shows how many items go from the phone, how many files go from the NAS, which NAS copies are kept and why, and which items are left out.
 4. Locked items, and items not yet safely on NAS with "delete only if on NAS", are left out and stay on the phone.
 5. Tap **Undo** in the notice to cancel the whole selection (available for about 5 seconds).
-6. Android may ask you to confirm. A NAS copy is deleted only when every phone file that uses it is in Android's trash.
+6. Android may ask you to confirm. A NAS copy is queued for deletion only when every phone file that uses it is in Android's trash; it is deleted when the NAS can be reached.
 7. If not everything was deleted (for example you declined, an app update started, or the result is unknown), the app shows one notice with the counts. Select the remaining items again to try again.
 
 ### Delete from NAS (gallery)
@@ -123,7 +123,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
    - **Keep on phone, don't back up anymore**: keep on phone but exclude from future backups.
    - **Keep on phone, back up again next time**: keep on phone and allow re-backing-up later.
 5. If the phone copy is locked or is a non-MediaStore file (not managed by Photos app), the **Also delete from phone** option is greyed out. You can still delete the NAS copy by choosing either "Keep on phone…" option.
-6. After you choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent.
+6. After you choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent. With **Also delete from phone**, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
 
 **Important**: NAS deletions are permanent. Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
 

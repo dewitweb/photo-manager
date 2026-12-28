@@ -42,7 +42,11 @@ interface NasDeleteDao {
     )
     suspend fun armedMembers(install: String, request: String): List<NasDeleteMemberEntity>
 
-    @Query("SELECT * FROM nas_delete_intents WHERE install_id = :install AND state IN ('WAITING', 'BLOCKED') ORDER BY created_at, id")
+    /** A request paused for a restore ([pause]) does not run until the restore ended ([unpause]). */
+    @Query(
+        "SELECT * FROM nas_delete_intents WHERE install_id = :install AND state IN ('WAITING', 'BLOCKED') " +
+            "AND NOT (state = 'BLOCKED' AND IFNULL(note, '') = 'RESTORE_QUEUED') ORDER BY created_at, id",
+    )
     suspend fun runnable(install: String): List<NasDeleteIntentEntity>
 
     @Query(
@@ -62,7 +66,8 @@ interface NasDeleteDao {
 
     @Query(
         "UPDATE nas_delete_intents SET state = 'CLAIMED', owner = :owner, note = NULL, updated_at = :at " +
-            "WHERE id = :id AND install_id = :install AND state IN ('WAITING', 'BLOCKED')",
+            "WHERE id = :id AND install_id = :install AND state IN ('WAITING', 'BLOCKED') " +
+            "AND NOT (state = 'BLOCKED' AND IFNULL(note, '') = 'RESTORE_QUEUED')",
     )
     suspend fun claim(id: String, install: String, owner: String, at: Long): Int
 
@@ -108,6 +113,34 @@ interface NasDeleteDao {
             "WHERE install_id = :install AND state = 'SENT' AND (owner IS NULL OR owner NOT LIKE :ownPattern)",
     )
     suspend fun reviewForeignSent(install: String, ownPattern: String, at: Long): Int
+
+    /** Requests on [paths] that a restore may still stop: not sent, not ended, not already paused. */
+    @Query(
+        "SELECT * FROM nas_delete_intents WHERE install_id = :install AND nas_path IN (:paths) AND sent_at IS NULL " +
+            "AND (state IN ('WAITING', 'CLAIMED') OR (state = 'BLOCKED' AND IFNULL(note, '') != 'RESTORE_QUEUED'))",
+    )
+    suspend fun pausable(install: String, paths: List<String>): List<NasDeleteIntentEntity>
+
+    /** Pauses a request for a restore; also takes it from a worker that has not sent its remove yet. */
+    @Query(
+        "UPDATE nas_delete_intents SET state = 'BLOCKED', note = 'RESTORE_QUEUED', owner = NULL, updated_at = :at " +
+            "WHERE id = :id AND install_id = :install AND sent_at IS NULL " +
+            "AND (state IN ('WAITING', 'CLAIMED') OR (state = 'BLOCKED' AND IFNULL(note, '') != 'RESTORE_QUEUED'))",
+    )
+    suspend fun pause(id: String, install: String, at: Long): Int
+
+    @Query(
+        "UPDATE nas_delete_intents SET state = 'WAITING', note = NULL, updated_at = :at " +
+            "WHERE id = :id AND install_id = :install AND state = 'BLOCKED' AND note = 'RESTORE_QUEUED'",
+    )
+    suspend fun unpause(id: String, install: String, at: Long): Int
+
+    /** Open requests on [path] that never sent a remove. */
+    @Query(
+        "SELECT id FROM nas_delete_intents WHERE install_id = :install AND nas_path = :path AND sent_at IS NULL " +
+            "AND state IN ('ARMED', 'WAITING', 'CLAIMED', 'BLOCKED', 'NEEDS_REVIEW')",
+    )
+    suspend fun openOn(install: String, path: String): List<String>
 
     @Query("SELECT * FROM nas_delete_intents WHERE id = :id AND install_id = :install")
     fun getNow(id: String, install: String): NasDeleteIntentEntity?

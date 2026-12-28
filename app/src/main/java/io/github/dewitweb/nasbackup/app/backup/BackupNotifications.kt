@@ -27,6 +27,9 @@ object BackupNotifications {
 
     /** A newer app version is available; see [io.github.dewitweb.nasbackup.app.update.UpdateCheckWorker]. */
     const val ID_UPDATE = 7
+
+    /** Queued NAS deletes run; see [io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker]. */
+    const val ID_NAS_DELETE = 8
     const val CHANNEL_UPDATES = "app_updates"
 
     fun createChannels(context: Context) {

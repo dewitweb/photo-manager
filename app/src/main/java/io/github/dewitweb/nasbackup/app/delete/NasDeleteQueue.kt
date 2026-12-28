@@ -480,6 +480,65 @@ class NasDeleteQueue(
     suspend fun sentFailed(id: String, owner: String): Boolean =
         dao.afterSent(id, install(), owner, IntentState.NEEDS_REVIEW, IntentNote.SENT_UNKNOWN, clock()) == 1
 
+    /** Cancels the ARMED requests [ids] (their NAS files are kept); returns those it cancelled. */
+    suspend fun cancelArmed(ids: Collection<String>, note: IntentNote): List<String> {
+        if (ids.isEmpty()) return emptyList()
+        val install = install()
+        val now = clock()
+        return db.withTransaction { ids.distinct().filter { dao.move(it, install, IntentState.ARMED, IntentState.CANCELLED, note, now) == 1 } }
+    }
+
+    /** The phone URIs an ARMED request of trash request [requestId] waits for; empty when none waits for it. */
+    suspend fun armedUris(requestId: String): List<String> = dao.armedMembers(install(), requestId).map { it.uri }.distinct()
+
+    /** Whether [owner] still holds the claim on [id]; a cancel or a restore may take it before SENT. */
+    suspend fun stillClaimed(id: String, owner: String): Boolean =
+        dao.get(id, install())?.let { it.state == IntentState.CLAIMED && it.owner == owner && it.sentAt == null } == true
+
+    /** Why the NAS file of [id] must not be deleted now, checked like [markSent] does; null when nothing is in the way. */
+    suspend fun refCheck(id: String): IntentNote? = withContext(Dispatchers.IO) {
+        val install = checkedInstallId()
+        val intent = dao.getNow(id, install) ?: return@withContext IntentNote.REF_CHANGED
+        refProblem(intent, install)
+    }
+
+    /**
+     * A restore of [paths] is about to start: every request on them that did not send its remove yet is paused (BLOCKED,
+     * RESTORE_QUEUED), also one a worker holds; that worker loses its claim and sends nothing. Returns the paused
+     * request ids with their NAS path. A SENT request cannot be stopped.
+     */
+    suspend fun pauseForRestore(paths: Collection<String>): Map<String, String> {
+        if (paths.isEmpty()) return emptyMap()
+        val install = install()
+        val now = clock()
+        return db.withTransaction {
+            val paused = LinkedHashMap<String, String>()
+            paths.distinct().chunked(MAX_PATHS).forEach { chunk ->
+                dao.pausable(install, chunk).forEach { if (dao.pause(it.id, install, now) == 1) paused[it.id] = it.nasPath }
+            }
+            paused
+        }
+    }
+
+    /** The restore that paused [ids] ended without a restored phone file: they wait for the NAS again. */
+    suspend fun unpause(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val install = install()
+        val now = clock()
+        val moved = db.withTransaction { ids.distinct().count { dao.unpause(it, install, now) == 1 } }
+        if (moved > 0) kickWorker()
+    }
+
+    /**
+     * The NAS file at [path] was restored to the phone, or is confirmed on it: the user wants it, so each request on it
+     * that never sent a remove is cancelled (PHONE_RESTORED). Returns the cancelled ids.
+     */
+    suspend fun onRestored(path: String): List<String> {
+        val install = install()
+        val now = clock()
+        return db.withTransaction { dao.openOn(install, path).filter { dao.cancel(it, install, IntentNote.PHONE_RESTORED, now) == 1 } }
+    }
+
     /**
      * The NAS acknowledged the remove: DONE and [forget] (the NAS copy's rows, index and lock) in one transaction; [forget]
      * returns false when the references are no longer the bound ones, and then nothing of it is kept.
@@ -530,7 +589,9 @@ class NasDeleteQueue(
     )
 
     companion object {
-        private const val TAG = "NasDeleteQueue"
+        internal const val TAG = "NasDeleteQueue"
+
+        private const val MAX_PATHS = 500
 
         /** An ARMED request older than this has no answer to wait for any more; only the user decides it. */
         const val ARM_STALE_MS = 10 * 60_000L

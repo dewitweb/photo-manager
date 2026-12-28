@@ -25,6 +25,8 @@ class RestoreRunner(
     private val connect: () -> RemoteFs,
     private val restorer: PhoneRestorer,
     private val maxReconnects: Int = 3,
+    /** Called with each NAS path that is now confirmed on the phone (restored or already there). */
+    private val onRestored: suspend (path: String) -> Unit = {},
 ) {
     suspend fun run(
         paths: List<String>,
@@ -52,6 +54,7 @@ class RestoreRunner(
                             RestoreOutcome.RESTORED -> restored++
                             RestoreOutcome.ALREADY_ON_PHONE -> alreadyOnPhone++
                         }
+                        onRestored(path)
                         break
                     } catch (e: CancellationException) {
                         throw e

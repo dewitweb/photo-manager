@@ -39,15 +39,15 @@
     <string name="share_failed">Delen is mislukt. Controleer de verbinding met de NAS.</string>
     <string name="delete_undo">Ongedaan maken</string>
     <string name="delete_scheduled_phone">Van telefoon verwijderd</string>
-    <string name="delete_scheduled_phone_and_nas">Van telefoon en NAS verwijderd</string>
+    <string name="delete_scheduled_phone_and_nas">Van telefoon verwijderd. Het bestand op de NAS wordt verwijderd zodra de NAS bereikbaar is.</string>
     <string name="delete_scheduled_nas">Definitief van NAS verwijderd</string>
     <string name="delete_kept_not_backed_up">Van telefoon verwijderd. De NAS is niet aangepast: de foto stond nog niet veilig op de NAS.</string>
     <string name="delete_kept_locked">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want die is vergrendeld.</string>
-    <string name="delete_kept_shared">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want een andere foto op de telefoon gebruikt hetzelfde bestand.</string>
+    <string name="delete_kept_shared">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want andere back-upgegevens in de app verwijzen naar dit NAS-bestand.</string>
     <string name="delete_kept_not_configured">Van telefoon verwijderd. Er is geen NAS meer ingesteld, dus de NAS is niet aangepast.</string>
     <string name="delete_failed">Verwijderen mislukt. De foto is bewaard.</string>
     <string name="delete_failed_nas">De NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
-    <string name="delete_failed_after_phone">Van telefoon verwijderd, maar de NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
+    <string name="delete_failed_after_phone">Van telefoon verwijderd. De foto op de NAS is bewaard.</string>
     <string name="delete_cancelled">Verwijderen geannuleerd.</string>
     <string name="delete_not_on_nas_title">Nog niet veilig op de NAS</string>
     <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert.</string>
@@ -65,7 +65,7 @@
     <string name="delete_ask_nas_kept">NAS-kopie blijft: %1$s</string>
     <string name="delete_ask_reason_not_backed_up">nog niet veilig op de NAS</string>
     <string name="delete_ask_reason_locked">vergrendeld</string>
-    <string name="delete_ask_reason_shared">een andere foto op de telefoon gebruikt hetzelfde bestand</string>
+    <string name="delete_ask_reason_shared">andere back-upgegevens in de app verwijzen naar dit NAS-bestand</string>
     <string name="delete_ask_reason_not_configured">geen NAS ingesteld</string>
     <plurals name="delete_batch_title">
         <item quantity="one">%1$d item verwijderen</item>
@@ -97,8 +97,8 @@
         <item quantity="other">%1$d van de telefoon verwijderd.</item>
     </plurals>
     <plurals name="delete_batch_scheduled_nas">
-        <item quantity="one">%1$d bestand definitief van de NAS verwijderd.</item>
-        <item quantity="other">%1$d bestanden definitief van de NAS verwijderd.</item>
+        <item quantity="one">%1$d bestand wordt van de NAS verwijderd zodra de NAS bereikbaar is.</item>
+        <item quantity="other">%1$d bestanden worden van de NAS verwijderd zodra de NAS bereikbaar is.</item>
     </plurals>
     <plurals name="delete_batch_scheduled_kept">
         <item quantity="one">%1$d NAS-kopie blijft bewaard.</item>
@@ -122,6 +122,10 @@
     <plurals name="delete_batch_done_nas">
         <item quantity="one">%1$d bestand van de NAS verwijderd.</item>
         <item quantity="other">%1$d bestanden van de NAS verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_queued">
+        <item quantity="one">%1$d bestand wordt van de NAS verwijderd zodra de NAS bereikbaar is.</item>
+        <item quantity="other">%1$d bestanden worden van de NAS verwijderd zodra de NAS bereikbaar is.</item>
     </plurals>
     <plurals name="delete_batch_done_nas_kept">
         <item quantity="one">%1$d bestand op de NAS bewaard.</item>
@@ -225,6 +229,7 @@
 
     <!-- Restore -->
     <string name="restore_running">Terugzetten naar de telefoon bezig</string>
+    <string name="nas_delete_running">Bestanden van de NAS verwijderen</string>
     <string name="restore_finished_title">Terugzetten klaar</string>
     <string name="restore_finished">Teruggezet: %1$d. Stond al op de telefoon: %2$d. Mislukt: %3$d.</string>
     <string name="restore_finished_dismiss">OK</string>

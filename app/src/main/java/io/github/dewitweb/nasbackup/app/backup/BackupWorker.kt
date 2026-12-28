@@ -42,7 +42,8 @@ class BackupWorker(
      * uploaded. After a finished backup the database itself is backed up, at most once a day.
      * Without an accepted risk warning nothing starts (no foreground service, no connection) and the run is not retried;
      * the periodic backup checks again at its next run. While an app update is being installed it does not start either
-     * and is retried later; see [io.github.dewitweb.nasbackup.app.update.OperationGate].
+     * and is retried later; see [io.github.dewitweb.nasbackup.app.update.OperationGate]. After a successful run the
+     * queued NAS deletes are started, after the backup lock is free.
      */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!riskAccepted()) {
@@ -59,7 +60,10 @@ class BackupWorker(
             if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
-            dbBackup.runLock.withLock { backUp(dbBackup) }
+            val result = dbBackup.runLock.withLock { backUp(dbBackup) }
+            // The NAS was reachable: queued NAS deletes may go on now (nothing starts when none is queued).
+            if (result is Result.Success) container.kickNasDeletes()
+            result
         }
     }
 
