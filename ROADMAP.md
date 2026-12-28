@@ -96,7 +96,9 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Optionele versleuteling vóór upload (de clouddienst kan de foto's dan niet bekijken), met de mogelijkheid de sleutel op te slaan in een wachtwoordmanager (bijv. Bitwarden of KeePass); zonder sleutel geen herstel
 - [ ] Inloggen per dienst via OAuth in de browser; tokens versleuteld opgeslagen via de Android Keystore
 
-## Fase 9 – Publiceren via F-Droid (als de app stabiel is, na fase 3 en 4)
+## Fase 9 – Publiceren via F-Droid (eerste release zodra verwijderen veilig is)
+**Volgorde:** de eerste release (0.1.0) komt vóór het uitsluiten van mappen, apps en foto's (fase 3) en het vrijmaken van ruimte (fase 4). Eerst nodig: veilig verwijderen op telefoon en NAS, kloppende documentatie, changelog en een ondertekende build die op een echte telefoon is getest. IzzyOnDroid en F-Droid volgen na de eerste release.
+
 - [x] Open-source-licentie kiezen: GPL-3.0-or-later (`LICENSE` toegevoegd, copyright-kopteksten in de broncode)
 - [x] Git-geschiedenis controleren op geheimen en persoonlijke gegevens; repository openbaar maken
 - [ ] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
