@@ -84,6 +84,27 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun `regression - upgrading from version 3 keeps the backup state and adds an empty NAS delete queue`() = runTest {
+        helper.createDatabase(DB, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO backup_files (`key`, source, uri, name, relative_path, size, modified_at, captured_at, status, sha256, remote_path, attempts) " +
+                    "VALUES ('media:1', 'media', 'content://1', 'a.jpg', 'DCIM/a.jpg', 1, 1, 1, 'DONE', 'abc', '/p/a.jpg', 0)",
+            )
+        }
+        helper.runMigrationsAndValidate(DB, 4, true).use { db ->
+            db.query("SELECT COUNT(*) FROM nas_delete_intents").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        }
+        val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, DB)
+            .allowMainThreadQueries().build()
+        try {
+            assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+            assertEquals(emptyList<NasDeleteIntentEntity>(), db.nasDeletes().observeIntents("any").first())
+        } finally {
+            db.close()
+        }
+    }
+
     private companion object {
         const val DB = "migration-test.db"
     }

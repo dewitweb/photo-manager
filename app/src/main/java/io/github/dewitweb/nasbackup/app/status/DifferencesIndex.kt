@@ -1,0 +1,151 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app.status
+
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
+
+/** Which copies of one photo/video a refresh in this process proved; UNKNOWN whenever that proof is missing, old or for other content. */
+enum class DiffSide { PHONE_ONLY, NAS_ONLY, BOTH, UNKNOWN }
+
+enum class DiffReason {
+    NOT_BACKED_UP, BACKUP_FAILED, EXCLUDED, NOT_VERIFIED, PHONE_UNKNOWN, IMPORT_UNSETTLED, NO_PHONE_RECORD, NAS_MISSING,
+    PHONE_MISSING, BOTH_MISSING,
+}
+
+/**
+ * One compared item. [id] is the backup key, or `nas:<path>` for a NAS file known only from the content index (no row).
+ * [deletedInApp]: a phone file the app trashed itself. [intentId]: the open queued NAS delete of [nasPath], shown apart
+ * from [reason].
+ */
+data class DiffEntry(
+    val id: String,
+    val side: DiffSide,
+    val reason: DiffReason?,
+    val row: BackupFileEntity?,
+    val nasPath: String?,
+    val deletedInApp: Boolean,
+    val intentId: String?,
+)
+
+/**
+ * The comparison of the tracked files. [checkedAt] and [scannedAt]: the NAS check and phone scan of this process used,
+ * null until a refresh. NAS files outside the backup records and the content index are not listed, so the NAS inventory
+ * is never complete. [scope]: the NAS that check was for; a NAS-only delete chosen from this snapshot carries it.
+ */
+data class DiffSnapshot(
+    val checkedAt: Long?,
+    val scannedAt: Long?,
+    val entries: List<DiffEntry>,
+    val nasInventoryComplete: Boolean = false,
+    val scope: String? = null,
+) {
+    fun count(side: DiffSide): Int = entries.count { it.side == side }
+
+    val intentionalNasOnly: Int get() = entries.count { it.side == DiffSide.NAS_ONLY && it.deletedInApp }
+}
+
+/** A refresh running, or why the last one did not check the NAS. */
+data class DiffRefresh(val running: Boolean = false, val error: VerifyResult? = null)
+
+/** A row as a refresh saw it; its evidence counts only while the row is still exactly this. */
+data class RowFingerprint(val status: BackupStatus, val remotePath: String?, val sha256: String?) {
+    companion object {
+        fun of(row: BackupFileEntity) = RowFingerprint(row.status, row.remotePath, row.sha256)
+    }
+}
+
+/** What one NAS check found for row [key]: [present] at [remotePath]; [status] is the row's status right after that check. */
+data class NasFact(val key: String, val remotePath: String, val sha256: String?, val status: BackupStatus, val present: Boolean)
+
+/** The facts of one successful NAS check in this process, for the NAS set up as [scope]. */
+data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, NasFact>)
+
+/** One applied phone scan of this process ([generation]) with the rows as they were then. */
+data class PhoneEvidence(val generation: Long, val at: Long, val presence: PhonePresenceIndex, val rows: Map<String, RowFingerprint>)
+
+/** The statuses a NAS check moves between; it never changes whether the phone file is there. */
+private val CHECKED = setOf(BackupStatus.DONE, BackupStatus.NAS_GONE, BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE)
+
+private val BackupStatus.phoneGone get() = this == BackupStatus.PHONE_GONE || this == BackupStatus.BOTH_GONE
+
+/**
+ * This scan after a NAS check of the same refresh moved rows between DONE and NAS_GONE, or PHONE_GONE and BOTH_GONE. A
+ * row keeps the scan's proof only when the check itself made that move ([nas] has its fact with the new status) and its
+ * phone file, NAS path and content are still the ones of [scanned], the rows taken together with this scan. Every other
+ * row keeps its old fingerprint, so a row changed in any other way, or not in the scan, stays UNKNOWN.
+ */
+fun PhoneEvidence.afterNasCheck(scanned: List<BackupFileEntity>, now: List<BackupFileEntity>, nas: NasEvidence): PhoneEvidence {
+    val before = scanned.associateBy { it.key }
+    val moved = now.mapNotNull { row ->
+        val old = before[row.key] ?: return@mapNotNull null
+        val fact = nas.facts[row.key] ?: return@mapNotNull null
+        val byCheck = old.status != row.status && old.status in CHECKED && row.status in CHECKED &&
+            old.status.phoneGone == row.status.phoneGone && fact.status == row.status
+        val samePhysical = rows[row.key] == RowFingerprint.of(old) && old.source == row.source && old.uri == row.uri &&
+            old.size == row.size && old.modifiedAt == row.modifiedAt && old.remotePath == row.remotePath &&
+            old.sha256 == row.sha256 && fact.remotePath == row.remotePath && fact.sha256 == row.sha256
+        if (byCheck && samePhysical) row.key to RowFingerprint.of(row) else null
+    }
+    return if (moved.isEmpty()) this else copy(rows = rows + moved)
+}
+
+object DifferencesIndex {
+    /**
+     * Compares every row with the evidence of this process. BOTH, PHONE_ONLY and NAS_ONLY need a NAS fact and a phone scan
+     * for this very row (same status, NAS path and content) and, for the NAS, the NAS set up now ([scope]). Files not
+     * backed up, imports not compared yet and NAS files without a row are always UNKNOWN.
+     */
+    fun build(
+        rows: List<BackupFileEntity>,
+        index: List<ContentIndexEntity>,
+        phone: PhoneEvidence?,
+        nas: NasEvidence?,
+        scope: String?,
+        intents: List<PendingNasDelete>,
+    ): DiffSnapshot {
+        val checked = nas?.takeIf { scope != null && it.scope == scope }
+        val open = intents.filterNot { it.state.terminal }.associateBy({ it.nasPath }, { it.id })
+        val entries = rows.mapTo(ArrayList()) { entry(it, phone, checked, open) }
+        val tracked = rows.mapNotNullTo(HashSet()) { it.remotePath }
+        index.map { it.remotePath }.distinct().filter { it !in tracked }.forEach { path ->
+            entries += DiffEntry("nas:$path", DiffSide.UNKNOWN, DiffReason.NO_PHONE_RECORD, null, path, false, open[path])
+        }
+        return DiffSnapshot(checked?.at, phone?.at, entries, scope = checked?.scope)
+    }
+
+    private fun entry(row: BackupFileEntity, phone: PhoneEvidence?, nas: NasEvidence?, open: Map<String, String>): DiffEntry {
+        val path = row.remotePath
+        val inApp = row.status == BackupStatus.PHONE_GONE && row.lastError == DELETED_IN_APP
+        fun of(side: DiffSide, reason: DiffReason?) = DiffEntry(row.key, side, reason, row, path, inApp, path?.let { open[it] })
+        when (row.status) {
+            BackupStatus.PENDING -> return of(DiffSide.UNKNOWN, DiffReason.NOT_BACKED_UP)
+            BackupStatus.FAILED -> return of(DiffSide.UNKNOWN, DiffReason.BACKUP_FAILED)
+            BackupStatus.EXCLUDED -> return of(DiffSide.UNKNOWN, DiffReason.EXCLUDED)
+            else -> {}
+        }
+        if (row.key.startsWith(IMPORTED_PREFIX) && row.lastError == IMPORT_UNSETTLED) return of(DiffSide.UNKNOWN, DiffReason.IMPORT_UNSETTLED)
+        if (path == null) return of(DiffSide.UNKNOWN, DiffReason.NOT_BACKED_UP)
+        val fact = nas?.facts?.get(row.key)?.takeIf { it.remotePath == path && it.sha256 == row.sha256 && it.status == row.status }
+            ?: return of(DiffSide.UNKNOWN, DiffReason.NOT_VERIFIED)
+        val presence = phone?.takeIf { it.rows[row.key] == RowFingerprint.of(row) }?.presence?.of(path) ?: PhonePresence.UNKNOWN
+        if (presence == PhonePresence.UNKNOWN) return of(DiffSide.UNKNOWN, DiffReason.PHONE_UNKNOWN)
+        val onPhone = presence == PhonePresence.PRESENT
+        return when {
+            row.status == BackupStatus.DONE && fact.present && onPhone -> of(DiffSide.BOTH, null)
+            row.status == BackupStatus.NAS_GONE && !fact.present && onPhone -> of(DiffSide.PHONE_ONLY, DiffReason.NAS_MISSING)
+            row.status == BackupStatus.PHONE_GONE && fact.present && !onPhone -> of(DiffSide.NAS_ONLY, DiffReason.PHONE_MISSING)
+            row.status == BackupStatus.BOTH_GONE && !fact.present && !onPhone -> of(DiffSide.UNKNOWN, DiffReason.BOTH_MISSING)
+            else -> of(DiffSide.UNKNOWN, DiffReason.NOT_VERIFIED)
+        }
+    }
+}

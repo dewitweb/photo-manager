@@ -11,9 +11,14 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.IntentOrigin
+import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.NasDeleteIntentEntity
+import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 import io.github.dewitweb.nasbackup.core.backup.Sha256
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,7 +76,7 @@ class SnapshotTest {
         val m = snapshot.manifest
         assertEquals(Instant.parse("2026-05-01T12:34:56Z"), m.createdAt)
         assertEquals(SnapshotSchema.VERSION, m.schemaVersion)
-        assertEquals(SnapshotSchema.IDENTITY.getValue(3), m.identityHash)
+        assertEquals(SnapshotSchema.IDENTITY.getValue(SnapshotSchema.VERSION), m.identityHash)
         assertEquals(listOf(2, 1, 1), listOf(m.files, m.contentIndex, m.locks))
         assertEquals(snapshot.file.length(), m.size)
         assertEquals(snapshot.file.inputStream().use { Sha256.of(it).hex }, m.sha256)
@@ -115,7 +120,7 @@ class SnapshotTest {
     @Test
     fun `the validator rejects triggers, views, unknown tables and newer versions`() = runTest {
         val file = snapshotFile()
-        assertEquals(SnapshotInfo(3, 2, 1, 1), SnapshotValidator.validate(file))
+        assertEquals(SnapshotInfo(SnapshotSchema.VERSION, 2, 1, 1), SnapshotValidator.validate(file))
 
         for (sql in listOf(
             "CREATE TRIGGER t AFTER INSERT ON locks BEGIN DELETE FROM backup_files; END",
@@ -130,8 +135,34 @@ class SnapshotTest {
         }
 
         val newer = File(tmp.newFolder(), "n.db").also { file.copyTo(it) }
-        change(newer, "PRAGMA user_version = 4")
-        assertEquals(4, assertThrows(NewerSnapshotException::class.java) { SnapshotValidator.validate(newer) }.version)
+        change(newer, "PRAGMA user_version = 5")
+        assertEquals(5, assertThrows(NewerSnapshotException::class.java) { SnapshotValidator.validate(newer) }.version)
+    }
+
+    @Test
+    fun `regression - queued NAS deletes stay with this installation and never enter or come back from a snapshot`() = runTest {
+        fill()
+        db.nasDeletes().insertIntents(
+            listOf(
+                NasDeleteIntentEntity(
+                    "i1", "install", "a1", IntentOrigin.NAS_ONLY, "/p/a.jpg", "a".repeat(64), 3, "scope", AfterNasDelete.BACK_UP_AGAIN,
+                    "a.jpg", 1, IntentState.WAITING, createdAt = 1, updatedAt = 1,
+                ),
+            ),
+        )
+        val file = creator().create(ORIGIN).file
+        openReadOnly(file).use { copy ->
+            copy.rawQuery("SELECT COUNT(*) FROM nas_delete_intents", null).use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+        }
+        assertEquals(1, db.nasDeletes().observeIntents("install").first().size)
+
+        change(
+            file,
+            "INSERT INTO nas_delete_intents (id, install_id, approval_id, origin, nas_path, sha256, size, scope, after_nas, name, " +
+                "captured_at, state, created_at, updated_at) VALUES ('x', 'i', 'a', 'NAS_ONLY', '/p/a.jpg', 's', 1, '', " +
+                "'BACK_UP_AGAIN', 'a.jpg', 1, 'WAITING', 1, 1)",
+        )
+        assertThrows(InvalidSnapshotException::class.java) { SnapshotValidator.validate(file) }
     }
 
     @Test

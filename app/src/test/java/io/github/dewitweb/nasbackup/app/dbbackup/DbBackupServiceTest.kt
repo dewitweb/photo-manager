@@ -559,7 +559,7 @@ class DbBackupServiceTest {
         // An orphan database (no manifest yet), a manifest without database, a newer and a damaged manifest.
         nas.put("$dir/photomanager-20260102T000000Z-0000000a.db", ByteArray(4096))
         nas.put("$dir/photomanager-20260103T000000Z-0000000b.json", good.manifest!!.copy(createdAt = Instant.parse("2026-01-03T00:00:00Z")).toJson().toByteArray())
-        nas.put("$dir/photomanager-20260104T000000Z-0000000c.json", good.manifest.copy(createdAt = Instant.parse("2026-01-04T00:00:00Z"), schemaVersion = 4).toJson().toByteArray())
+        nas.put("$dir/photomanager-20260104T000000Z-0000000c.json", good.manifest.copy(createdAt = Instant.parse("2026-01-04T00:00:00Z"), schemaVersion = 5).toJson().toByteArray())
         nas.put("$dir/photomanager-20260104T000000Z-0000000c.db", ByteArray(good.manifest.size.toInt()))
         nas.put("$dir/photomanager-20260105T000000Z-0000000d.json", "{".toByteArray())
 

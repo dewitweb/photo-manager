@@ -7,6 +7,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 
 /**
  * EXCLUDED: the file stays on the phone, but the user chose not to back it up again after deleting its NAS copy.
@@ -78,3 +79,69 @@ enum class LockScope { PHONE, NAS }
 /** A photo/video the user locked against deleting from the gallery. */
 @Entity(tableName = "locks", primaryKeys = ["scope", "id"])
 data class LockEntity(val scope: LockScope, val id: String)
+
+/**
+ * Where a queued NAS delete is; see [io.github.dewitweb.nasbackup.app.delete.NasDeleteQueue]. Only a durably committed
+ * SENT lets the one remove go out, and after SENT nothing is sent again. DONE needs the NAS's acknowledgement.
+ */
+enum class IntentState {
+    ARMED, WAITING, CLAIMED, SENT, BLOCKED, NEEDS_REVIEW, DONE, CANCELLED, KEPT, ABSENT_NO_REMOVE, CLOSED;
+
+    val terminal: Boolean get() = this == DONE || this == CANCELLED || this == KEPT || this == ABSENT_NO_REMOVE || this == CLOSED
+}
+
+/** Why a queued NAS delete waits, stopped or needs the user. */
+enum class IntentNote {
+    DECLINED, PHONE_NOT_TRASHED, PHONE_RESTORED, ARM_STALE, ABSENT_NO_REMOVE, HASH_CHANGED, NAS_CHANGED, SCOPE_CHANGED,
+    REF_CHANGED, SHARED, LOCKED, RESTORE_QUEUED, ALREADY_QUEUED, NOT_CONFIGURED, NEEDS_USER, SENT_UNKNOWN, ACK_UNRECORDED,
+    USER_CANCELLED, NOT_DURABLE,
+}
+
+/** How the user asked for a queued NAS delete: with the phone files (BOTH), or as the last copy of files already gone. */
+enum class IntentOrigin { PHONE_AND_NAS, NAS_ONLY }
+
+/**
+ * One NAS file the user chose to delete when the NAS can be reached. [sha256] and [size] are those of its original
+ * backup; the NAS file must still have that content. [scope] is the NAS it was meant for (no secrets). Only this
+ * installation ([installId]) runs it; database backups never carry it.
+ */
+@Entity(tableName = "nas_delete_intents", indices = [Index("approval_id"), Index("nas_path")])
+data class NasDeleteIntentEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "install_id") val installId: String,
+    @ColumnInfo(name = "approval_id") val approvalId: String,
+    val origin: IntentOrigin,
+    @ColumnInfo(name = "nas_path") val nasPath: String,
+    val sha256: String,
+    val size: Long,
+    val scope: String,
+    @ColumnInfo(name = "after_nas") val afterNas: AfterNasDelete,
+    val name: String,
+    @ColumnInfo(name = "captured_at") val capturedAt: Long,
+    val state: IntentState,
+    val note: IntentNote? = null,
+    /** The worker run that claimed it: `<process id>:<run id>`. */
+    val owner: String? = null,
+    @ColumnInfo(name = "sent_at") val sentAt: Long? = null,
+    /** Size and time of the NAS file as the user saw it, when known. */
+    @ColumnInfo(name = "pin_size") val pinSize: Long? = null,
+    @ColumnInfo(name = "pin_modified_at") val pinModifiedAt: Long? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+/**
+ * A phone file chosen with a queued NAS delete; [requestId] is the Android trash request that asked for it. [provenAt]
+ * is set once MediaStore showed this item in the trash with its content after Android's OK (or, for a NAS-only delete,
+ * when the user chose it as already gone).
+ */
+@Entity(tableName = "nas_delete_members", primaryKeys = ["intent_id", "phone_key"], indices = [Index("request_id")])
+data class NasDeleteMemberEntity(
+    @ColumnInfo(name = "intent_id") val intentId: String,
+    @ColumnInfo(name = "phone_key") val phoneKey: String,
+    @ColumnInfo(name = "request_id") val requestId: String,
+    val uri: String,
+    @ColumnInfo(name = "phone_size") val phoneSize: Long,
+    @ColumnInfo(name = "phone_modified_at") val phoneModifiedAt: Long,
+    @ColumnInfo(name = "proven_at") val provenAt: Long? = null,
+)

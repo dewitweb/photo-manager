@@ -15,13 +15,14 @@ import java.time.temporal.ChronoUnit
 
 /** The database layouts this app can read: per Room version its identity, tables, columns and indexes (see `app/schemas`). */
 object SnapshotSchema {
-    const val VERSION = 3
+    const val VERSION = 4
     const val MAX_DB_BYTES = 256L * 1024 * 1024
 
     val IDENTITY = mapOf(
         1 to "0f4958cd1c39a7d4f4513f370e65ba10",
         2 to "7dd0d5189ab73b681998d2f31604f73c",
         3 to "efa660749475ef24b1f0fbfa7df85b3b",
+        4 to "dad28d9f3b1c2154955daa106138475a",
     )
 
     private val FILES = setOf(
@@ -29,11 +30,20 @@ object SnapshotSchema {
         "remote_path", "attempts", "last_error", "backed_up_at",
     )
     private val INDEX = setOf("sha256", "remote_path", "size")
+    private val INTENTS = setOf(
+        "id", "install_id", "approval_id", "origin", "nas_path", "sha256", "size", "scope", "after_nas", "name", "captured_at",
+        "state", "note", "owner", "sent_at", "pin_size", "pin_modified_at", "created_at", "updated_at",
+    )
+    private val MEMBERS = setOf("intent_id", "phone_key", "request_id", "uri", "phone_size", "phone_modified_at", "proven_at")
 
     fun tables(version: Int): Map<String, Set<String>> = buildMap {
         put("backup_files", FILES)
         put("content_index", if (version >= 3) INDEX + "captured_at" else INDEX)
         if (version >= 2) put("locks", setOf("scope", "id"))
+        if (version >= 4) {
+            put("nas_delete_intents", INTENTS)
+            put("nas_delete_members", MEMBERS)
+        }
         put("room_master_table", setOf("id", "identity_hash"))
     }
 
@@ -43,6 +53,11 @@ object SnapshotSchema {
         if (version >= 3) {
             add("index_backup_files_remote_path")
             add("index_content_index_remote_path")
+        }
+        if (version >= 4) {
+            add("index_nas_delete_intents_approval_id")
+            add("index_nas_delete_intents_nas_path")
+            add("index_nas_delete_members_request_id")
         }
         tables(version).keys.filter { it != "room_master_table" }.forEach { add("sqlite_autoindex_${it}_1") }
     }
@@ -75,6 +90,10 @@ object SnapshotValidator {
             if (stored != identity) throw InvalidSnapshotException("Unknown database identity")
             val integrity = db.rawQuery("PRAGMA integrity_check", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
             if (integrity != listOf("ok")) throw InvalidSnapshotException("Damaged database backup")
+            // Queued NAS deletes belong to the installation that made them; a backup holding any is never taken over.
+            if (version >= 4 && (count(db, "nas_delete_intents") != 0 || count(db, "nas_delete_members") != 0)) {
+                throw InvalidSnapshotException("Database backup holds queued NAS deletes")
+            }
             SnapshotInfo(
                 version,
                 count(db, "backup_files"),
@@ -179,6 +198,9 @@ class SnapshotCreator(
                     "WHEN uri LIKE 'content://media/%' AND uri NOT LIKE 'content://media/external/%' THEN '${ImportedStorage.REMOVABLE}' " +
                     "ELSE '' END",
             )
+            // Queued NAS deletes belong to this installation only.
+            db.execSQL("DELETE FROM nas_delete_members")
+            db.execSQL("DELETE FROM nas_delete_intents")
             // Rewrites the file so the cleared values are not left in free pages.
             db.execSQL("VACUUM")
         }

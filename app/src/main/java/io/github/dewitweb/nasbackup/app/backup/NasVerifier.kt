@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.backup
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
@@ -42,21 +43,27 @@ class NasVerifier(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val nasLock: Mutex = Mutex(),
 ) {
-    suspend fun verify(settings: NasSettings): VerifyResult = withContext(io) {
+    suspend fun verify(settings: NasSettings): VerifyResult = verifyWithFacts(settings).first
+
+    /**
+     * Like [verify], with what the check found per row ([NasFact]): only rows whose base folder answered, with the status
+     * they have right after this check. No facts when the NAS was not checked.
+     */
+    suspend fun verifyWithFacts(settings: NasSettings): Pair<VerifyResult, List<NasFact>> = withContext(io) {
         try {
             nasLock.withLock { check(settings) }
         } catch (_: AuthenticationFailedException) {
-            VerifyResult.NeedsUser
+            VerifyResult.NeedsUser to emptyList()
         } catch (_: UnknownHostKeyException) {
-            VerifyResult.NeedsUser
+            VerifyResult.NeedsUser to emptyList()
         } catch (_: HostKeyMismatchException) {
-            VerifyResult.NeedsUser
+            VerifyResult.NeedsUser to emptyList()
         } catch (_: IOException) {
-            VerifyResult.Unreachable
+            VerifyResult.Unreachable to emptyList()
         }
     }
 
-    private suspend fun check(settings: NasSettings): VerifyResult {
+    private suspend fun check(settings: NasSettings): Pair<VerifyResult, List<NasFact>> {
         val rows = dao.checkable()
         val roots = listOf(settings.photoBaseDir, settings.folderBaseDir).filter { it.isNotBlank() }.map(RemotePaths::normalizeBaseDir).distinct()
         val (present, absent) = connector(settings.sftpConfigs())().use { remote ->
@@ -72,13 +79,15 @@ class NasVerifier(
             }
             checked - missing.toSet() to missing
         }
+        val facts = ArrayList<NasFact>()
         for (row in absent) {
             val to = when (row.status) {
                 BackupStatus.DONE -> BackupStatus.NAS_GONE
                 BackupStatus.PHONE_GONE -> BackupStatus.BOTH_GONE
                 else -> null
             }
-            if (to != null) dao.transition(row.key, row.status, to, row.remotePath!!)
+            val now = if (to == null) row.status else to.takeIf { dao.transition(row.key, row.status, it, row.remotePath!!) == 1 }
+            if (now != null) facts += NasFact(row.key, row.remotePath!!, row.sha256, now, present = false)
         }
         for (row in present) {
             val to = when (row.status) {
@@ -86,8 +95,9 @@ class NasVerifier(
                 BackupStatus.BOTH_GONE -> BackupStatus.PHONE_GONE
                 else -> null
             }
-            if (to != null) dao.transition(row.key, row.status, to, row.remotePath!!)
+            val now = if (to == null) row.status else to.takeIf { dao.transition(row.key, row.status, it, row.remotePath!!) == 1 }
+            if (now != null) facts += NasFact(row.key, row.remotePath!!, row.sha256, now, present = true)
         }
-        return VerifyResult.Checked(present.size + absent.size, absent.size)
+        return VerifyResult.Checked(present.size + absent.size, absent.size) to facts
     }
 }
