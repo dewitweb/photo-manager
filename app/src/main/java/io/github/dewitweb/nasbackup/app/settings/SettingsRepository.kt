@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +55,13 @@ class SettingsRepository(
         store.edit { it[MANAGE_MEDIA_DECLINED] = declined }
     }
 
+    /** Finish time (epoch millis) of the restore result the user dismissed; [Long.MIN_VALUE] when none. */
+    val restoreResultDismissedAt: Flow<Long> = store.data.map { it[RESTORE_RESULT_DISMISSED_AT] ?: Long.MIN_VALUE }
+
+    suspend fun setRestoreResultDismissedAt(finishedAt: Long) {
+        store.edit { it[RESTORE_RESULT_DISMISSED_AT] = finishedAt }
+    }
+
     private fun toSettings(p: Preferences): NasSettings {
         val defaults = NasSettings()
         return NasSettings(
@@ -95,5 +103,6 @@ class SettingsRepository(
         val PHONE_SWIPE_DELETE = stringPreferencesKey("phone_swipe_delete")
         val FOLDERS = stringPreferencesKey("folders")
         val MANAGE_MEDIA_DECLINED = booleanPreferencesKey("manage_media_declined")
+        val RESTORE_RESULT_DISMISSED_AT = longPreferencesKey("restore_result_dismissed_at")
     }
 }

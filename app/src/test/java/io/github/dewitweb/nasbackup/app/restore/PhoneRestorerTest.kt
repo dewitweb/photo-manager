@@ -173,12 +173,32 @@ class PhoneRestorerTest {
     fun `skips a file whose backed-up original is still on the phone, but not when that original is gone`() = runTest {
         nas.put(path, data)
         backedUp[path] = listOf("content://media/1")
-        phone.existingUris += "content://media/1"
+        phone.existingUris["content://media/1"] = data.size.toLong()
         assertEquals(RestoreOutcome.ALREADY_ON_PHONE, restore())
         assertTrue(phone.files.isEmpty())
 
+        // The saved URI now points to other media (e.g. after the media database was rebuilt).
+        phone.existingUris["content://media/1"] = 5
+        assertEquals(RestoreOutcome.RESTORED, restore())
+        phone.files.clear()
+
         phone.existingUris.clear()
         assertEquals(RestoreOutcome.RESTORED, restore())
+    }
+
+    @Test
+    fun `regression - a phone that cannot be asked fails the file instead of restoring or skipping it`() = runTest {
+        nas.put(path, data)
+        backedUp[path] = listOf("content://media/1")
+        val failing = object : PhoneMediaStore by phone {
+            override fun exists(uri: String, size: Long): Boolean = throw java.io.IOException("provider unavailable")
+        }
+        try {
+            nas.connect().use { recordingRestorer(failing).restore(it, path) }
+            fail("expected the failed query to fail the restore")
+        } catch (_: java.io.IOException) {
+        }
+        assertTrue(phone.files.isEmpty() && phone.pendingItems.isEmpty())
     }
 
     @Test

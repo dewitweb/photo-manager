@@ -12,13 +12,19 @@ import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -80,7 +86,10 @@ data class PhoneGalleryState(
     }
 }
 
-/** Local photos/videos newest first, grouped by month, each with its live backup status. */
+/**
+ * Local photos/videos newest first, grouped by month, each with its live backup status.
+ * Scans run one at a time; while the gallery is shown it scans again after the media on the phone changed.
+ */
 class PhoneGalleryViewModel(
     private val scan: suspend () -> List<ScannedFile>,
     statuses: Flow<List<KeyStatus>>,
@@ -95,6 +104,8 @@ class PhoneGalleryViewModel(
     hidden: Flow<Set<String>> = flowOf(emptySet()),
     /** Keys moved to the Android trash; they stay out until the next scan no longer finds them. */
     trashed: Flow<Set<String>> = emptyFlow(),
+    /** Emits when the phone's media changed, e.g. after a restore; only collected while the gallery is shown. */
+    private val changes: Flow<Unit> = emptyFlow(),
 ) : ViewModel() {
     private val scanned = MutableStateFlow<Scan?>(null)
     private val removed = MutableStateFlow(emptySet<String>())
@@ -104,6 +115,7 @@ class PhoneGalleryViewModel(
     private val openFolder = MutableStateFlow<String?>(null)
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
     private val selection = MutableStateFlow(Selection())
+    private val scanRequests = Channel<Unit>(Channel.CONFLATED)
 
     val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { scanned, keyStatuses, locked, (folders, descending), open ->
         when (scanned) {
@@ -121,6 +133,8 @@ class PhoneGalleryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
     init {
+        // A request during a scan queues one more scan, so an older scan never replaces a newer result.
+        viewModelScope.launch { for (request in scanRequests) scanNow() }
         refresh()
         viewModelScope.launch {
             trashed.collect { keys ->
@@ -128,17 +142,32 @@ class PhoneGalleryViewModel(
                 refresh()
             }
         }
+        viewModelScope.launch { watchChanges() }
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            val trashedBefore = removed.value
-            scanned.value = try {
-                Scan.Files(scan())
-            } catch (_: SecurityException) {
-                Scan.NoPermission
-            }
-            removed.update { it - trashedBefore }
+        scanRequests.trySend(Unit)
+    }
+
+    private suspend fun scanNow() {
+        val trashedBefore = removed.value
+        scanned.value = try {
+            Scan.Files(scan())
+        } catch (_: SecurityException) {
+            Scan.NoPermission
+        }
+        removed.update { it - trashedBefore }
+    }
+
+    /** While the state is collected: scans when [changes] settle, and once when shown again, as changes were not watched. */
+    @OptIn(FlowPreview::class)
+    private suspend fun watchChanges() {
+        var shownBefore = false
+        scanned.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { shown ->
+            if (!shown) return@collectLatest
+            if (shownBefore) refresh()
+            shownBefore = true
+            changes.debounce(CHANGE_DEBOUNCE_MS).collect { refresh() }
         }
     }
 
@@ -205,5 +234,6 @@ class PhoneGalleryViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
+        const val CHANGE_DEBOUNCE_MS = 500L
     }
 }

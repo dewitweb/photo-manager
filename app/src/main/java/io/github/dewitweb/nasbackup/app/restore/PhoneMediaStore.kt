@@ -9,12 +9,15 @@ import io.github.dewitweb.nasbackup.core.restore.RestoreTarget
 
 /** The phone's media library as far as restoring needs it; behind an interface so restoring is testable on the JVM. */
 interface PhoneMediaStore {
-    /** True when the media item at [uri] still exists on the phone. */
-    fun exists(uri: String): Boolean
+    /**
+     * True when the media item at [uri] is still on the phone with [size] bytes and is not pending or in the trash.
+     * Throws when the phone cannot be asked (never reports a failed query as absent).
+     */
+    fun exists(uri: String, size: Long): Boolean
 
     /**
      * True when [folder] (RELATIVE_PATH, ending with `/`) already holds a finished file of [size] bytes named [name]
-     * or named as MediaStore renames it on a name clash ([MediaStoreNames.isSameOrRenamed]).
+     * or named as MediaStore renames it on a name clash ([MediaStoreNames.isSameOrRenamed]). Throws when the phone cannot be asked.
      */
     fun hasFile(folder: String, name: String, size: Long): Boolean
 

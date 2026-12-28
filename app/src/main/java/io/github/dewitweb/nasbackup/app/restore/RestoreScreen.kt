@@ -60,6 +60,7 @@ fun RestoreScreen(
     onClear: () -> Unit,
     onStart: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissFinished: () -> Unit = {},
 ) {
     BackHandler(enabled = browse.canGoUp, onBack = onUp)
     Column(modifier.fillMaxSize()) {
@@ -82,6 +83,14 @@ fun RestoreScreen(
                 progress = { if (p.total == 0) 0f else p.done.toFloat() / p.total },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
+        }
+        if (state.running == null) {
+            state.finished?.let { summary ->
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp).testTag("restoreFinished"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(summary.text, Modifier.weight(1f))
+                    TextButton(onClick = onDismissFinished) { Text(stringResource(R.string.restore_finished_dismiss)) }
+                }
+            }
         }
         Box(Modifier.weight(1f)) {
             when {

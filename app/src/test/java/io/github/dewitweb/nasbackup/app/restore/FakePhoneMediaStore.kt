@@ -18,7 +18,8 @@ import java.io.OutputStream
 class FakePhoneMediaStore : PhoneMediaStore {
     val files = mutableMapOf<String, ByteArray>()
     val pendingItems = mutableMapOf<String, ByteArray>()
-    val existingUris = mutableSetOf<String>()
+    /** Size of each existing backed-up original, by URI. */
+    val existingUris = mutableMapOf<String, Long>()
     val ids = mutableMapOf<String, Long>()
     val datesTaken = mutableMapOf<Long, Long>()
     private val pendingIds = mutableMapOf<String, Long>()
@@ -36,7 +37,7 @@ class FakePhoneMediaStore : PhoneMediaStore {
     /** When set, writing a pending item fails once it holds this many bytes. */
     var failWriteAt: Int? = null
 
-    override fun exists(uri: String) = uri in existingUris
+    override fun exists(uri: String, size: Long) = existingUris[uri] == size
 
     override fun hasFile(folder: String, name: String, size: Long) = files.any { (key, data) ->
         key.substringBeforeLast('/') + "/" == folder && MediaStoreNames.isSameOrRenamed(key.substringAfterLast('/'), name) &&

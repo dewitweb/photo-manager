@@ -11,6 +11,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -35,6 +36,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * Restores one list of NAS files ([RestoreQueue]) to the phone as a foreground (data sync) job.
  * Restores are chained one after another, so a restore never ends as failed (that would cancel the ones behind it):
  * problems are reported in its notification instead. Only an unreachable NAS is retried.
+ * The summary is also its output ([lastSummary]), so the app shows it when notifications are off.
  */
 class RestoreWorker(context: Context, params: WorkerParameters, private val deps: Dependencies) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) : this(context, params, ContainerDependencies(context))
@@ -65,8 +67,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         val settings = deps.settings()
         if (!settings.canConnect || settings.photoBaseDir.isBlank()) {
             queue.remove(id)
-            notifyFinished(applicationContext.getString(R.string.attention_not_configured))
-            return@withContext Result.success()
+            return@withContext finished(applicationContext.getString(R.string.attention_not_configured))
         }
         try {
             deps.startForeground(this@RestoreWorker, foregroundInfo(0, paths.size, null))
@@ -97,11 +98,11 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         val result = toResult(report, runAttemptCount)
         if (result is Result.Retry) {
             queue.replace(id, report.notProcessed)
+            result
         } else {
             queue.remove(id)
-            notifyFinished(summaryText(applicationContext, report))
+            finished(summaryText(applicationContext, report))
         }
-        result
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0, null)
@@ -114,8 +115,11 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
 
-    private fun notifyFinished(text: String) =
+    /** Reports [text] in a notification and as the output, which stays small (a short text and a time). */
+    private fun finished(text: String): Result {
         notify(BackupNotifications.ID_RESTORE_DONE, BackupNotifications.restoreFinished(applicationContext, text))
+        return Result.success(workDataOf(KEY_SUMMARY to text, KEY_FINISHED_AT to System.currentTimeMillis()))
+    }
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun notify(id: Int, notification: android.app.Notification) {
@@ -128,6 +132,9 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         const val KEY_REQUEST = "request"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
+        // Output keys; WorkManager merges them into the input of the restore chained behind, so never KEY_REQUEST.
+        const val KEY_SUMMARY = "summary"
+        const val KEY_FINISHED_AT = "finishedAt"
         const val UNIQUE_WORK = "restore"
         private const val PROGRESS_INTERVAL_MS = 1_000L
         private const val REQUEST_TAG_PREFIX = "restore-request:"
@@ -173,6 +180,15 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             val stop = report.stoppedBy ?: return Result.success()
             return if (!needsUser(stop) && attempt + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
+
+        /** The summary of the restore that finished last among [infos], or null when none has one. */
+        fun lastSummary(infos: List<WorkInfo>): RestoreSummary? = infos
+            .filter { it.state == WorkInfo.State.SUCCEEDED }
+            .mapNotNull { info ->
+                val text = info.outputData.getString(KEY_SUMMARY) ?: return@mapNotNull null
+                RestoreSummary(text, info.outputData.getLong(KEY_FINISHED_AT, 0))
+            }
+            .maxByOrNull { it.finishedAt }
 
         fun summaryText(context: Context, report: RestoreReport): String {
             val counts = context.getString(

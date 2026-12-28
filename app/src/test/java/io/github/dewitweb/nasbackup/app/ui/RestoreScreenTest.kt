@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryState
 import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.restore.RestoreState
+import io.github.dewitweb.nasbackup.app.restore.RestoreSummary
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
@@ -59,5 +60,22 @@ class RestoreScreenTest {
         compose.onNodeWithTag("restoreStart").performClick()
         compose.onNodeWithTag("restoreUp").performClick()
         assertEquals(listOf("folder:/p/Camera/2026", "toggle:a.jpg", "all:/p/Camera", "start", "up"), events)
+    }
+
+    @Test
+    fun shows_the_result_of_the_last_restore_and_dismisses_it() {
+        compose.setContent {
+            RestoreScreen(
+                browse = NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), emptyList())),
+                state = RestoreState(finished = RestoreSummary("Teruggezet: 0. Stond al op de telefoon: 3. Mislukt: 0.", 1)),
+                onOpenFolder = {}, onUp = {}, onRetry = {}, onOpenSettings = {}, onToggle = {}, onSelectFolder = {},
+                onClear = {}, onStart = {},
+                onDismissFinished = { events += "dismiss" },
+            )
+        }
+
+        compose.onNodeWithText("Teruggezet: 0. Stond al op de telefoon: 3. Mislukt: 0.").assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        assertEquals(listOf("dismiss"), events)
     }
 }

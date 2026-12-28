@@ -55,6 +55,7 @@ import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.FolderScanner
+import io.github.dewitweb.nasbackup.app.source.MediaStoreChanges
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.SafDocNode
 import io.github.dewitweb.nasbackup.app.share.NasShareDownloader
@@ -174,6 +175,7 @@ class AppContainer(private val context: Context) {
 
     fun phoneGalleryViewModel() = PhoneGalleryViewModel(
         scan = { withContext(Dispatchers.IO) { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) } },
+        changes = MediaStoreChanges.of(context.contentResolver),
         statuses = database.files().statuses(MediaStoreScanner.SOURCE),
         locks = database.locks().locked(LockScope.PHONE),
         setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
@@ -223,15 +225,19 @@ class AppContainer(private val context: Context) {
 
     fun restoreViewModel(): RestoreViewModel {
         val workManager = WorkManager.getInstance(context)
+        val restores = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG)
         return RestoreViewModel(
             walk = { walker -> nasSessions.use { walker.next(it, minMedia = 500) } },
             startRestore = { paths -> withContext(Dispatchers.IO) { RestoreWorker.start(workManager, restoreQueue, paths) } },
             resumeKept = { withContext(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(workManager, restoreQueue) } } },
-            running = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG).map { infos ->
+            running = restores.map { infos ->
                 infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->
                     RestoreProgress(p.getInt(RestoreWorker.KEY_DONE, 0), p.getInt(RestoreWorker.KEY_TOTAL, 0))
                 }
             },
+            finished = restores.map(RestoreWorker::lastSummary).distinctUntilChanged(),
+            dismissedAt = settings.restoreResultDismissedAt,
+            setDismissedAt = settings::setRestoreResultDismissedAt,
         )
     }
 

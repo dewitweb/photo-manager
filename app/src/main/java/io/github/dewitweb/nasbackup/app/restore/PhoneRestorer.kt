@@ -105,7 +105,7 @@ class PhoneRestorer(
         )
     }
 
-    /** The backed-up original still exists, or the target folder already has a file with this name and size. */
+    /** The backed-up original still exists with this size, or the target folder already has a file with this name and size. */
     private suspend fun isOnPhone(path: String, folder: String, name: String, size: Long): Boolean =
-        backedUpUris(path).any(phone::exists) || phone.hasFile(folder, name, size)
+        backedUpUris(path).any { phone.exists(it, size) } || phone.hasFile(folder, name, size)
 }

@@ -26,6 +26,10 @@ class RestoreViewModelTest {
     private var failure: Exception? = null
     private val started = mutableListOf<List<String>>()
     private val running = MutableStateFlow<RestoreProgress?>(null)
+    private val finished = MutableStateFlow<RestoreSummary?>(null)
+
+    /** Stands in for the saved dismissal, shared by view models as after an app restart. */
+    private val savedDismissedAt = MutableStateFlow(Long.MIN_VALUE)
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -37,6 +41,9 @@ class RestoreViewModelTest {
         walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
         startRestore = { started += it },
         running = running,
+        finished = finished,
+        dismissedAt = savedDismissedAt,
+        setDismissedAt = { savedDismissedAt.value = it },
     )
 
     @Test
@@ -96,5 +103,22 @@ class RestoreViewModelTest {
         assertEquals(RestoreProgress(1, 2), vm.state.value.running)
         vm.dismissStarted()
         assertNull(vm.state.value.started)
+    }
+
+    @Test
+    fun `regression - a dismissed restore result stays hidden after a restart, and a later one shows again`() = runTest {
+        val vm = vm()
+        finished.value = RestoreSummary("Teruggezet: 0. Stond al op de telefoon: 2. Mislukt: 0.", 10)
+        assertEquals(10L, vm.state.value.finished?.finishedAt)
+
+        vm.dismissFinished()
+        assertNull(vm.state.value.finished)
+        assertEquals(10L, savedDismissedAt.value)
+
+        val restarted = vm()
+        assertNull(restarted.state.value.finished)
+
+        finished.value = RestoreSummary("Teruggezet: 1. Stond al op de telefoon: 0. Mislukt: 0.", 20)
+        assertEquals(20L, restarted.state.value.finished?.finishedAt)
     }
 }

@@ -21,8 +21,22 @@ import java.io.OutputStream
 
 /** [PhoneMediaStore] on Android's MediaStore. Blocking; run on an I/O thread. */
 class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMediaStore {
-    override fun exists(uri: String): Boolean =
-        resolver.query(uri.toUri(), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+    // A query on one item's URI also returns it while it is pending or in the trash, so both are excluded explicitly
+    // (IS_PENDING and IS_TRASHED exist from API 29 and 30; minSdk is 30).
+    override fun exists(uri: String, size: Long): Boolean {
+        val args = Bundle().apply {
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.MediaColumns.SIZE} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND " +
+                    "${MediaStore.MediaColumns.IS_TRASHED} = 0",
+            )
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(size.toString()))
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_EXCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
+        }
+        return resolver.query(uri.toUri(), arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { it.moveToFirst() }
+            ?: throw IOException("Cannot check $uri on the phone")
+    }
 
     override fun hasFile(folder: String, name: String, size: Long): Boolean {
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.SIZE} = ?"
@@ -31,7 +45,7 @@ class AndroidPhoneMediaStore(private val resolver: ContentResolver) : PhoneMedia
                 var found = false
                 while (!found && c.moveToNext()) found = c.getString(0)?.let { MediaStoreNames.isSameOrRenamed(it, name) } == true
                 found
-            } ?: false
+            } ?: throw IOException("Cannot check $folder$name on the phone")
     }
 
     override fun pending(folder: String, name: String, kind: MediaKind): PendingMedia {

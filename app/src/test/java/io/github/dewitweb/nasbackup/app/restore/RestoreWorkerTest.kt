@@ -117,6 +117,13 @@ class RestoreWorkerTest {
         assertEquals(WorkInfo.State.SUCCEEDED, run(second).state)
         assertArrayEquals(byteArrayOf(4, 5, 6), phone.files["DCIM/Camera/b.jpg"])
         assertTrue(queue.ids().isEmpty())
+
+        // The outcome is visible in the app too, also when notifications are off.
+        fun summary(id: UUID) = workManager.getWorkInfoById(id).get()!!.outputData.getString(RestoreWorker.KEY_SUMMARY).orEmpty()
+        assertTrue(summary(first), summary(first).contains("Kan niet inloggen"))
+        assertTrue(summary(second), summary(second).contains("Teruggezet: 1"))
+        val last = RestoreWorker.lastSummary(workManager.getWorkInfosByTag(RestoreWorker.TAG).get())
+        assertTrue(last?.text in listOf(summary(first), summary(second)))
     }
 
     @Test

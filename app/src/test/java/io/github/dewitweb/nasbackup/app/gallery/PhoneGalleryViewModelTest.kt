@@ -7,11 +7,14 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.KeyStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -41,8 +44,29 @@ class PhoneGalleryViewModelTest {
 
     private val locks = MutableStateFlow(listOf<String>())
 
+    private var scans = 0
+    private var scansRunning = 0
+    private var maxScansRunning = 0
+
+    /** When set, the next scan waits for it after reading the files. */
+    private var pauseNextScan: CompletableDeferred<Unit>? = null
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private suspend fun scan(): List<ScannedFile> {
+        if (!permission) throw SecurityException("denied")
+        val found = files
+        scans++
+        maxScansRunning = maxOf(maxScansRunning, ++scansRunning)
+        try {
+            pauseNextScan?.also { pauseNextScan = null }?.await()
+        } finally {
+            scansRunning--
+        }
+        return found
+    }
+
     private fun vm() = PhoneGalleryViewModel(
-        scan = { if (!permission) throw SecurityException("denied") else files },
+        scan = ::scan,
         statuses = statuses,
         zone = ZoneId.of("Europe/Amsterdam"),
         locks = locks,
@@ -53,6 +77,7 @@ class PhoneGalleryViewModelTest {
         setFolderSortDescending = { folderSortDesc.value = it },
         hidden = hidden,
         trashed = trashed,
+        changes = changes,
     )
 
     private val hidden = MutableStateFlow(setOf<String>())
@@ -174,6 +199,46 @@ class PhoneGalleryViewModelTest {
         files = files.drop(1)
         trashed.emit(setOf("media:1"))
         assertEquals(listOf("media:2"), vm.state.value.items.map { it.key })
+    }
+
+    @Test
+    fun `regression - a refresh during a slow scan scans again afterwards, so the older result never replaces the newer one`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        vm.refresh()
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "restored.jpg", "2026-11-04T10:00:00Z"))
+        vm.refresh()
+        slow.complete(Unit)
+
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+        assertEquals(1, maxScansRunning)
+    }
+
+    @Test
+    fun `regression - changed phone media is scanned again while shown, and once when the gallery is shown again`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        val shown = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        files = files + file(2, "restored.jpg", "2026-11-04T10:00:00Z")
+        changes.emit(Unit)
+        advanceTimeBy(1_000)
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+
+        shown.cancel()
+        advanceTimeBy(10_000)
+        val scansWhileHidden = scans
+        files = files + file(3, "later.jpg", "2026-11-05T10:00:00Z")
+        changes.emit(Unit)
+        advanceTimeBy(1_000)
+        assertEquals(scansWhileHidden, scans)
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertEquals(listOf("media:3", "media:2", "media:1"), vm.state.value.items.map { it.key })
     }
 
     @Test

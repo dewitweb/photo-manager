@@ -98,6 +98,14 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `regression - the dismissed restore result is remembered across restarts`() = scope.runTest {
+        assertEquals(Long.MIN_VALUE, repo().restoreResultDismissedAt.first())
+        repo().setRestoreResultDismissedAt(42)
+        repo().save(settings)
+        assertEquals(42L, repo().restoreResultDismissedAt.first())
+    }
+
+    @Test
     fun `update changes only the given fields and clearing the host key removes it`() = scope.runTest {
         val repo = repo()
         repo.save(settings)

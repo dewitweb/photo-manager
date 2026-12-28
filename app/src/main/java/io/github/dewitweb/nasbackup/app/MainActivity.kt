@@ -252,6 +252,7 @@ class MainActivity : ComponentActivity() {
                         onClear = restoreVm::clear,
                         onStart = restoreVm::start,
                         modifier = modifier,
+                        onDismissFinished = restoreVm::dismissFinished,
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
