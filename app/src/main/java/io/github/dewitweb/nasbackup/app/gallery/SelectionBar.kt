@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -43,7 +43,7 @@ fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit, onRestor
         TextButton(onClick = onCancel, modifier = Modifier.testTag("selectionCancel")) { Text(stringResource(R.string.cancel)) }
         if (onRestore != null) {
             IconButton(onClick = onRestore, enabled = count > 0 && restoreEnabled, modifier = Modifier.testTag("selectionRestore")) {
-                Icon(Icons.Default.CloudDownload, stringResource(R.string.gallery_restore))
+                Icon(Icons.Default.InstallMobile, stringResource(R.string.gallery_restore))
             }
         }
         Button(onClick = onShare, enabled = count > 0, modifier = Modifier.testTag("selectionShare")) {
