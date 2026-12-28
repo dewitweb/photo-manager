@@ -26,6 +26,9 @@ class FakeNas {
     /** Folders that cannot be listed (e.g. no read permission for the backup account). */
     val unreadable = mutableSetOf<String>()
 
+    /** Paths whose [RemoteFs.stat] fails (e.g. access denied). */
+    val statErrors = mutableSetOf<String>()
+
     /** When > 0, the next connection attempts fail. */
     var failConnects = 0
 
@@ -65,6 +68,11 @@ class FakeNas {
 
         override fun stat(path: String): RemoteEntry? {
             check()
+            if (path in statErrors) throw RemoteFsException("permission denied: $path")
+            return entry(path)
+        }
+
+        private fun entry(path: String): RemoteEntry? {
             files[path]?.let { return RemoteEntry(path, path.substringAfterLast('/'), it.size.toLong(), false, Instant.EPOCH) }
             if (path in dirs) return RemoteEntry(path, path.substringAfterLast('/'), 0, true, Instant.EPOCH)
             return null
@@ -75,7 +83,7 @@ class FakeNas {
             if (path in unreadable) throw RemoteFsException("permission denied: $path")
             val prefix = path.trimEnd('/') + "/"
             val children = (files.keys + dirs).filter { it.startsWith(prefix) && it != prefix && !it.removePrefix(prefix).contains('/') }
-            return children.mapNotNull { stat(it) }
+            return children.mapNotNull { entry(it) }
         }
 
         override fun mkdirs(path: String) {
