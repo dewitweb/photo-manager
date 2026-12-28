@@ -56,7 +56,9 @@
     <string name="delete_nas_in_use">Not deleted from the NAS. This photo is being deleted from the phone now and that needs the NAS copy.</string>
     <string name="delete_nas_busy">Not deleted from the NAS. A backup, check or other task with the NAS is running now. Try again when it is done.</string>
     <string name="delete_phone_copies_gone">Not deleted from the NAS. The photo is no longer on the phone, so the NAS copy may be the last one.</string>
-    <string name="delete_nas_still_there">The photo is still on the NAS.</string>
+    <string name="delete_nas_still_there">The NAS did not confirm the delete and the photo is still on the NAS. The NAS may still finish the delete later. Later, tap Verify NAS under Status.</string>
+    <string name="delete_nas_changed">Not deleted from the NAS. The file on the NAS changed or is gone, or something else uses it now. View the file again.</string>
+    <string name="delete_nas_restoring">Not deleted from the NAS. This file is in the queue to be restored.</string>
     <string name="delete_nas_unknown">It is not known whether the photo was deleted from the NAS. Tap Verify NAS under Status to see the answer.</string>
     <string name="delete_nas_unrecorded">Deleted from the NAS, but the app could not record this. Tap Verify NAS under Status to update it.</string>
     <string name="delete_trashed_without_backup">The photo is in the phone\'s trash, but the app has no proof of a backup of this version. Restore it from the trash to keep it.</string>

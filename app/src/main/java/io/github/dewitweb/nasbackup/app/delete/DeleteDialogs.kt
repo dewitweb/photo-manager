@@ -69,6 +69,12 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
         }
         outcome.cause is TrashUnknown -> R.string.delete_trash_unknown
         outcome.cause is NasDeleteRefused -> if (outcome.cause.phoneCopyGone) R.string.delete_phone_copies_gone else R.string.delete_nas_in_use
+        outcome.cause is SoleCopyKept -> when (outcome.cause.reason) {
+            SoleCopyKeep.LOCKED -> R.string.gallery_locked
+            SoleCopyKeep.CHANGED -> R.string.delete_nas_changed
+            SoleCopyKeep.RESTORING -> R.string.delete_nas_restoring
+            SoleCopyKeep.ORIGINAL -> R.string.nas_original_changed
+        }
         outcome.cause is NasDeleteBusy -> R.string.delete_nas_busy
         // Only reported when the NAS still has the file after all.
         outcome.cause is RemoveResultUnknown -> R.string.delete_nas_still_there
@@ -94,14 +100,24 @@ fun NotOnNasDialog(onDismiss: () -> Unit) {
 /** One option of a [ChoiceDialog]; [hint] is shown below the option. */
 data class DialogChoice(val label: String, val tag: String, val enabled: Boolean = true, val hint: String? = null, val onClick: () -> Unit)
 
-/** A question with a list of options and a cancel button; dismissing the dialog also cancels. */
+/** The NAS file a dialog is about; its folder too, as the same name can be in more folders. */
 @Composable
-fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, onDismiss: () -> Unit) {
+fun NasFileName(path: String) {
+    Column {
+        Text(path.substringAfterLast('/'), Modifier.testTag("nasFileName"))
+        Text(path.substringBeforeLast('/'), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** A question with a list of options and a cancel button; dismissing the dialog also cancels. [nasPath]: the file it is about. */
+@Composable
+fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, onDismiss: () -> Unit, nasPath: String? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                nasPath?.let { NasFileName(it) }
                 Text(message)
                 choices.forEach { choice ->
                     TextButton(onClick = choice.onClick, enabled = choice.enabled, modifier = Modifier.fillMaxWidth().testTag(choice.tag)) {
@@ -120,7 +136,7 @@ fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, on
 
 /** NAS-tab delete of a file that is still on the phone: what happens to the phone copy. */
 @Composable
-fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
+fun PhoneCopiesDialog(path: String, canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
     ChoiceDialog(
         title = stringResource(R.string.delete_phone_copies_title),
         message = stringResource(R.string.delete_phone_copies),
@@ -132,6 +148,7 @@ fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -
             DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) },
         ),
         onDismiss = onDismiss,
+        nasPath = path,
     )
 }
 
@@ -143,7 +160,7 @@ fun ConfirmNasDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit)
         title = { Text(stringResource(R.string.delete_confirm_nas_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(path.substringAfterLast('/'))
+                NasFileName(path)
                 Text(stringResource(R.string.delete_confirm_nas))
             }
         },
@@ -153,6 +170,23 @@ fun ConfirmNasDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit)
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("confirmNasCancel")) { Text(stringResource(R.string.cancel)) }
         },
+    )
+}
+
+/** The confirmation of a delete of the protected original at [path]. */
+@Composable
+fun OriginalDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.nas_original_delete_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NasFileName(path)
+                Text(stringResource(R.string.nas_original_delete_message))
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.nas_original_delete_confirm)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

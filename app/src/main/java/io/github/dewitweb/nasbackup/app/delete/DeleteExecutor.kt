@@ -348,8 +348,10 @@ class DeleteExecutor(
             try {
                 if (!nasLock.tryLock()) return busy("A NAS check runs")
                 try {
-                    soleCopyProblem(ref, path, pin, stat)?.let { return kept(it) }
-                    if (!originalStillApproved(plan, path)) return kept("The original was not confirmed or changed")
+                    soleCopyProblem(ref, path, pin, stat)?.let { return DeleteOutcome.Failed(phoneTrashed = false, cause = it) }
+                    if (!originalStillApproved(plan, path)) {
+                        return DeleteOutcome.Failed(phoneTrashed = false, cause = SoleCopyKept(SoleCopyKeep.ORIGINAL))
+                    }
                     val remove = deleteSoleOnNas ?: return kept("The NAS delete cannot be confirmed")
                     currentCoroutineContext().ensureActive()
                     // All checks passed: a remove once sent gets its answer and its record, also when the caller cancels.
@@ -386,21 +388,21 @@ class DeleteExecutor(
     }
 
     /** Why the NAS copy of [ref] must stay now, or null. Runs under the locks of [deleteSoleCopy]; takes none itself. */
-    private suspend fun soleCopyProblem(ref: String, path: String, pin: NasPin, stat: suspend (String) -> RemoteEntry?): String? {
+    private suspend fun soleCopyProblem(ref: String, path: String, pin: NasPin, stat: suspend (String) -> RemoteEntry?): Exception? {
         val current = settings()
         val row = files.byRemotePath(path).singleOrNull()
         return when {
-            current.targetState == BackupTargetState.NONE -> "No NAS is set up"
-            locks.isLocked(LockScope.NAS, path) -> "The NAS copy is locked"
+            current.targetState == BackupTargetState.NONE -> IllegalStateException("No NAS is set up")
+            locks.isLocked(LockScope.NAS, path) -> SoleCopyKept(SoleCopyKeep.LOCKED)
             row == null || row.key != ref || row.status != BackupStatus.PHONE_GONE || row.sha256 == null ->
-                "The NAS copy is no longer only this missing file's"
+                SoleCopyKept(SoleCopyKeep.CHANGED)
             // Its own content is no other use; other content indexed at this path is.
-            db.contentIndex().shasAt(path).any { it != row.sha256 } -> "Other content is indexed at this NAS path"
-            path in restoring() -> "A restore of the NAS copy is queued"
-            !nasBaseFolderThere(current, path, stat) -> "The NAS base folder cannot be seen"
+            db.contentIndex().shasAt(path).any { it != row.sha256 } -> SoleCopyKept(SoleCopyKeep.CHANGED)
+            path in restoring() -> SoleCopyKept(SoleCopyKeep.RESTORING)
+            !nasBaseFolderThere(current, path, stat) -> IllegalStateException("The NAS base folder cannot be seen")
             else -> stat(path).let { e ->
                 if (e == null || e.isDirectory || e.size != pin.size || e.modifiedAt?.toEpochMilli() != pin.modifiedAt) {
-                    "The NAS copy changed since it was shown"
+                    SoleCopyKept(SoleCopyKeep.CHANGED)
                 } else {
                     null
                 }
@@ -1083,6 +1085,12 @@ class TrashUnknown(cause: Throwable?) : IllegalStateException("It is not known w
  * copy is under way.
  */
 class NasDeleteRefused(val phoneCopyGone: Boolean) : IllegalStateException("The NAS file is kept (kept phone copy gone: $phoneCopyGone)")
+
+/** Why the last NAS copy of a missing file stays; CHANGED: it changed since it was shown, or something else uses it now. */
+enum class SoleCopyKeep { LOCKED, CHANGED, RESTORING, ORIGINAL }
+
+/** The last NAS copy stays, for a reason found right before the remove. Nothing was sent. */
+class SoleCopyKept(val reason: SoleCopyKeep) : IllegalStateException("The last NAS copy is kept: $reason")
 
 /** The NAS file stays: a backup, a scan or other work with the NAS runs. Nothing was sent. */
 class NasDeleteBusy(why: String) : IllegalStateException("The NAS file is kept: $why")

@@ -3,16 +3,23 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +33,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
+import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 import io.github.dewitweb.nasbackup.app.delete.OriginalContent
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
@@ -58,7 +66,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 /**
  * The viewer hands on what its delete question showed, so "phone only" keeps relying on the backup it promised. A NAS file
@@ -73,21 +84,32 @@ class ViewerHostTest {
     val tmp = TemporaryFolder()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
+    private val queries = Executors.newCachedThreadPool()
+
+    /** Closed by a test to hold every decision until it opens it again. */
+    @Volatile
+    private var databaseGate = CountDownLatch(0)
+    private val db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries()
+        .setQueryExecutor { query -> queries.execute { databaseGate.await(); query.run() } }
+        .build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @After
     fun tearDown() {
+        databaseGate.countDown()
         scope.cancel()
         db.close()
+        queries.shutdown()
     }
 
     private val settings = NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo", phoneSwipeDelete = PhoneDeleteMode.ASK)
     private val uri = "content://media/external_primary/file/1"
     private val path = "/photo/a.jpg"
+    private val other = "/photo/b.jpg"
     private val plans = CopyOnWriteArrayList<DeletePlan>()
     private val deletions = DeletionController(scope, { plans += it; DeleteOutcome.Cancelled }, undoMillis = 0)
     private val content = OriginalContent(settings.deleteScope(), path, "sha", 1, 1)
+    private var readable = true
     private val snackbar = SnackbarHostState()
 
     private fun phoneCopy(status: BackupStatus) = runBlocking {
@@ -98,22 +120,40 @@ class ViewerHostTest {
 
     private fun protect() = runBlocking { db.nasOriginals().protect("host", "/photo", listOf(path)) }
 
-    private fun showViewer(id: String, lockScope: LockScope) {
+    private fun showViewer(id: String, lockScope: LockScope, manageMediaDeclined: Boolean = true, delete: Boolean = true) {
         val deleter = DeleteExecutor(
-            db, deleteOnNas = {}, existsOnNas = { true }, trashPhone = { false }, settings = { settings }, originalContent = { content },
+            db, deleteOnNas = {}, existsOnNas = { true }, trashPhone = { false }, settings = { settings },
+            originalContent = { content.takeIf { readable } },
         )
         val session = NasSessionProvider({ settings }, scope, connector = { { FakeNas().connect() } })
-        val item = ViewerItem(id, "a.jpg", MediaKind.IMAGE, image = uri, preview = uri)
+        val items = listOf(id to "a.jpg", other to "b.jpg").map { (key, name) -> ViewerItem(key, name, MediaKind.IMAGE, image = uri, preview = uri) }
         val phone = PhoneGalleryViewModel(scan = { emptyList() }, statuses = flowOf(emptyList()))
         val nas = NasGalleryViewModel(rootDir = { null }, browse = { NasFolder(it, emptyList(), emptyList()) })
         compose.setContent {
             ViewerHost(
-                ViewerRequest(listOf(item), 0, lockScope), phone, nas, NasImageStore(session, ThumbnailCache(tmp.root)), openNasVideo = { error("No video") },
-                deletions, deleter, PhoneTrash(context), manageMediaDeclined = true, onSetManageMediaDeclined = {}, snackbar,
+                ViewerRequest(items, 0, lockScope), phone, nas, NasImageStore(session, ThumbnailCache(tmp.root)), openNasVideo = { error("No video") },
+                deletions, deleter, PhoneTrash(context), manageMediaDeclined, onSetManageMediaDeclined = {}, snackbar,
                 ShareController({ Intent() }, { _, _ -> Intent() }, scope), onClose = {},
             )
         }
-        compose.onNodeWithTag("viewerDelete:$id").performClick()
+        if (delete) compose.onNodeWithTag("viewerDelete:$id").performClick()
+    }
+
+    /** Two taps before the dialog is gone from the screen. */
+    private fun doubleTap(button: SemanticsNodeInteraction) {
+        val tap = button.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread { repeat(2) { tap() } }
+    }
+
+    private fun button(text: Int) = compose.onNodeWithText(compose.activity.getString(text))
+
+    /** A second decision would end right after the first one; it gets the time to show itself. */
+    private fun assertScheduledOnce(): DeletePlan {
+        compose.waitUntil(5_000) { plans.isNotEmpty() }
+        Thread.sleep(200)
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { !deletions.reserved }
+        return plans.single()
     }
 
     private fun awaitTag(tag: String) = compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
@@ -254,5 +294,89 @@ class ViewerHostTest {
         compose.onNodeWithTag("choiceDeleteFromPhone").performClick()
         awaitTag("confirmNasDelete")
         assertNothingScheduled()
+    }
+
+    @Test
+    fun a_dialog_names_the_file_it_deletes_when_the_user_paged_on_before_it_came() {
+        showViewer(path, LockScope.NAS, delete = false)
+        databaseGate = CountDownLatch(1)
+        compose.onNodeWithTag("viewerDelete:$path").performClick()
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("viewerDelete:$other").assertExists()
+        databaseGate.countDown()
+        awaitTag("confirmNasDelete")
+        compose.onNodeWithTag("nasFileName").assertTextEquals("a.jpg")
+        compose.onNodeWithTag("confirmNasDelete").performClick()
+        assertEquals(path, assertScheduledOnce().nasPath)
+    }
+
+    @Test
+    fun an_original_with_a_phone_copy_keeps_the_answer_about_the_phone_copy() {
+        protect()
+        phoneCopy(BackupStatus.DONE)
+        showViewer(path, LockScope.NAS)
+        awaitTag("choiceExclude")
+        compose.onNodeWithTag("nasFileName").assertTextEquals("a.jpg")
+        compose.onNodeWithTag("choiceExclude").performClick()
+        awaitText(R.string.nas_original_delete_title)
+        compose.onNodeWithTag("nasFileName").assertTextEquals("a.jpg")
+        assertNothingScheduled()
+        tapText(R.string.nas_original_delete_confirm)
+        val plan = assertScheduledOnce()
+        assertEquals(AfterNasDelete.EXCLUDE to setOf("media:1"), plan.afterNas to plan.keptOnPhone)
+        assertEquals(content, plan.original?.content)
+    }
+
+    @Test
+    fun an_original_that_cannot_be_checked_is_kept_and_the_user_is_told() {
+        protect()
+        readable = false
+        showViewer(path, LockScope.NAS)
+        awaitText(R.string.nas_original_delete_title)
+        tapText(R.string.nas_original_delete_confirm)
+        compose.waitUntil(5_000) { snackbar.currentSnackbarData != null }
+        assertEquals(compose.activity.getString(R.string.nas_original_changed), snackbar.currentSnackbarData!!.visuals.message)
+        assertNoDialog()
+        assertNothingScheduled()
+    }
+
+    @Test
+    fun a_double_tap_on_the_NAS_confirmation_schedules_once() {
+        showViewer(path, LockScope.NAS)
+        awaitTag("confirmNasDelete")
+        doubleTap(compose.onNodeWithTag("confirmNasDelete"))
+        assertScheduledOnce()
+    }
+
+    @Test
+    fun a_double_tap_on_the_original_confirmation_schedules_once() {
+        protect()
+        showViewer(path, LockScope.NAS)
+        awaitText(R.string.nas_original_delete_title)
+        doubleTap(button(R.string.nas_original_delete_confirm))
+        assertScheduledOnce()
+    }
+
+    @Test
+    fun a_double_tap_on_the_phone_question_schedules_once() {
+        phoneCopy(BackupStatus.DONE)
+        showViewer("media:1", LockScope.PHONE)
+        awaitTag("choicePhoneOnly")
+        doubleTap(compose.onNodeWithTag("choicePhoneOnly"))
+        assertScheduledOnce()
+    }
+
+    @Test
+    fun a_double_tap_on_continue_without_media_access_schedules_once() {
+        shadowOf(context.getSystemService(AppOpsManager::class.java))
+            .setMode("android:manage_media", Process.myUid(), context.packageName, AppOpsManager.MODE_ERRORED)
+        phoneCopy(BackupStatus.DONE)
+        showViewer("media:1", LockScope.PHONE, manageMediaDeclined = false)
+        awaitTag("choicePhoneOnly")
+        compose.onNodeWithTag("choicePhoneOnly").performClick()
+        awaitText(R.string.manage_media_continue)
+        assertNothingScheduled()
+        doubleTap(button(R.string.manage_media_continue))
+        assertScheduledOnce()
     }
 }

@@ -37,6 +37,8 @@ import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteBusy
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteRefused
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteUnknown
+import io.github.dewitweb.nasbackup.app.delete.SoleCopyKeep
+import io.github.dewitweb.nasbackup.app.delete.SoleCopyKept
 import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
 import io.github.dewitweb.nasbackup.app.delete.TrashedWithoutBackup
 import io.github.dewitweb.nasbackup.app.delete.batchFinishedText
@@ -48,6 +50,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopyChoice
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,7 +99,9 @@ class DeleteDialogsTest {
 
     @Test
     fun phone_copies_dialog_disables_deleting_from_the_phone_when_not_allowed() {
-        compose.setContent { PhoneCopiesDialog(canDeleteFromPhone = false, onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
+        compose.setContent { PhoneCopiesDialog("/photo/2026/a.jpg", canDeleteFromPhone = false, onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
+        compose.onNodeWithText("a.jpg").assertExists()
+        compose.onNodeWithText("/photo/2026").assertExists()
         // Every choice deletes the NAS file, and the dialog says so.
         compose.onNodeWithText("Bij elke keuze hieronder wordt het bestand op de NAS verwijderd.", substring = true).assertExists()
         compose.onNodeWithTag("choiceDeleteFromPhone").assertIsNotEnabled()
@@ -192,6 +197,15 @@ class DeleteDialogsTest {
         assertEquals(R.string.delete_nas_unknown, message(NasDeleteUnknown(IllegalStateException())))
         assertEquals(R.string.delete_nas_unrecorded, message(NasCopyUnrecorded(IllegalStateException())))
         assertEquals(R.string.delete_nas_still_there, message(RemoveResultUnknown(IllegalStateException("refused"))))
+        assertEquals(
+            mapOf(
+                SoleCopyKeep.LOCKED to R.string.gallery_locked, SoleCopyKeep.CHANGED to R.string.delete_nas_changed,
+                SoleCopyKeep.RESTORING to R.string.delete_nas_restoring, SoleCopyKeep.ORIGINAL to R.string.nas_original_changed,
+            ),
+            SoleCopyKeep.entries.associateWith { message(SoleCopyKept(it)) },
+        )
+        val stillThere = ApplicationProvider.getApplicationContext<Context>().getString(message(RemoveResultUnknown(IllegalStateException("timeout"))))
+        assertTrue(stillThere, "De NAS kan het verwijderen later nog afmaken." in stillThere)
         assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
         assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }

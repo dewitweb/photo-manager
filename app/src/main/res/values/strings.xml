@@ -56,7 +56,9 @@
     <string name="delete_nas_in_use">Niet van de NAS verwijderd. Deze foto wordt nu van de telefoon verwijderd en de NAS-kopie is daarvoor nodig.</string>
     <string name="delete_nas_busy">Niet van de NAS verwijderd. Er loopt nu een back-up, controle of andere taak met de NAS. Probeer het daarna opnieuw.</string>
     <string name="delete_phone_copies_gone">Niet van de NAS verwijderd. De foto staat niet meer op de telefoon, dus de NAS-kopie is mogelijk de laatste.</string>
-    <string name="delete_nas_still_there">De foto staat nog op de NAS.</string>
+    <string name="delete_nas_still_there">De NAS heeft het verwijderen niet bevestigd en de foto staat nog op de NAS. De NAS kan het verwijderen later nog afmaken. Tik later bij Status op NAS controleren.</string>
+    <string name="delete_nas_changed">Niet van de NAS verwijderd. Het bestand op de NAS is veranderd of weg, of iets anders gebruikt het nu. Bekijk het bestand opnieuw.</string>
+    <string name="delete_nas_restoring">Niet van de NAS verwijderd. Dit bestand staat in de wachtrij om te worden teruggezet.</string>
     <string name="delete_nas_unknown">Het is niet bekend of de foto van de NAS is verwijderd. Tik bij Status op NAS controleren om dit te zien.</string>
     <string name="delete_nas_unrecorded">Van de NAS verwijderd, maar de app kon dit niet opslaan. Tik bij Status op NAS controleren om dit bij te werken.</string>
     <string name="delete_trashed_without_backup">De foto staat in de prullenbak van de telefoon, maar de app heeft geen bewijs van een back-up van deze versie. Zet de foto terug uit de prullenbak om hem te bewaren.</string>

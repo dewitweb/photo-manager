@@ -5,9 +5,6 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import android.os.Build
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +25,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaDialog
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NotOnNasDialog
+import io.github.dewitweb.nasbackup.app.delete.OriginalDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
@@ -117,12 +115,15 @@ fun ViewerHost(
         }
     }
 
-    /** Closes [shown] and decides again on fresh facts; a second tap on its button does nothing. */
-    fun confirm(shown: DeleteDialog, target: DeleteTarget, original: String? = null) {
+    /** Closes [shown] and runs [action]; a second tap on its button does nothing. */
+    fun answer(shown: DeleteDialog, action: () -> Unit) {
         if (dialog !== shown) return
         dialog = null
-        decide(target, original)
+        action()
     }
+
+    /** Closes [shown] and decides again on fresh facts. */
+    fun confirm(shown: DeleteDialog, target: DeleteTarget, original: String? = null) = answer(shown) { decide(target, original) }
 
     MediaViewer(
         request,
@@ -179,39 +180,31 @@ fun ViewerHost(
         null -> {}
         DeleteDialog.NotOnNas -> NotOnNasDialog(onDismiss = { dialog = null })
         is DeleteDialog.PhoneCopies -> PhoneCopiesDialog(
+            d.path,
             canDeleteFromPhone = d.canDeleteFromPhone,
             onChoose = { choice -> confirm(d, DeleteTarget.Nas(d.path, choice)) },
             onDismiss = { dialog = null },
         )
         is DeleteDialog.AskPhone -> PhoneChoiceDialog(
             question = d.question,
-            onChoose = { choice ->
-                dialog = null
-                decide(DeleteTarget.Phone(d.target, choice, shownOnNas = !d.question.notOnNas))
-            },
+            onChoose = { choice -> confirm(d, DeleteTarget.Phone(d.target, choice, shownOnNas = !d.question.notOnNas)) },
             onDismiss = { dialog = null },
         )
         is DeleteDialog.ManageMedia -> ManageMediaDialog(
             onOpenSettings = {
-                dialog = null
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.startActivity(phoneTrash.manageMediaSettings())
+                answer(d) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.startActivity(phoneTrash.manageMediaSettings())
+                }
             },
             onContinue = {
-                dialog = null
-                scope.launch { onSetManageMediaDeclined(true) }
-                deletions.schedule(d.plan)
+                answer(d) {
+                    scope.launch { onSetManageMediaDeclined(true) }
+                    deletions.schedule(d.plan)
+                }
             },
             onDismiss = { dialog = null },
         )
         is DeleteDialog.ConfirmNas -> ConfirmNasDialog(d.target.path, onConfirm = { confirm(d, d.target) }, onDismiss = { dialog = null })
-        is DeleteDialog.Original -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text(stringResource(R.string.nas_original_delete_title)) },
-            text = { Text(stringResource(R.string.nas_original_delete_message)) },
-            confirmButton = {
-                TextButton(onClick = { confirm(d, d.target, original = d.path) }) { Text(stringResource(R.string.nas_original_delete_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+        is DeleteDialog.Original -> OriginalDialog(d.path, onConfirm = { confirm(d, d.target, original = d.path) }, onDismiss = { dialog = null })
     }
 }

@@ -104,7 +104,7 @@ class DeleteExecutorTest {
     private fun executor(
         runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet(),
         originalContent: suspend (String) -> OriginalContent? = { null },
-        sessions: NasSessionProvider? = null,
+        sessions: NasSessionProvider? = null, nasLock: Mutex = Mutex(),
     ) = DeleteExecutor(
         db,
         deleteOnNas = { p ->
@@ -118,8 +118,9 @@ class DeleteExecutorTest {
         },
         settings = { settings.copy(phoneSwipeDelete = mode) },
         mediaScanLock = scanLock,
+        nasLock = nasLock,
         phoneState = { uris -> uris.associateWith { PhoneItemState(trashed = it in inTrash, size = 1, modifiedAt = 1) } },
-        statOnNas = { p -> nas.connect().use { it.stat(p) } },
+        statOnNas = { p -> if (sessions != null) statOnOwn(sessions, p) else nas.connect().use { it.stat(p) } },
         runLock = runLock,
         restoring = { restoring },
         deleteSoleOnNas = { p ->
@@ -1547,6 +1548,8 @@ class DeleteExecutorTest {
         assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
     }
 
+    private fun keptFor(outcome: DeleteOutcome) = ((outcome as DeleteOutcome.Failed).cause as? SoleCopyKept)?.reason
+
     @Test
     fun `regression - a last NAS copy is kept unless it is unchanged since shown, alone and no other work runs`() = runTest {
         db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
@@ -1554,14 +1557,14 @@ class DeleteExecutorTest {
         val busy = Mutex().also { it.lock() }
 
         assertTrue(executor().execute(plan.copy(nasPin = null)) is DeleteOutcome.Failed)
-        assertTrue(executor().execute(plan.copy(nasPin = NasPin(1, 5))) is DeleteOutcome.Failed)
-        listOf(executor(runLock = busy), executor(scanLock = busy)).forEach {
+        assertEquals(SoleCopyKeep.CHANGED, keptFor(executor().execute(plan.copy(nasPin = NasPin(1, 5)))))
+        listOf(executor(runLock = busy), executor(scanLock = busy), executor(nasLock = busy)).forEach {
             // The true reason, not an unreachable NAS.
             assertTrue((it.execute(plan) as DeleteOutcome.Failed).cause is NasDeleteBusy)
         }
-        assertTrue(executor(restoring = setOf(path)).execute(plan) is DeleteOutcome.Failed)
+        assertEquals(SoleCopyKeep.RESTORING, keptFor(executor(restoring = setOf(path)).execute(plan)))
         db.contentIndex().put(ContentIndexEntity("other", path, 1))
-        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        assertEquals(SoleCopyKeep.CHANGED, keptFor(executor().execute(plan)))
         db.contentIndex().deleteByPath(path)
         nas.dirs.remove("/photo")
         assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
@@ -1605,26 +1608,36 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `regression - a last NAS copy is kept and its locks are free when the connect gets no answer in time`() = runBlocking {
+    fun `regression - a last NAS copy is kept and its locks are free when a connect gets no answer in time`() = runBlocking {
         db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
-        val answer = CountDownLatch(1)
-        val scope = CoroutineScope(SupervisorJob())
-        val sessions = NasSessionProvider({ settings }, scope, { { answer.await(); nasFiles() } }, connectLimitMillis = 50)
-        val run = Mutex()
-        val scan = Mutex()
-        val delete = scope.async {
-            executor(runLock = run, scanLock = scan, sessions = sessions).execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0)))
+        // The connects of a delete: the look at the base folder, the look at the file, the remove.
+        for (hangs in 1..3) {
+            val answer = CountDownLatch(1)
+            val connects = AtomicInteger()
+            val scope = CoroutineScope(SupervisorJob())
+            val connect = {
+                if (connects.incrementAndGet() >= hangs) answer.await()
+                nasFiles()
+            }
+            val sessions = NasSessionProvider({ settings }, scope, { connect }, connectLimitMillis = 500)
+            val locks = List(3) { Mutex() }
+            val delete = scope.async {
+                executor(runLock = locks[0], scanLock = locks[1], nasLock = locks[2], sessions = sessions)
+                    .execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0)))
+            }
+
+            val result = withTimeoutOrNull(10_000) { runCatching { delete.await() } }
+            val locked = locks.any { it.isLocked }
+            answer.countDown()
+
+            val cause = result?.fold({ (it as? DeleteOutcome.Failed)?.cause }, { it })
+            assertTrue("$hangs: $result", cause is RemoteFsException)
+            assertFalse(locked)
+            assertEquals(hangs, connects.get())
+            assertTrue(path in nas.files)
+            assertEquals(BackupStatus.PHONE_GONE to null, db.files().get("media:1")!!.let { it.status to it.lastError })
+            scope.cancel()
         }
-
-        val outcome = withTimeoutOrNull(10_000) { delete.await() }
-        val locked = run.isLocked || scan.isLocked
-        answer.countDown()
-
-        assertTrue("$outcome", (outcome as? DeleteOutcome.Failed)?.cause is RemoteFsException)
-        assertFalse(locked)
-        assertTrue(path in nas.files)
-        assertEquals(BackupStatus.PHONE_GONE to null, db.files().get("media:1")!!.let { it.status to it.lastError })
-        scope.cancel()
     }
 
     @Test
