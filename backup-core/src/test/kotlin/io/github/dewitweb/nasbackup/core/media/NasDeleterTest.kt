@@ -54,4 +54,30 @@ class NasDeleterTest {
         assertTrue(deleted)
         assertFalse("/p/2026/12/a.jpg" in nas.files)
     }
+
+    @Test
+    fun `the delete of a last copy is true only on the NAS answer and reports a failed thumbnail cleanup`() {
+        nas.put("/p/2026/12/a.jpg", byteArrayOf(1))
+        nas.put("/p/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
+        val cleanupFailures = mutableListOf<Exception>()
+        val deleted = nas.connect().use { base ->
+            val noEaDirAccess = object : RemoteFs by base {
+                override fun delete(path: String) = throw RemoteFsException("permission denied")
+            }
+            NasDeleter().deleteSoleCopy(noEaDirAccess, "/p/2026/12/a.jpg") { cleanupFailures += it }
+        }
+        assertTrue(deleted)
+        assertFalse("/p/2026/12/a.jpg" in nas.files)
+        assertEquals(1, cleanupFailures.size)
+        assertTrue(cleanupFailures.single() is RemoteFsException)
+
+        // Already gone or a folder: never taken as deleted.
+        assertThrows(RemoteFsException::class.java) {
+            nas.connect().use { NasDeleter().deleteSoleCopy(it, "/p/2026/12/a.jpg") { cleanupFailures += it } }
+        }
+        assertThrows(RemoteFsException::class.java) {
+            nas.connect().use { NasDeleter().deleteSoleCopy(it, "/p/2026/12") { cleanupFailures += it } }
+        }
+        assertEquals(1, cleanupFailures.size)
+    }
 }

@@ -45,6 +45,12 @@ interface RemoteFs : AutoCloseable {
 
     /** Deletes a file or an empty directory. Does nothing if [path] does not exist. */
     fun delete(path: String)
+
+    /**
+     * Removes the file [path] and returns only when the NAS acknowledged the remove. Throws when the file is not there,
+     * is a folder or the NAS refuses; there is no existence check first, so a remove is never assumed.
+     */
+    fun removeFile(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a remove")
 }
 
 open class RemoteFsException(message: String, cause: Throwable? = null) : IOException(message, cause)

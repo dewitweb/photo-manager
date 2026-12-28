@@ -26,6 +26,22 @@ class NasDeleter {
         return entry != null
     }
 
+    /**
+     * Deletes the last copy of a file: true only when the NAS acknowledged the remove of [path] ([RemoteFs.removeFile]).
+     * A file that is already gone, a folder or a refused remove throws; it is never taken as deleted. The file is deleted
+     * then, so a failed thumbnail cleanup goes to [onCleanupFailed] and does not change the result.
+     */
+    fun deleteSoleCopy(remote: RemoteFs, path: String, onCleanupFailed: (Exception) -> Unit): Boolean {
+        remote.removeFile(path)
+        val thumbnails = RemotePaths.join(RemotePaths.parent(path), "@eaDir", path.substringAfterLast('/'))
+        try {
+            if (remote.stat(thumbnails)?.isDirectory == true) deleteTree(remote, thumbnails)
+        } catch (e: Exception) {
+            onCleanupFailed(e)
+        }
+        return true
+    }
+
     private fun deleteTree(remote: RemoteFs, dir: String) {
         remote.list(dir).forEach { if (it.isDirectory) deleteTree(remote, it.path) else remote.delete(it.path) }
         remote.delete(dir)

@@ -68,6 +68,8 @@ class SftpRemoteFs private constructor(
         if (attrs.type == FileMode.Type.DIRECTORY) sftp.rmdir(path) else sftp.rm(path)
     }
 
+    override fun removeFile(path: String) = io("removeFile $path") { sftp.rm(path) }
+
     override fun close() {
         closeQuietly { sftp.close() }
         closeQuietly { ssh.disconnect() }

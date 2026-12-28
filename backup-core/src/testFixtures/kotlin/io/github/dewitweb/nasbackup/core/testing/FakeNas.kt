@@ -133,6 +133,11 @@ class FakeNas {
             dirs.remove(path)
         }
 
+        override fun removeFile(path: String) {
+            check()
+            files.remove(path) ?: throw RemoteFsException("no such file: $path")
+        }
+
         override fun close() {
             broken = true
         }
