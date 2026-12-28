@@ -151,7 +151,7 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
 
 ### Change language
 1. Open **Settings** (the main settings screen with tabs at the bottom).
-2. On the Settings main menu, below **NAS connection**, **Backup** and the gallery entry, see **Language** heading followed by radio button choices: **Nederlands** or **English**.
+2. On the Settings main menu, below **NAS connection**, **Backup** and **Synchronization**, see **Language** heading followed by radio button choices: **Nederlands** or **English**.
 3. Tap to choose. The app switches immediately; preference is saved.
 
 ### Accept risk consent

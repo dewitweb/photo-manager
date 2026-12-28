@@ -152,7 +152,7 @@ private fun SettingsUiState.shownProblems() =
 private fun SettingsPage.title() = when (this) {
     SettingsPage.CONNECTION -> R.string.settings_connection
     SettingsPage.BACKUP -> R.string.settings_backup
-    SettingsPage.GALLERY -> R.string.settings_gallery
+    SettingsPage.GALLERY -> R.string.settings_sync
     SettingsPage.UPDATES -> R.string.settings_updates
     SettingsPage.MAIN -> R.string.tab_settings
 }

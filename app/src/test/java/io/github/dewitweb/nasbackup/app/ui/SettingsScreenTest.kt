@@ -168,6 +168,17 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun the_settings_section_is_named_synchronisatie_and_still_opens_the_gallery_page() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.MAIN)
+        compose.onAllNodesWithText("Galerij").assertCountEquals(0)
+        compose.onNodeWithText("Synchronisatie").assertIsDisplayed()
+
+        compose.onNodeWithTag("menu:GALLERY").performClick()
+        compose.onNodeWithText("Synchronisatie").assertIsDisplayed()
+        compose.onAllNodesWithText("Tijdlijn of per map kies je bovenaan in de Telefoon- en NAS-tab.").assertCountEquals(1)
+    }
+
+    @Test
     fun choosing_a_swipe_delete_mode_updates_the_form() {
         var state by mutableStateOf(SettingsUiState(loaded = true, form = complete))
         compose.setContent {

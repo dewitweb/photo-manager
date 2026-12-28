@@ -154,7 +154,7 @@
     <!-- Settings -->
     <string name="settings_connection">Verbinding met de NAS</string>
     <string name="settings_backup">Back-up</string>
-    <string name="settings_gallery">Galerij</string>
+    <string name="settings_sync">Synchronisatie</string>
     <string name="settings_not_set">Nog niet ingesteld</string>
     <string name="settings_needs_attention">Moet nog ingevuld worden</string>
     <string name="settings_summary_per_app">map per app</string>
