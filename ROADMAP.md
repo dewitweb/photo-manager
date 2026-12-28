@@ -101,6 +101,11 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
 
+## Later: koppeling met Noodle Gallery (optioneel)
+- [ ] Onderzoeken of [Noodle Gallery](https://github.com/open-noodle/gallery) de NAS-back-upmap als externe bibliotheek kan tonen, bij voorkeur met alleen-lezen toegang en zonder dubbele bestanden
+- [ ] Beschrijven hoe Gallery op een geschikt apparaat draait en de NAS-map scant; controleren hoe nieuwe bestanden zichtbaar worden
+- [ ] Onderzoeken of een directe API-koppeling nuttig is, bijvoorbeeld voor bladeren en terugzetten, met behoud van de bestaande back-up- en verwijderregels
+
 ## Bewuste keuzes
 - **Backup, geen sync:** de NAS is de veilige kopie; de app haalt daar nooit automatisch iets weg.
 - **Geen agent op de NAS:** een instap-NAS (weinig geheugen, geen Docker) is daar te beperkt voor; alle logica zit in de client.
