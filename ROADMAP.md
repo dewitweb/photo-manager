@@ -46,6 +46,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 3 – Galerij
 - [ ] Tijdlijn van lokale media met back-upstatus per item
+- [ ] Instellingen: mappen, bron-apps en losse foto's daarbinnen uitsluiten van de app; keuzes bewaren na herstart, zonder bestanden op telefoon of NAS te verwijderen
 - [ ] NAS-weergave: mappen `jaar/maand` bladeren
 - [ ] Thumbnails van de NAS uit `@eaDir` (Synology), fallback naar zelf gegenereerde thumbnails met lokale cache
 - [ ] Foto- en videoweergave op volledig scherm (lokaal en vanaf NAS)
