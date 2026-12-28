@@ -54,7 +54,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Fase 4 – Ruimte vrijmaken en terugzetten
 - [ ] Lokaal ruimte vrijmaken voor bestanden die aantoonbaar veilig op de NAS staan (grootte + SHA-256)
-- [x] Terugzetten: losse bestanden of een hele maand/map van de NAS naar de telefoon
+- [x] Terugzetten: losse bestanden, een selectie of een hele map vanuit het NAS-tabblad naar de telefoon (geen apart tabblad)
+- [x] NAS-foto's tonen of het origineel op de telefoon staat, ontbreekt of onbekend is; wat op de telefoon staat wordt niet teruggezet, onbekend alleen na toestemming
 - [x] Na terugzetten geen dubbele backup (herkend via SHA-256)
 
 ## Fase 5 – Labels en zoeken (volledig op de telefoon)

@@ -5,7 +5,9 @@ package io.github.dewitweb.nasbackup.app.delete
 
 import androidx.room.withTransaction
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -24,7 +26,8 @@ sealed interface DeleteTarget {
  * Loads the facts for [DeletePolicy] and carries out a [DeletePlan]: phone files to the Android trash first, then the
  * NAS file, then the database. Locks, shared NAS files and whether a NAS is set up are checked again right before deleting.
  * The app's own deletes update the database right away, under the same locks as the scans and the NAS check, so they are
- * never reported as files removed by another app.
+ * never reported as files removed by another app. A trashed phone file that was backed up keeps its row as restore
+ * evidence for the NAS copy ([io.github.dewitweb.nasbackup.app.data.BackupFileDao.forgetTrashed]).
  */
 class DeleteExecutor(
     private val db: BackupDatabase,
@@ -57,7 +60,7 @@ class DeleteExecutor(
             status = row?.status,
             remotePath = remote,
             nasLocked = remote != null && locks.isLocked(LockScope.NAS, remote),
-            nasSharedWithOthers = remote != null && files.byRemotePath(remote).any { it.key != target.key },
+            nasSharedWithOthers = remote != null && files.byRemotePath(remote).any { it.key != target.key && !it.deletedInApp },
         )
     }
 
@@ -79,7 +82,7 @@ class DeleteExecutor(
                 settings().targetState == BackupTargetState.NONE -> NasKeepReason.NOT_CONFIGURED
                 keys.isNotEmpty() && !allBackedUpTo(keys, nasPath) -> NasKeepReason.NOT_BACKED_UP
                 locks.isLocked(LockScope.NAS, nasPath) -> NasKeepReason.LOCKED
-                keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys } -> NasKeepReason.SHARED
+                keys.isNotEmpty() && files.byRemotePath(nasPath).any { it.key !in keys && !it.deletedInApp } -> NasKeepReason.SHARED
                 else -> null
             }
             if (keepReason != null) {
@@ -92,7 +95,7 @@ class DeleteExecutor(
         }
         if (keys.isNotEmpty()) {
             val trashed = mediaScanLock.withLock {
-                trashPhone(plan.phone.map { it.uri }).also { if (it) files.delete(keys.toList()) }
+                trashPhone(plan.phone.map { it.uri }).also { if (it) files.forgetTrashed(keys.toList()) }
             }
             if (!trashed) return DeleteOutcome.Cancelled
         }
@@ -119,6 +122,9 @@ class DeleteExecutor(
     /** The NAS file is only deleted with phone files that are safe on it right now; the facts may have changed since the swipe. */
     private suspend fun allBackedUpTo(keys: Set<String>, nasPath: String) =
         keys.all { key -> files.get(key)?.let { it.status == BackupStatus.DONE && it.remotePath == nasPath } == true }
+
+    /** Evidence of a file the user trashed in the app; it does not hold the NAS copy for a phone file. */
+    private val BackupFileEntity.deletedInApp get() = status.isGone && lastError == DELETED_IN_APP
 
     /** No backup row may keep pointing at the deleted file: identical photos share one NAS file. */
     private suspend fun forgetNasCopy(path: String, after: AfterNasDelete) = db.withTransaction {

@@ -20,7 +20,6 @@
 
     <string name="tab_phone">Telefoon</string>
     <string name="tab_nas">NAS</string>
-    <string name="tab_restore">Terugzetten</string>
     <string name="tab_status">Status</string>
     <string name="tab_settings">Instellingen</string>
 
@@ -129,14 +128,24 @@
     <string name="restore_waiting_title">Terugzetten wacht</string>
     <string name="restore_waiting">Tik om het terugzetten verder te laten gaan.</string>
     <string name="restore_progress">Bezig met terugzetten: %1$d van %2$d</string>
-    <string name="restore_whole_folder">Hele map terugzetten</string>
-    <string name="restore_start">Terugzetten (%1$d)</string>
-    <string name="restore_clear">Selectie wissen</string>
-    <string name="restore_selected">Geselecteerd</string>
-    <string name="restore_collecting">Bestanden in deze map verzamelen…</string>
+    <string name="presence_on_phone">Staat op de telefoon</string>
+    <string name="presence_not_on_phone">Niet op de telefoon: verwijderd of in de prullenbak</string>
+    <string name="presence_unknown">Onbekend of dit op de telefoon staat, bijvoorbeeld zonder toegang, zonder geheugenkaart of zonder back-upgegevens</string>
+    <string name="presence_restoring">Wordt teruggezet naar de telefoon</string>
+    <string name="restore_folder">Map terugzetten naar telefoon</string>
+    <string name="restore_confirm_title">Terugzetten naar de telefoon?</string>
+    <string name="restore_confirm_unknown">Van %1$d van de %2$d gekozen bestanden is niet bekend of ze op de telefoon staan. Terugzetten kan dan een dubbele kopie maken.</string>
+    <string name="restore_confirm_absent">%1$d staan niet op de telefoon.</string>
+    <string name="restore_confirm_all">Toch terugzetten (%1$d)</string>
+    <string name="restore_confirm_only_absent">Alleen ontbrekende (%1$d)</string>
+    <string name="restore_nothing_queued">Niets in de wachtrij gezet.</string>
+    <string name="restore_of_selected">(%1$d van %2$d gekozen.)</string>
+    <string name="restore_skipped">Overgeslagen: %1$s.</string>
+    <string name="restore_skipped_on_phone">%1$d al op de telefoon</string>
+    <string name="restore_skipped_queued">%1$d al in de wachtrij</string>
+    <string name="restore_skipped_unknown">%1$d onbekend, niet gekozen</string>
     <string name="restore_queuing">Terugzetten klaarzetten…</string>
     <string name="restore_queue_failed">Terugzetten kon niet worden gestart. Probeer het opnieuw.</string>
-    <string name="restore_hint">Tik op foto\'s en video\'s om ze te kiezen.</string>
     <plurals name="restore_started">
         <item quantity="one">%1$d bestand wordt op de achtergrond teruggezet.</item>
         <item quantity="other">%1$d bestanden worden op de achtergrond teruggezet.</item>

@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.restore
 
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -21,6 +22,18 @@ class RestoreQueue(private val dir: File) {
     fun load(id: String): List<String>? = file(id).takeIf { it.isFile }?.readLines()?.filter { it.isNotEmpty() }
 
     fun replace(id: String, paths: List<String>) = write(id, paths)
+
+    /** The paths of all unfinished requests; a list removed while it is read counts as finished. */
+    fun allPaths(): Set<String> = pathsOf(ids())
+
+    /** The paths of requests [ids]; a list removed while it is read counts as finished. */
+    fun pathsOf(ids: Collection<String>): Set<String> = ids.flatMapTo(HashSet()) { id ->
+        try {
+            load(id).orEmpty()
+        } catch (_: IOException) {
+            emptyList()
+        }
+    }
 
     /** Ids of all unfinished requests, oldest first. */
     fun ids(): List<String> = dir.listFiles { f -> f.name.endsWith(".txt") }.orEmpty()

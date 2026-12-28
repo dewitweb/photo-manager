@@ -10,8 +10,12 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
@@ -142,8 +146,9 @@ class DeleteExecutorTest {
 
         assertEquals(listOf(listOf("content://media/1")), trashed)
         assertEquals(2, nas.files.size)
-        // Trashed by the app itself: forgotten at once, so no scan reports it as removed by another app.
-        assertNull(db.files().get("media:1"))
+        // Trashed by the app itself: kept only as restore evidence, so no scan reports it as removed by another app.
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertTrue(db.files().gone().first().isEmpty())
     }
 
     @Test
@@ -189,8 +194,68 @@ class DeleteExecutorTest {
 
         db.files().applyScan("media", emptyList(), covers = { it.key == "media:1" })
 
-        assertNull(db.files().get("media:1"))
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
         assertTrue(db.files().gone().first().isEmpty())
+        assertEquals(0, db.files().countNewPhoneGone())
+    }
+
+    @Test
+    fun `regression - a file trashed in the app keeps its backup as evidence, is absent on the NAS tab, and a restore resolves it`() = runTest {
+        mode = PhoneDeleteMode.PHONE_ONLY
+        db.files().upsert(listOf(row(1)))
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), executor().execute(planFor(DeleteTarget.Phone(target(1)))))
+        db.files().applyScan("media", emptyList())
+
+        suspend fun presence(scanned: Set<String>) = PhonePresenceIndex.of(db.files().bySource("media"), scanned, { true }, { true }).of(path)
+        assertEquals(PhonePresence.ABSENT, presence(emptySet()))
+        assertTrue(db.files().gone().first().isEmpty())
+        assertEquals(0, db.files().countNewPhoneGone())
+
+        val restored = row(5).copy(sha256 = "sha1")
+        db.files().recordRestored(restored)
+        assertNull(db.files().get("media:1"))
+        assertEquals(PhonePresence.PRESENT, presence(setOf(restored.key)))
+    }
+
+    @Test
+    fun `regression - a file trashed in the app stays an own delete while its NAS copy is missing and back`() = runTest {
+        mode = PhoneDeleteMode.PHONE_ONLY
+        db.files().upsert(listOf(row(1), row(2, source = "folder", status = BackupStatus.PHONE_GONE).copy(lastError = GONE_ACKNOWLEDGED)))
+        executor().execute(planFor(DeleteTarget.Phone(target(1))))
+        val newWarnings = suspend { db.files().gone().first().filter { it.lastError == null } }
+
+        // The NAS check finds the NAS copy missing: kept and listed as evidence of that loss, but no new phone warning.
+        assertEquals(1, db.files().transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, path))
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertTrue(db.files().gone().first().any { it.key == "media:1" })
+        db.files().acknowledgeGone(listOf("media:1"))
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+
+        // The NAS copy is back: still the app's own delete, never reported as removed by another app.
+        assertEquals(1, db.files().transition("media:1", BackupStatus.BOTH_GONE, BackupStatus.PHONE_GONE, path))
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertTrue(db.files().gone().first().none { it.key == "media:1" })
+        assertEquals(0, db.files().countNewPhoneGone())
+        val presence = PhonePresenceIndex.of(db.files().bySource("media"), emptySet(), { true }, { true })
+        assertEquals(PhonePresence.ABSENT, presence.of(path))
+
+        // A file removed by another app still gets a new warning when its NAS copy goes missing.
+        assertEquals(1, db.files().transition("folder:2", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, path))
+        assertEquals(listOf("folder:2"), newWarnings().map { it.key })
+    }
+
+    @Test
+    fun `evidence of a file trashed in the app does not keep the NAS file of another phone copy as shared`() = runTest {
+        db.files().upsert(listOf(row(1), row(2, source = "folder")))
+        assertEquals(NasKeepReason.SHARED, planFor(DeleteTarget.Phone(target(1))).nasKept)
+        executor().execute(planFor(DeleteTarget.Phone(target(1))))
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+
+        val other = PhoneTarget("folder:2", "content://media/2")
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = true), executor().execute(planFor(DeleteTarget.Phone(other))))
+        assertFalse(path in nas.files)
+        assertNull(db.files().get("media:1"))
+        assertNull(db.files().get("folder:2"))
     }
 
     @Test

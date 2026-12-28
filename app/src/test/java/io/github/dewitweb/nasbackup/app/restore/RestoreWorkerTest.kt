@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.restore
 
+import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,6 +43,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.UUID
 
@@ -184,10 +186,46 @@ class RestoreWorkerTest {
 
         foregroundAllowed = true
         var resumed = emptyList<UUID>()
-        RestoreViewModel(walk = { emptyList() }, startRestore = {}, resumeKept = { resumed = RestoreWorker.resumeAll(workManager, queue) })
+        RestoreViewModel(resumeKept = { resumed = RestoreWorker.resumeAll(workManager, queue) }).resume()
         assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
         assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
         assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `regression - a list whose restore ended without running is not shown as restoring and is queued again once, also without notifications`() = runBlocking {
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val a = "/photo/Camera/2026/03/a.jpg"
+        foregroundAllowed = false
+        val first = RestoreWorker.start(workManager, queue, listOf(a)).workId!!
+        assertEquals(WorkInfo.State.ENQUEUED, run(first).state)
+        workManager.cancelWorkById(first).result.get()
+        val kept = queue.ids().single()
+        val active = { RestoreWorker.activeRequests(workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get()) }
+        assertTrue(queue.pathsOf(active()).isEmpty())
+
+        // A new request for the same file queues the kept list again instead of only counting it as queued.
+        assertEquals(RestoreQueued(queued = 0, alreadyQueued = 1, workId = null), RestoreWorker.start(workManager, queue, listOf(a)))
+        assertEquals(setOf(kept), active())
+        // Returning to the app again queues nothing twice.
+        assertTrue(RestoreWorker.resumeAll(workManager, queue).isEmpty())
+
+        foregroundAllowed = true
+        val resumed = workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get().single { !it.state.isFinished }
+        assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.id).state)
+        assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
+        assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `a list kept after its restore ended is queued again once when the app returns to the foreground`() = runBlocking {
+        foregroundAllowed = false
+        val first = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/a.jpg")).workId!!
+        run(first)
+        workManager.cancelWorkById(first).result.get()
+
+        assertEquals(1, RestoreWorker.resumeAll(workManager, queue).size)
+        assertTrue(RestoreWorker.resumeAll(workManager, queue).isEmpty())
     }
 
     @Test
@@ -229,9 +267,27 @@ class RestoreWorkerTest {
     }
 
     @Test
+    fun `a file already in an unfinished restore list is not queued again, and nothing is queued when all are`() = runBlocking {
+        val a = "/photo/Camera/2026/03/a.jpg"
+        val b = "/photo/Camera/2026/03/b.jpg"
+        val first = RestoreWorker.start(workManager, queue, listOf(a, a))
+        assertEquals(RestoreQueued(queued = 1, alreadyQueued = 0, workId = first.workId), first)
+
+        val second = RestoreWorker.start(workManager, queue, listOf(a, b))
+        assertEquals(1, second.queued)
+        assertEquals(1, second.alreadyQueued)
+        assertEquals(setOf(listOf(a), listOf(b)), queue.ids().mapTo(HashSet()) { queue.load(it) })
+
+        val third = RestoreWorker.start(workManager, queue, listOf(b, a))
+        assertEquals(RestoreQueued(queued = 0, alreadyQueued = 2, workId = null), third)
+        assertEquals(2, queue.ids().size)
+        assertEquals(2, workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get().size)
+    }
+
+    @Test
     fun `a restore started while another is queued waits behind it and both lists are restored`() = runBlocking {
-        val first = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/a.jpg"))
-        val second = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/b.jpg"))
+        val first = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/a.jpg")).workId!!
+        val second = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/b.jpg")).workId!!
         assertEquals(WorkInfo.State.BLOCKED, workManager.getWorkInfoById(second).get()!!.state)
 
         assertEquals(WorkInfo.State.SUCCEEDED, run(first).state)

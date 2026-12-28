@@ -34,6 +34,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
+ * What a restore request did: [queued] files were queued as one list ([workId], null when none), [alreadyQueued] were
+ * in an unfinished list already and [onPhone] were left out because the phone has them.
+ */
+data class RestoreQueued(val queued: Int, val alreadyQueued: Int = 0, val onPhone: Int = 0, val workId: UUID? = null)
+
+/**
  * Restores one list of NAS files ([RestoreQueue]) to the phone as a foreground (data sync) job.
  * Restores are chained one after another, so a restore never ends as failed (that would cancel the ones behind it):
  * problems are reported in its notification instead. Only an unreachable NAS is retried.
@@ -177,37 +183,56 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         private val queueLock = Mutex()
 
         /**
-         * Saves [paths] as a new list in [queue] and queues its restore. When queuing fails the list is removed again,
-         * so a retry by the user does not restore the files twice. Blocking I/O; call on an I/O dispatcher.
+         * Saves [paths] as a new list in [queue] and queues its restore. Kept lists without unfinished work (e.g. one that
+         * gave up because it could not start in the background) are queued again first, so every list is active; paths in
+         * a list are then left out, so a file is never queued twice. When none is left nothing new is queued. When queuing
+         * the new list fails it is removed again, so a retry by the user does not restore the files twice.
+         * Blocking I/O; call on an I/O dispatcher.
          */
         suspend fun start(
             workManager: WorkManager,
             queue: RestoreQueue,
             paths: List<String>,
             queueWork: (WorkManager, String) -> UUID = ::enqueue,
-        ): UUID = queueLock.withLock {
-            val id = queue.add(paths)
-            try {
+        ): RestoreQueued = queueLock.withLock {
+            resumeInactive(workManager, queue, queueWork)
+            val asked = paths.distinct()
+            val waiting = queue.allPaths()
+            val fresh = asked.filterNot(waiting::contains)
+            if (fresh.isEmpty()) return@withLock RestoreQueued(queued = 0, alreadyQueued = asked.size, workId = null)
+            val id = queue.add(fresh)
+            val workId = try {
                 queueWork(workManager, id)
             } catch (e: Exception) {
                 queue.remove(id)
                 throw e
             }
+            RestoreQueued(queued = fresh.size, alreadyQueued = asked.size - fresh.size, workId = workId)
         }
 
         /**
          * Queues every list left in [queue] that has no unfinished work, e.g. one that gave up because it could not start
-         * in the background. Called when the app opens; running and waiting restores are left alone.
-         * Blocking I/O; call on an I/O dispatcher.
+         * in the background. Called each time the app comes to the foreground; running and waiting restores are left alone,
+         * so calling it again queues nothing twice. Blocking I/O; call on an I/O dispatcher.
          */
-        suspend fun resumeAll(workManager: WorkManager, queue: RestoreQueue): List<UUID> = queueLock.withLock {
-            val active = workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get()
-                .filterNot { it.state.isFinished }
-                .flatMap { it.tags }
-                .filter { it.startsWith(REQUEST_TAG_PREFIX) }
-                .mapTo(HashSet()) { it.removePrefix(REQUEST_TAG_PREFIX) }
-            queue.ids().filterNot(active::contains).map { enqueue(workManager, it) }
+        suspend fun resumeAll(
+            workManager: WorkManager,
+            queue: RestoreQueue,
+            queueWork: (WorkManager, String) -> UUID = ::enqueue,
+        ): List<UUID> = queueLock.withLock { resumeInactive(workManager, queue, queueWork) }
+
+        /** Call with [queueLock] held. */
+        private fun resumeInactive(workManager: WorkManager, queue: RestoreQueue, queueWork: (WorkManager, String) -> UUID): List<UUID> {
+            val active = activeRequests(workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get())
+            return queue.ids().filterNot(active::contains).map { queueWork(workManager, it) }
         }
+
+        /** Ids of the lists whose restore is running or waiting to run (not finished) among [infos]. */
+        fun activeRequests(infos: List<WorkInfo>): Set<String> = infos
+            .filterNot { it.state.isFinished }
+            .flatMap { it.tags }
+            .filter { it.startsWith(REQUEST_TAG_PREFIX) }
+            .mapTo(HashSet()) { it.removePrefix(REQUEST_TAG_PREFIX) }
 
         /** Unreachable NAS: retry the files left a few times; otherwise done (problems are in the summary notification). */
         fun toResult(report: RestoreReport, attempt: Int): Result {

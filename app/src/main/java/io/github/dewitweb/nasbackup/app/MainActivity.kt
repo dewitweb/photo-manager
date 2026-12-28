@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -69,7 +68,6 @@ import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
-import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
@@ -99,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIntent(intent)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
@@ -145,22 +144,36 @@ class MainActivity : ComponentActivity() {
         recreate()
     }
 
+    /** Set by the "restore waiting" notification: the NAS tab shows the restore progress and result. */
+    private var openNasTab by mutableStateOf(false)
+
     /**
-     * Continues restores that could not start in the background, now that the app is in the foreground.
-     * On a normal start the restore view model does this.
+     * Continues restores that could not start in the background, now that the app is in the foreground, and opens the
+     * NAS tab. Each start of the screen also does this through the restore view model; a second call queues nothing twice.
      */
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == ACTION_RESUME_RESTORE) container.resumeRestores()
+        if (intent?.action != ACTION_RESUME_RESTORE) return
+        container.resumeRestores()
+        openNasTab = true
     }
 
     @Composable
     private fun App() {
         val scheduler = remember { BackupScheduler(this) }
         // Null until the backup target is known; then the start tab is chosen once.
-        var tab by rememberSaveable { mutableStateOf<Tab?>(null) }
+        // Saved by name: a tab removed in an update (e.g. the old restore tab) must not break restoring the screen.
+        var savedTabName by rememberSaveable { mutableStateOf<String?>(null) }
+        val tab = savedTab(savedTabName)
+        val selectTab = { t: Tab -> savedTabName = t.name }
         val target by container.backupTarget.collectAsStateWithLifecycle()
         val shownTab = target?.let { tabFor(tab, it) }
-        LaunchedEffect(shownTab) { if (shownTab != null) tab = shownTab }
+        LaunchedEffect(shownTab) { if (shownTab != null) selectTab(shownTab) }
+        LaunchedEffect(openNasTab, target) {
+            if (openNasTab && target != null) {
+                if (target != BackupTargetState.NONE) selectTab(Tab.NAS)
+                openNasTab = false
+            }
+        }
         LaunchedEffect(target) { if (target == BackupTargetState.NONE) scheduler.cancelAll() }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
         var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
@@ -182,15 +195,15 @@ class MainActivity : ComponentActivity() {
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
         val nasVm = viewModel { container.nasGalleryViewModel() }
-        val restoreBrowseVm = viewModel(key = "restoreBrowse") { container.nasGalleryViewModel(browseOnly = true) }
         val restoreVm = viewModel { container.restoreViewModel() }
+        // Kept restore lists continue when the app opens and each time it returns to the foreground (also without notifications).
+        LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { restoreVm.resume() } }
         val statusVm = viewModel { container.statusViewModel(scheduler) }
         val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
         val settingsVm = viewModel {
             container.settingsViewModel(onSaved = { saved ->
                 scheduler.schedulePeriodic(saved)
                 nasVm.reload()
-                restoreBrowseVm.reload()
                 dbVm.checkOffer()
             })
         }
@@ -242,13 +255,13 @@ class MainActivity : ComponentActivity() {
         Scaffold(
             bottomBar = {
                 val t = target
-                if (t != null && shownTab != null) MainNavigationBar(shownTab, t, onSelect = { tab = it })
+                if (t != null && shownTab != null) MainNavigationBar(shownTab, t, onSelect = { selectTab(it) })
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             val localOnly = target == BackupTargetState.NONE
             Column(Modifier.padding(padding)) {
-                if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { tab = Tab.SETTINGS })
+                if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { selectTab(Tab.SETTINGS) })
                 val modifier = Modifier.weight(1f)
                 when (shownTab) {
                     null -> {}
@@ -277,7 +290,7 @@ class MainActivity : ComponentActivity() {
                         onOpenFolder = nasVm::open,
                         onUp = nasVm::up,
                         onRetry = nasVm::retry,
-                        onOpenSettings = { tab = Tab.SETTINGS },
+                        onOpenSettings = { selectTab(Tab.SETTINGS) },
                         onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
                         modifier = modifier,
                         onLoadMore = nasVm::loadMore,
@@ -293,29 +306,17 @@ class MainActivity : ComponentActivity() {
                         onCancelSelection = nasVm::clearSelection,
                         onRestore = { nasVm.restore(it.path) },
                         onRestoreSelected = nasVm::restoreSelected,
+                        onRestoreFolder = nasVm::restoreFolder,
+                        onConfirmRestore = nasVm::confirmRestore,
                         onDismissRestore = nasVm::dismissRestore,
                         restore = restoreVm.state.collectAsStateWithLifecycle().value,
                         onDismissRestoreFinished = restoreVm::dismissFinished,
-                    )
-                    Tab.RESTORE -> RestoreScreen(
-                        browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,
-                        state = restoreVm.state.collectAsStateWithLifecycle().value,
-                        onOpenFolder = restoreBrowseVm::open,
-                        onUp = restoreBrowseVm::up,
-                        onRetry = restoreBrowseVm::retry,
-                        onOpenSettings = { tab = Tab.SETTINGS },
-                        onToggle = { restoreVm.toggle(it.path) },
-                        onSelectFolder = restoreVm::selectFolder,
-                        onClear = restoreVm::clear,
-                        onStart = restoreVm::start,
-                        modifier = modifier,
-                        onDismissFinished = restoreVm::dismissFinished,
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
                         hasMediaPermission = hasMediaPermission,
                         onRequestPermission = requestPermission,
-                        onOpenSettings = { tab = Tab.SETTINGS },
+                        onOpenSettings = { selectTab(Tab.SETTINGS) },
                         onBackupNow = statusVm::backupNow,
                         onRetryFailed = statusVm::retryFailedFiles,
                         onVerifyNas = statusVm::verifyNas,
@@ -364,7 +365,7 @@ class MainActivity : ComponentActivity() {
             onDecline = dbVm::decline,
             onRetryOffer = dbVm::checkOffer,
             onCloseOffer = dbVm::closeOffer,
-            onOpenSettings = { tab = Tab.SETTINGS },
+            onOpenSettings = { selectTab(Tab.SETTINGS) },
             onResolveUnmatched = dbVm::resolveUnmatched,
             onDismissMessage = dbVm::dismissMessage,
         )
@@ -426,7 +427,6 @@ class MainActivity : ComponentActivity() {
     internal enum class Tab(val icon: ImageVector, val label: Int) {
         PHONE(Icons.Default.PhotoLibrary, R.string.tab_phone),
         NAS(Icons.Default.Storage, R.string.tab_nas),
-        RESTORE(Icons.Default.CloudDownload, R.string.tab_restore),
         STATUS(Icons.Default.CloudUpload, R.string.tab_status),
         SETTINGS(Icons.Default.Settings, R.string.tab_settings),
     }
@@ -463,9 +463,16 @@ class MainActivity : ComponentActivity() {
         private const val MISSING_TAG = "NasBackupMissing"
         private const val CONSENT_TAG = "NasBackupConsent"
 
-        /** Without a NAS the NAS and restore tabs are hidden. */
+        /** Without a NAS the NAS tab is hidden. */
         internal fun visibleTabs(target: BackupTargetState): List<Tab> =
-            if (target == BackupTargetState.NONE) Tab.entries - setOf(Tab.NAS, Tab.RESTORE) else Tab.entries
+            if (target == BackupTargetState.NONE) Tab.entries - Tab.NAS else Tab.entries
+
+        /** The tab saved by [name]; the old restore tab is now part of the NAS tab, an unknown name is none. */
+        internal fun savedTab(name: String?): Tab? = when (name) {
+            null -> null
+            "RESTORE" -> Tab.NAS
+            else -> Tab.entries.firstOrNull { it.name == name }
+        }
 
         /** The tab to show: the start tab when none was chosen yet, the phone tab when [current] is no longer shown. */
         internal fun tabFor(current: Tab?, target: BackupTargetState): Tab = when {

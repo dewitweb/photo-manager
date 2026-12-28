@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app
 
+import io.github.dewitweb.nasbackup.app.MainActivity.Companion.savedTab
 import io.github.dewitweb.nasbackup.app.MainActivity.Companion.tabFor
 import io.github.dewitweb.nasbackup.app.MainActivity.Tab
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
@@ -20,10 +21,18 @@ class MainActivityTabsTest {
     @Test
     fun `a tab that disappears falls back to the phone tab, other tabs stay`() {
         assertEquals(Tab.PHONE, tabFor(Tab.NAS, BackupTargetState.NONE))
-        assertEquals(Tab.PHONE, tabFor(Tab.RESTORE, BackupTargetState.NONE))
         assertEquals(Tab.SETTINGS, tabFor(Tab.SETTINGS, BackupTargetState.NONE))
         assertEquals(Tab.STATUS, tabFor(Tab.STATUS, BackupTargetState.NONE))
         assertEquals(Tab.NAS, tabFor(Tab.NAS, BackupTargetState.INCOMPLETE))
-        assertEquals(Tab.RESTORE, tabFor(Tab.RESTORE, BackupTargetState.READY))
+    }
+
+    @Test
+    fun `regression - a saved restore tab from before the update opens the NAS tab, an unknown name none`() {
+        assertEquals(Tab.NAS, savedTab("RESTORE"))
+        assertEquals(Tab.PHONE, tabFor(savedTab("RESTORE"), BackupTargetState.NONE))
+        assertEquals(Tab.SETTINGS, savedTab("SETTINGS"))
+        assertEquals(null, savedTab("GONE"))
+        assertEquals(null, savedTab(null))
+        assertEquals(listOf("PHONE", "NAS", "STATUS", "SETTINGS"), Tab.entries.map { it.name })
     }
 }

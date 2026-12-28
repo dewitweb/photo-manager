@@ -34,7 +34,11 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status IN ('PENDING', 'FAILED') ORDER BY captured_at DESC")
     suspend fun pending(): List<BackupFileEntity>
 
-    @Query("SELECT status, COUNT(*) AS count FROM backup_files GROUP BY status")
+    /** Files the app trashed itself ([DELETED_IN_APP]) count as missing only when their NAS copy is missing too. */
+    @Query(
+        "SELECT status, COUNT(*) AS count FROM backup_files " +
+            "WHERE NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') GROUP BY status",
+    )
     fun statusCounts(): Flow<List<StatusCount>>
 
     @Query("SELECT * FROM backup_files WHERE status = 'FAILED' ORDER BY captured_at DESC")
@@ -83,17 +87,26 @@ interface BackupFileDao {
     /**
      * Compare-and-set for the NAS check: changes [key] from [from] to [to] only when its status and NAS path are still
      * the ones that were checked. A new gone status starts a new warning, except for an imported row not compared with
-     * the phone yet ([IMPORT_UNSETTLED]). Returns whether the row changed.
+     * the phone yet ([IMPORT_UNSETTLED]) and a file the app trashed itself ([DELETED_IN_APP]): their marker stays, so a NAS
+     * copy that is missing and back later never makes the own delete look like one by another app. Returns whether the
+     * row changed.
      */
     @Query(
         "UPDATE backup_files SET status = :to, " +
-            "last_error = CASE WHEN last_error = '$IMPORT_UNSETTLED' THEN last_error ELSE NULL END " +
+            "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error ELSE NULL END " +
             "WHERE `key` = :key AND status = :from AND remote_path = :remotePath",
     )
     suspend fun transition(key: String, from: BackupStatus, to: BackupStatus, remotePath: String): Int
 
-    /** All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. */
-    @Query("SELECT * FROM backup_files WHERE status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') ORDER BY captured_at DESC")
+    /**
+     * All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. A file the app trashed
+     * itself ([DELETED_IN_APP]) is listed only when its NAS copy is missing too (BOTH_GONE), as evidence of that loss; its
+     * marker keeps it out of the new-file warning.
+     */
+    @Query(
+        "SELECT * FROM backup_files WHERE status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') " +
+            "AND NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') ORDER BY captured_at DESC",
+    )
     fun gone(): Flow<List<BackupFileEntity>>
 
     /** Files missing on the phone that the user was not told about yet. */
@@ -107,8 +120,35 @@ interface BackupFileDao {
     )
     suspend fun resolveStillOnPhone()
 
-    /** The user saw the warning. The rows and their evidence stay. */
-    @Query("UPDATE backup_files SET last_error = '$GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE')")
+    /**
+     * The app moved phone files [keys] to the trash itself. A backed-up file keeps its NAS path and hash as restore
+     * evidence: it becomes PHONE_GONE marked [DELETED_IN_APP], so no warning is shown and the NAS tab knows it is not on
+     * the phone. Other rows hold no evidence and are forgotten. A row whose content another backed-up phone file still
+     * has is forgotten too ([resolveStillOnPhone]).
+     */
+    @Transaction
+    suspend fun forgetTrashed(keys: List<String>) {
+        keys.chunked(MAX_SQL_ARGS).forEach { chunk ->
+            keepTrashed(chunk)
+            deleteUnlessPhoneGone(chunk)
+        }
+        resolveStillOnPhone()
+    }
+
+    @Query(
+        "UPDATE backup_files SET status = 'PHONE_GONE', attempts = 0, last_error = '$DELETED_IN_APP' " +
+            "WHERE `key` IN (:keys) AND status = 'DONE' AND remote_path IS NOT NULL AND sha256 IS NOT NULL",
+    )
+    suspend fun keepTrashed(keys: List<String>)
+
+    @Query("DELETE FROM backup_files WHERE `key` IN (:keys) AND status != 'PHONE_GONE'")
+    suspend fun deleteUnlessPhoneGone(keys: List<String>)
+
+    /** The user saw the warning. The rows and their evidence stay; a [DELETED_IN_APP] marker is never shown as new and stays. */
+    @Query(
+        "UPDATE backup_files SET last_error = '$GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') " +
+            "AND last_error IS NOT '$DELETED_IN_APP'",
+    )
     suspend fun acknowledgeGone(keys: List<String>)
 
     /** The user agreed to back up again phone files whose NAS copy is missing. */

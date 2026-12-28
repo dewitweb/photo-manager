@@ -55,9 +55,25 @@ class NasGalleryViewModelTest {
             restoreGate?.await()
             restoreFailure?.let { throw it }
             restored += listOf(paths)
+            io.github.dewitweb.nasbackup.app.restore.RestoreQueued(queued = paths.size - queueOnPhone, onPhone = queueOnPhone, workId = queueWorkId)
         },
         onRestoreFailed = { restoreErrors += it },
+        presence = presence,
+        restoring = restoring,
+        finishedRestores = finishedRestores,
+        collectFolder = { path -> failure?.let { throw it } ?: nas.files.keys.filter { it.startsWith("$path/") } },
     )
+
+    /** Phone presence: the files of the older tests are known to be missing from the phone. */
+    private val presence = kotlinx.coroutines.flow.MutableStateFlow<PhonePresenceIndex?>(
+        PhonePresenceIndex(present = emptySet(), absent = setOf("/photo/Phone/a.jpg", "/photo/Phone/b.jpg", "/photo/Phone/c.jpg")),
+    )
+    private val restoring = kotlinx.coroutines.flow.MutableStateFlow(setOf<String>())
+    private val finishedRestores = kotlinx.coroutines.flow.MutableStateFlow(setOf<java.util.UUID>())
+    /** Work id of the restore the fake queues. */
+    private var queueWorkId: java.util.UUID? = null
+    /** How many files the final phone check before queuing finds on the phone. */
+    private var queueOnPhone = 0
 
     private val restored = mutableListOf<List<String>>()
     private var restoreFailure: Exception? = null
@@ -249,7 +265,7 @@ class NasGalleryViewModelTest {
         vm.restore("/photo/Phone/missing.jpg")
 
         assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
-        assertEquals(NasRestoreRequest(started = 1), vm.state.value.restore)
+        assertEquals(NasRestoreRequest(outcome = RestoreOutcome(1, 1, 0, 0, 0)), vm.state.value.restore)
         assertEquals(1, vm.state.value.selection.count)
         vm.dismissRestore()
         assertEquals(NasRestoreRequest(), vm.state.value.restore)
@@ -271,7 +287,7 @@ class NasGalleryViewModelTest {
 
         assertEquals(1, restored.size)
         assertEquals(listOf("/photo/Phone/a.jpg", "/photo/Phone/b.jpg"), restored.single().sorted())
-        assertEquals(2, vm.state.value.restore.started)
+        assertEquals(2, vm.state.value.restore.outcome?.queued)
         assertFalse(vm.state.value.selection.active)
     }
 
@@ -311,6 +327,107 @@ class NasGalleryViewModelTest {
 
         gate.complete(Unit)
         assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
-        assertEquals(1, vm.state.value.restore.started)
+        assertEquals(1, vm.state.value.restore.outcome?.queued)
+    }
+
+    @Test
+    fun `regression - the queued message goes once that restore ended, not when another restore ends`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        val work = java.util.UUID.randomUUID()
+        queueWorkId = work
+        finishedRestores.value = setOf(java.util.UUID.randomUUID())
+        val vm = vm()
+
+        vm.restore("/photo/Phone/a.jpg")
+        assertEquals(work, vm.state.value.restore.outcome?.workId)
+        finishedRestores.value = finishedRestores.value + java.util.UUID.randomUUID()
+        assertEquals(1, vm.state.value.restore.outcome?.queued)
+
+        finishedRestores.value = finishedRestores.value + work
+        assertEquals(NasRestoreRequest(), vm.state.value.restore)
+    }
+
+    @Test
+    fun `files on the phone are never queued and the counts say why, absent ones are queued at once`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/b.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/c.jpg", byteArrayOf(1))
+        presence.value = PhonePresenceIndex(present = setOf("/photo/Phone/a.jpg"), absent = setOf("/photo/Phone/b.jpg", "/photo/Phone/c.jpg"))
+        restoring.value = setOf("/photo/Phone/c.jpg")
+        val vm = vm()
+        assertEquals(PhonePresence.PRESENT, vm.state.value.presenceOf("/photo/Phone/a.jpg"))
+
+        vm.restore("/photo/Phone/a.jpg")
+        assertTrue(restored.isEmpty())
+        assertEquals(RestoreOutcome(selected = 1, queued = 0, onPhone = 1, alreadyQueued = 0, leftOutUnknown = 0), vm.state.value.restore.outcome)
+
+        vm.dismissRestore()
+        vm.startSelection("/photo/Phone/a.jpg")
+        vm.toggleSelected("/photo/Phone/b.jpg")
+        vm.toggleSelected("/photo/Phone/c.jpg")
+        vm.restoreSelected()
+        assertEquals(listOf(listOf("/photo/Phone/b.jpg")), restored)
+        assertEquals(RestoreOutcome(selected = 3, queued = 1, onPhone = 1, alreadyQueued = 1, leftOutUnknown = 0), vm.state.value.restore.outcome)
+        assertFalse(vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `files of unknown presence need consent, the user can restore all or only the absent ones`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/d.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/e.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.startSelection("/photo/Phone/a.jpg")
+        vm.toggleSelected("/photo/Phone/d.jpg")
+        vm.toggleSelected("/photo/Phone/e.jpg")
+
+        vm.restoreSelected()
+        val confirm = vm.state.value.restore.confirm!!
+        assertEquals(listOf("/photo/Phone/a.jpg"), confirm.absent)
+        assertEquals(setOf("/photo/Phone/d.jpg", "/photo/Phone/e.jpg"), confirm.unknown.toSet())
+        assertTrue(restored.isEmpty())
+        vm.restoreSelected()
+        assertTrue(restored.isEmpty())
+
+        vm.dismissRestore()
+        assertEquals(NasRestoreRequest(), vm.state.value.restore)
+        assertTrue(vm.state.value.selection.active)
+
+        vm.restoreSelected()
+        vm.confirmRestore(includeUnknown = false)
+        assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
+        assertEquals(RestoreOutcome(selected = 3, queued = 1, onPhone = 0, alreadyQueued = 0, leftOutUnknown = 2), vm.state.value.restore.outcome)
+
+        vm.dismissRestore()
+        presence.value = null
+        vm.restore("/photo/Phone/d.jpg")
+        vm.confirmRestore(includeUnknown = true)
+        assertEquals(listOf("/photo/Phone/d.jpg"), restored.last())
+        assertEquals(RestoreOutcome(selected = 1, queued = 1, onPhone = 0, alreadyQueued = 0, leftOutUnknown = 0), vm.state.value.restore.outcome)
+    }
+
+    @Test
+    fun `restoring a folder queues the absent files in it and its subfolders and counts files found on the phone at queuing`() = runTest {
+        nas.put("/photo/Phone/Camera/x.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/Camera/2026/y.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/Other/z.jpg", byteArrayOf(1))
+        presence.value = PhonePresenceIndex(present = emptySet(), absent = setOf("/photo/Phone/Camera/x.jpg", "/photo/Phone/Camera/2026/y.jpg"))
+        queueOnPhone = 1
+        val vm = vm()
+
+        vm.restoreFolder("/photo/Phone/Camera")
+
+        assertEquals(setOf("/photo/Phone/Camera/x.jpg", "/photo/Phone/Camera/2026/y.jpg"), restored.single().toSet())
+        assertEquals(RestoreOutcome(selected = 2, queued = 1, onPhone = 1, alreadyQueued = 0, leftOutUnknown = 0), vm.state.value.restore.outcome)
+    }
+
+    @Test
+    fun `a folder that cannot be listed reports it and queues nothing`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        val vm = vm()
+        failure = RemoteFsException("timeout")
+        vm.restoreFolder("/photo/Phone")
+        assertTrue(vm.state.value.restore.failed)
+        assertTrue(restored.isEmpty())
     }
 }

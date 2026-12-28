@@ -15,6 +15,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
+import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
@@ -27,8 +29,10 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
+import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +70,7 @@ import io.github.dewitweb.nasbackup.app.restore.AndroidPhoneMediaStore
 import io.github.dewitweb.nasbackup.app.restore.PhoneRestorer
 import io.github.dewitweb.nasbackup.app.restore.RestoreProgress
 import io.github.dewitweb.nasbackup.app.restore.RestoreQueue
+import io.github.dewitweb.nasbackup.app.restore.RestoreQueued
 import io.github.dewitweb.nasbackup.app.restore.RestoreRunner
 import io.github.dewitweb.nasbackup.app.restore.RestoreViewModel
 import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
@@ -94,6 +99,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 private val Context.settingsStore by preferencesDataStore(name = "settings")
 
@@ -279,25 +285,53 @@ class AppContainer(private val context: Context) {
         val current = settings.current()
         if (current.targetState == BackupTargetState.NONE) return@withContext
         val dao = database.files()
-        try {
-            mediaScanLock.withLock {
-                val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
-                val covers = mediaScope(current.includeVideos)
-                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
-                val open = openLocal()
-                onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, scanned.mapTo(HashSet()) { it.key }, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
-            }
-        } catch (_: SecurityException) {
-            // No media access: nothing can be found missing.
-        } catch (e: IOException) {
-            Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
-        }
+        val scanned = scanPhone(current)
         // Rows from a restored database backup: compared again now that access or storage may have changed.
-        dbBackup.reconcileIfIdle(current)
+        if (dbBackup.reconcileIfIdle(current) != null && scanned != null) updatePresence(scanned, current.includeVideos)
         if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
             val result = nasVerifier().verify(current)
             if (result !is VerifyResult.Checked) Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
         }
+    }
+
+    /** Phone presence of NAS files after the last phone scan, for the NAS tab; null when that scan failed (all unknown). */
+    val phonePresence = MutableStateFlow<PhonePresenceIndex?>(null)
+
+    /**
+     * Scans the phone media and applies the scan (missing files, moved files) and updates [phonePresence].
+     * Returns the keys found, or null when the scan failed; then nothing changes and the presence is unknown.
+     */
+    private suspend fun scanPhone(current: NasSettings): Set<String>? = withContext(Dispatchers.IO) {
+        val dao = database.files()
+        try {
+            mediaScanLock.withLock {
+                val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
+                val keys = scanned.mapTo(HashSet()) { it.key }
+                val covers = mediaScope(current.includeVideos)
+                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
+                val open = openLocal()
+                onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
+                updatePresence(keys, current.includeVideos)
+                keys
+            }
+        } catch (_: SecurityException) {
+            // No media access: nothing can be found missing.
+            phonePresence.value = null
+            null
+        } catch (e: IOException) {
+            Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
+            phonePresence.value = null
+            null
+        }
+    }
+
+    private suspend fun updatePresence(scanned: Set<String>, includeVideos: Boolean) {
+        phonePresence.value = PhonePresenceIndex.of(
+            database.files().bySource(MediaStoreScanner.SOURCE),
+            scanned,
+            mediaScope(includeVideos),
+            MediaStoreScanner.readable(canReadImages(), canReadVideos(), includeVideos),
+        )
     }
 
     /** Re-runs [checkMissing] whenever MediaStore changes; collect while the app is in the foreground. */
@@ -326,6 +360,14 @@ class AppContainer(private val context: Context) {
         if (paths.isNotEmpty()) startRestore(paths)
     }
 
+    /** All photos/videos in the NAS folder [path] and its subfolders, for restoring a whole folder. */
+    private suspend fun collectFolder(path: String): List<String> {
+        val found = mutableListOf<String>()
+        val walker = NasTreeWalker(path)
+        while (!walker.isDone) nasSessions.use { walker.next(it, minMedia = 500) }.forEach { f -> f.media.mapTo(found) { it.path } }
+        return found
+    }
+
     suspend fun setLocked(scope: LockScope, id: String, locked: Boolean) {
         val dao = database.locks()
         if (locked) dao.lock(LockEntity(scope, id)) else dao.unlock(scope, id)
@@ -345,23 +387,41 @@ class AppContainer(private val context: Context) {
         trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
     )
 
-    /** [browseOnly]: always per folder and without changing the remembered view mode (used by the restore tab). */
-    fun nasGalleryViewModel(browseOnly: Boolean = false) = NasGalleryViewModel(
+    fun nasGalleryViewModel() = NasGalleryViewModel(
         rootDir = { settings.current().photoBaseDir },
         browse = { path -> nasSessions.use { NasBrowser().list(it, path) } },
-        continuous = { !browseOnly && settings.current().nasContinuous },
+        continuous = { settings.current().nasContinuous },
         walk = { walker -> nasSessions.use { walker.next(it) } },
         capturedAt = { paths -> database.contentIndex().capturedAt(paths) },
         locks = database.locks().locked(LockScope.NAS),
         setLocked = { path, locked -> setLocked(LockScope.NAS, path, locked) },
-        setContinuous = { v -> if (!browseOnly) settings.update { it.copy(nasContinuous = v) } },
+        setContinuous = { v -> settings.update { it.copy(nasContinuous = v) } },
         folderSortDescending = settings.settings.map { it.folderSortDescending }.distinctUntilChanged(),
-        setFolderSortDescending = { v -> if (!browseOnly) settings.update { it.copy(folderSortDescending = v) } },
+        setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
-        startRestore = if (browseOnly) null else { paths -> startRestore(paths) },
+        startRestore = ::startRestore,
         onRestoreFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
+        presence = phonePresence,
+        restoring = restoringPaths,
+        finishedRestores = finishedRestores,
+        collectFolder = ::collectFolder,
     )
+
+    /**
+     * NAS paths in restore lists whose restore is running or waiting to run; a kept list without such work (it gave up)
+     * is not shown as restoring. Updated whenever a restore changes state.
+     */
+    private val restoringPaths: Flow<Set<String>>
+        get() = WorkManager.getInstance(context).getWorkInfosByTagFlow(RestoreWorker.TAG)
+            .map { infos -> withContext(Dispatchers.IO) { restoreQueue.pathsOf(RestoreWorker.activeRequests(infos)) } }
+            .distinctUntilChanged()
+
+    /** Ids of the restores that ended (done, given up or cancelled). */
+    private val finishedRestores: Flow<Set<UUID>>
+        get() = WorkManager.getInstance(context).getWorkInfosByTagFlow(RestoreWorker.TAG)
+            .map { infos -> infos.filter { it.state.isFinished }.mapTo(HashSet()) { it.id } }
+            .distinctUntilChanged()
 
     val restoreQueue: RestoreQueue by lazy { RestoreQueue(File(context.filesDir, "restore")) }
 
@@ -382,9 +442,16 @@ class AppContainer(private val context: Context) {
         return RestoreRunner(nasConnector(settings.sftpConfigs()), restorer)
     }
 
-    /** Saves [paths] as a restore list and queues it behind any running restore. */
-    private suspend fun startRestore(paths: List<String>) {
-        withContext(Dispatchers.IO) { RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, paths) }
+    /**
+     * Saves [paths] as a restore list and queues it behind any running restore. The phone is scanned first: files it has
+     * now are left out (the restorer checks each file again). When the scan fails nothing is left out here.
+     */
+    private suspend fun startRestore(paths: List<String>): RestoreQueued = withContext(Dispatchers.IO) {
+        val current = settings.current()
+        val index = if (scanPhone(current) != null) phonePresence.value else null
+        val (onPhone, rest) = paths.distinct().partition { index?.of(it) == PhonePresence.PRESENT }
+        val queued = if (rest.isEmpty()) RestoreQueued(queued = 0) else RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, rest)
+        queued.copy(onPhone = onPhone.size)
     }
 
     fun resumeRestores() {
@@ -397,8 +464,6 @@ class AppContainer(private val context: Context) {
         val workManager = WorkManager.getInstance(context)
         val restores = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG)
         return RestoreViewModel(
-            walk = { walker -> nasSessions.use { walker.next(it, minMedia = 500) } },
-            startRestore = ::startRestore,
             resumeKept = { withContext(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(workManager, restoreQueue) } } },
             running = restores.map { infos ->
                 infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->
@@ -408,7 +473,6 @@ class AppContainer(private val context: Context) {
             finished = restores.map(RestoreWorker::lastSummary).distinctUntilChanged(),
             dismissedAt = settings.restoreResultDismissedAt,
             setDismissedAt = settings::setRestoreResultDismissedAt,
-            onStartFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
         )
     }
 

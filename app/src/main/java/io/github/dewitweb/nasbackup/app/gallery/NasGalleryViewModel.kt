@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.dewitweb.nasbackup.app.restore.RestoreQueued
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.NasFolder
@@ -28,13 +29,45 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import java.time.ZoneId
 
 enum class NasError { NOT_CONFIGURED, UNREACHABLE, NEEDS_USER }
 
-/** Restore started from the NAS tab: being queued, [started] files queued, or [failed] to queue. */
-data class NasRestoreRequest(val queuing: Boolean = false, val started: Int? = null, val failed: Boolean = false)
+/**
+ * Restore asked for while the phone may have some of the files: the user chooses. [absent]: not on the phone;
+ * [unknown]: not known (restoring them can make a duplicate); [onPhone]: on the phone, always left out.
+ */
+data class RestoreConfirm(
+    val selected: Int,
+    val absent: List<String>,
+    val unknown: List<String>,
+    val onPhone: Int,
+    val alreadyQueued: Int,
+    val endSelection: Boolean,
+)
+
+/**
+ * What a restore request did: of [selected] files, [queued] were queued as restore [workId] and the others were left out
+ * for the reason counted.
+ */
+data class RestoreOutcome(
+    val selected: Int,
+    val queued: Int,
+    val onPhone: Int,
+    val alreadyQueued: Int,
+    val leftOutUnknown: Int,
+    val workId: UUID? = null,
+)
+
+/** Restore started from the NAS tab: being queued, waiting for [confirm], [outcome] when queued, or [failed] to queue. */
+data class NasRestoreRequest(
+    val queuing: Boolean = false,
+    val confirm: RestoreConfirm? = null,
+    val outcome: RestoreOutcome? = null,
+    val failed: Boolean = false,
+)
 
 data class NasGalleryState(
     val root: String? = null,
@@ -54,7 +87,13 @@ data class NasGalleryState(
     /** Media picked for sharing, by path. */
     val selection: Selection = Selection(),
     val restore: NasRestoreRequest = NasRestoreRequest(),
+    /** Phone presence of the NAS files; null when no phone scan succeeded (all unknown). */
+    val presence: PhonePresenceIndex? = null,
+    /** NAS paths in a restore list that is not finished yet. */
+    val restoring: Set<String> = emptySet(),
 ) {
+    fun presenceOf(path: String): PhonePresence = presence?.of(path) ?: PhonePresence.UNKNOWN
+
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
     /** Path shown to the user, relative to the photo folder, e.g. `Camera/2026/12`. */
@@ -87,6 +126,12 @@ data class NasGalleryState(
     private fun relative(p: String) = if (root == null) p else p.removePrefix(root).trim('/')
 }
 
+private data class RestoreView(val request: NasRestoreRequest, val presence: PhonePresenceIndex?, val restoring: Set<String>)
+
+/** The request without its "queued" message once that restore ended: its result is shown instead. */
+private fun NasRestoreRequest.shown(finished: Set<UUID>): NasRestoreRequest =
+    if (outcome?.workId != null && outcome.workId in finished) NasRestoreRequest() else this
+
 /** Browses the photo folder on the NAS, one folder at a time or as one timeline per month. */
 class NasGalleryViewModel(
     private val rootDir: suspend () -> String?,
@@ -105,16 +150,31 @@ class NasGalleryViewModel(
     hidden: Flow<Set<String>> = flowOf(emptySet()),
     /** NAS paths that were deleted. */
     deleted: Flow<String> = emptyFlow(),
-    /** Saves NAS paths as a restore list and queues it; null when this view cannot restore. */
-    private val startRestore: (suspend (List<String>) -> Unit)? = null,
+    /**
+     * Checks the phone again, leaves out files it has, saves the others as a restore list and queues it; null when this
+     * view cannot restore.
+     */
+    private val startRestore: (suspend (List<String>) -> RestoreQueued)? = null,
     private val onRestoreFailed: (Exception) -> Unit = {},
+    presence: Flow<PhonePresenceIndex?> = flowOf(null),
+    restoring: Flow<Set<String>> = flowOf(emptySet()),
+    /** Ids of the restores that ended. */
+    finishedRestores: Flow<Set<UUID>> = flowOf(emptySet()),
+    /** All photos/videos in a NAS folder and its subfolders. */
+    private val collectFolder: suspend (String) -> List<String> = { emptyList() },
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     private val selection = MutableStateFlow(Selection())
     private val restore = MutableStateFlow(NasRestoreRequest())
-    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection, restore) { s, h, descending, picked, r ->
+    private val restoreView = combine(restore, presence, restoring, finishedRestores) { r, p, q, done -> RestoreView(r.shown(done), p, q) }
+    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection, restoreView) { s, h, descending, picked, r ->
         s.without(h).sortedFolders(descending).let { shown ->
-            shown.copy(selection = picked.within(shown.media.mapTo(HashSet()) { it.path }), restore = r)
+            shown.copy(
+                selection = picked.within(shown.media.mapTo(HashSet()) { it.path }),
+                restore = r.request,
+                presence = r.presence,
+                restoring = r.restoring,
+            )
         }
     }
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
@@ -161,26 +221,81 @@ class NasGalleryViewModel(
         selection.value = Selection()
     }
 
-    /** Restores the shown file at [path] to the phone in the background. */
+    /** Restores the shown file at [path] to the phone in the background; see [request]. */
     fun restore(path: String) {
-        if (state.value.media.any { it.path == path }) queueRestore(listOf(path), endSelection = false)
+        if (state.value.media.any { it.path == path }) request(listOf(path), endSelection = false)
     }
 
     /** Restores the selected files that are still shown; the selection is cleared once they are queued. */
-    fun restoreSelected() = queueRestore(state.value.selectedMedia.map { it.path }, endSelection = true)
+    fun restoreSelected() = request(state.value.selectedMedia.map { it.path }, endSelection = true)
+
+    /** Restores all photos/videos in the NAS folder [path] and its subfolders. */
+    fun restoreFolder(path: String) {
+        if (startRestore == null || restore.value.queuing || restore.value.confirm != null) return
+        restore.value = NasRestoreRequest(queuing = true)
+        viewModelScope.launch {
+            val paths = try {
+                collectFolder(path)
+            } catch (e: CancellationException) {
+                restore.value = NasRestoreRequest()
+                throw e
+            } catch (e: Exception) {
+                onRestoreFailed(e)
+                restore.value = NasRestoreRequest(failed = true)
+                return@launch
+            }
+            restore.value = NasRestoreRequest()
+            request(paths, endSelection = false)
+        }
+    }
+
+    /** The user chose in [RestoreConfirm]: restore also the files of unknown presence, or only the absent ones. */
+    fun confirmRestore(includeUnknown: Boolean) {
+        val c = restore.value.confirm ?: return
+        val paths = if (includeUnknown) c.absent + c.unknown else c.absent
+        val outcome = RestoreOutcome(c.selected, 0, c.onPhone, c.alreadyQueued, if (includeUnknown) 0 else c.unknown.size)
+        restore.value = NasRestoreRequest()
+        queueRestore(paths, outcome, c.endSelection)
+    }
 
     fun dismissRestore() {
         restore.update { if (it.queuing) it else NasRestoreRequest() }
     }
 
-    private fun queueRestore(paths: List<String>, endSelection: Boolean) {
-        val start = startRestore ?: return
+    /**
+     * Files the phone has are never queued; files in an unfinished restore are not queued again. Absent files are queued
+     * at once; when the phone may have some files, the user chooses first ([RestoreConfirm]).
+     */
+    private fun request(paths: List<String>, endSelection: Boolean) {
+        if (startRestore == null) return
         val unique = paths.distinct()
-        if (unique.isEmpty() || restore.value.queuing) return
+        val r = restore.value
+        if (unique.isEmpty() || r.queuing || r.confirm != null) return
+        val s = state.value
+        val (queued, asked) = unique.partition { it in s.restoring }
+        val byPresence = asked.groupBy { s.presenceOf(it) }
+        val absent = byPresence[PhonePresence.ABSENT].orEmpty()
+        val unknown = byPresence[PhonePresence.UNKNOWN].orEmpty()
+        val onPhone = byPresence[PhonePresence.PRESENT].orEmpty().size
+        if (unknown.isNotEmpty()) {
+            restore.value = NasRestoreRequest(confirm = RestoreConfirm(unique.size, absent, unknown, onPhone, queued.size, endSelection))
+        } else {
+            queueRestore(absent, RestoreOutcome(unique.size, 0, onPhone, queued.size, 0), endSelection)
+        }
+    }
+
+    /** Queues [paths]; [outcome] holds the files left out before, the queue adds what it left out. */
+    private fun queueRestore(paths: List<String>, outcome: RestoreOutcome, endSelection: Boolean) {
+        val start = startRestore ?: return
+        if (paths.isEmpty()) {
+            if (endSelection) clearSelection()
+            restore.value = NasRestoreRequest(outcome = outcome)
+            return
+        }
         restore.value = NasRestoreRequest(queuing = true)
         viewModelScope.launch {
-            try {
-                start(unique)
+            val result = try {
+                start(paths)
             } catch (e: CancellationException) {
                 restore.value = NasRestoreRequest()
                 throw e
@@ -190,7 +305,14 @@ class NasGalleryViewModel(
                 return@launch
             }
             if (endSelection) clearSelection()
-            restore.value = NasRestoreRequest(started = unique.size)
+            restore.value = NasRestoreRequest(
+                outcome = outcome.copy(
+                    queued = result.queued,
+                    onPhone = outcome.onPhone + result.onPhone,
+                    alreadyQueued = outcome.alreadyQueued + result.alreadyQueued,
+                    workId = result.workId,
+                ),
+            )
         }
     }
 

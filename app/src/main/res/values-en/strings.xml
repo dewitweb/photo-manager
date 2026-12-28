@@ -20,7 +20,6 @@
 
     <string name="tab_phone">Phone</string>
     <string name="tab_nas">NAS</string>
-    <string name="tab_restore">Restore</string>
     <string name="tab_status">Status</string>
     <string name="tab_settings">Settings</string>
 
@@ -129,14 +128,24 @@
     <string name="restore_waiting_title">Restore waiting</string>
     <string name="restore_waiting">Tap to continue restoring.</string>
     <string name="restore_progress">Restoring in progress: %1$d of %2$d</string>
-    <string name="restore_whole_folder">Restore entire folder</string>
-    <string name="restore_start">Restore (%1$d)</string>
-    <string name="restore_clear">Clear selection</string>
-    <string name="restore_selected">Selected</string>
-    <string name="restore_collecting">Collecting files in this folder...</string>
+    <string name="presence_on_phone">On the phone</string>
+    <string name="presence_not_on_phone">Not on the phone: deleted or in the trash</string>
+    <string name="presence_unknown">Not known whether this is on the phone, for example without access, without memory card or without backup records</string>
+    <string name="presence_restoring">Being restored to the phone</string>
+    <string name="restore_folder">Restore folder to phone</string>
+    <string name="restore_confirm_title">Restore to the phone?</string>
+    <string name="restore_confirm_unknown">For %1$d of the %2$d chosen files it is not known whether they are on the phone. Restoring them can make a duplicate.</string>
+    <string name="restore_confirm_absent">%1$d are not on the phone.</string>
+    <string name="restore_confirm_all">Restore anyway (%1$d)</string>
+    <string name="restore_confirm_only_absent">Only missing (%1$d)</string>
+    <string name="restore_nothing_queued">Nothing queued.</string>
+    <string name="restore_of_selected">(%1$d of %2$d chosen.)</string>
+    <string name="restore_skipped">Skipped: %1$s.</string>
+    <string name="restore_skipped_on_phone">%1$d already on the phone</string>
+    <string name="restore_skipped_queued">%1$d already queued</string>
+    <string name="restore_skipped_unknown">%1$d unknown, not chosen</string>
     <string name="restore_queuing">Preparing restore...</string>
     <string name="restore_queue_failed">Could not start restore. Try again.</string>
-    <string name="restore_hint">Tap photos and videos to select them.</string>
     <plurals name="restore_started">
         <item quantity="one">%1$d file is being restored in the background.</item>
         <item quantity="other">%1$d files are being restored in the background.</item>

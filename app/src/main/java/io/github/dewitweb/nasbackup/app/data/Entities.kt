@@ -12,7 +12,7 @@ import androidx.room.PrimaryKey
  * EXCLUDED: the file stays on the phone, but the user chose not to back it up again after deleting its NAS copy.
  * PHONE_GONE, NAS_GONE and BOTH_GONE: another app removed the phone file, the NAS copy, or both. These rows keep their
  * NAS path and content hash as evidence, are never uploaded on their own, and change only with the user's consent or
- * when the file comes back. [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning.
+ * when the file comes back. A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning.
  */
 enum class BackupStatus {
     PENDING, DONE, FAILED, EXCLUDED, PHONE_GONE, NAS_GONE, BOTH_GONE;
@@ -22,6 +22,12 @@ enum class BackupStatus {
 
 /** Marks a gone row as seen by the user; every new move into a gone status clears it, so that case is shown again. */
 const val GONE_ACKNOWLEDGED = "acknowledged"
+
+/**
+ * Marks a PHONE_GONE row whose phone file the app itself moved to the trash: kept only as restore evidence for its NAS
+ * copy, never shown as missing.
+ */
+const val DELETED_IN_APP = "deleted-in-app"
 
 /**
  * Backup state of one local file. [key] is `<source>:<localId>`, e.g. `media:1234` or `folder:<treeId>:<docId>`.
