@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -96,6 +97,29 @@ class SettingsRepositoryTest {
         repo().save(settings)
         val expected = settings.copy(folders = listOf(settings.folders[0], settings.folders[1].copy(name = "Whats App")))
         assertEquals(expected, repo().current())
+    }
+
+    @Test
+    fun `media exclusions survive a restart`() = scope.runTest {
+        val exclusions = MediaExclusions(folders = setOf("DCIM/Camera"), apps = setOf("WhatsApp"), keys = setOf("media:12"))
+        repo().save(settings.copy(exclusions = exclusions))
+        assertEquals(exclusions, repo().current().exclusions)
+    }
+
+    @Test
+    fun `settings stored without exclusions load with empty exclusions`() = scope.runTest {
+        store.edit { it[stringPreferencesKey("username")] = "existing" }
+        assertEquals(MediaExclusions(), repo().current().exclusions)
+    }
+
+    @Test
+    fun `restoring saved settings keeps the media exclusions`() = scope.runTest {
+        val exclusions = MediaExclusions(folders = setOf("DCIM/Camera"), apps = setOf("WhatsApp"), keys = setOf("media:12"))
+        val repo = repo()
+        repo.save(settings.copy(exclusions = exclusions))
+        val saved = ConfigRestore.snapshotOf(settings.copy(wifiOnly = true), AppLanguage.EN, false)
+        repo.applyConfig(saved, ConfigGroup.entries.toSet(), repo.versioned.first().generation)
+        assertEquals(exclusions, repo.current().exclusions)
     }
 
     @Test
@@ -227,6 +251,22 @@ class SettingsRepositoryTest {
         assertTrue(now.wifiOnly)
         assertEquals(null, repo.pendingLanguage())
         assertTrue(repo.dailyUpdateCheck())
+    }
+
+    @Test
+    fun `saving a transform keeps later updates, returns what is stored and stores nothing on a conflict`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings.copy(folders = emptyList()))
+        val read = repo.versioned.first().generation
+        val exclusions = MediaExclusions(apps = setOf("WhatsApp"))
+        repo.update { it.copy(exclusions = exclusions) }
+        val saved = repo.save(read) { it.copy(username = "new") }
+        assertEquals(repo.versioned.first(), saved)
+        assertEquals("new", saved.settings.username)
+        assertEquals(exclusions, saved.settings.exclusions)
+
+        assertTrue(runCatching { repo.save(read) { it.copy(username = "stale") } }.exceptionOrNull() is SettingsConflictException)
+        assertEquals(saved, repo.versioned.first())
     }
 
     @Test

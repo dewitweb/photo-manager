@@ -175,19 +175,20 @@ class SettingsViewModel(
         val current = _state.value
         if (!current.canSave) return
         viewModelScope.launch {
-            val settings = current.form.toSettings(repository.current())
-            val generation = try {
-                grants.saving(settings.folders.map { it.treeUri }) { repository.save(settings, current.generation) }
+            val form = current.form
+            val (settings, generation) = try {
+                // Applied to what is stored at the write itself: other settings may change while this waits for the lock.
+                grants.saving(form.folders.map { it.treeUri }) { repository.save(current.generation) { stored -> form.toSettings(stored) } }
             } catch (_: SettingsConflictException) {
                 _state.update { it.copy(conflict = true) }
                 return@launch
             } catch (e: FolderAccessMissingException) {
-                _state.update { s -> s.copy(folderAccessMissing = settings.folders.filter { it.treeUri in e.treeUris }.map { it.name }) }
+                _state.update { s -> s.copy(folderAccessMissing = form.folders.filter { it.treeUri in e.treeUris }.map { it.name }) }
                 return@launch
             }
             // Edits made while saving stay, unsaved; the next save starts from the settings saved now.
             _state.update { s ->
-                if (s.form == current.form) s.copy(dirty = false, generation = generation, conflict = false) else s.copy(generation = generation, conflict = false)
+                if (s.form == form) s.copy(dirty = false, generation = generation, conflict = false) else s.copy(generation = generation, conflict = false)
             }
             grants.unreserve(this@SettingsViewModel, settings.folders.map { it.treeUri }.toSet())
             if (settings.problems().isEmpty()) onSaved(settings)

@@ -16,6 +16,7 @@ import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigSnapshot
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.update.UpdatePrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -54,6 +55,20 @@ class SettingsRepository(
         return generation
     }
 
+    /**
+     * As [save], but stores [transform] of the settings stored at that moment, in the same step, so a change made
+     * meanwhile with [update] is kept. Returns the settings stored now with their new generation.
+     */
+    suspend fun save(expectedGeneration: Long?, transform: (NasSettings) -> NasSettings): VersionedSettings {
+        lateinit var saved: VersionedSettings
+        store.edit { p ->
+            val generation = nextGeneration(p, expectedGeneration)
+            saved = VersionedSettings(transform(toSettings(p)), generation)
+            write(p, saved.settings)
+        }
+        return saved
+    }
+
     private fun nextGeneration(p: MutablePreferences, expected: Long?): Long {
         val current = p[GENERATION] ?: 0L
         if (expected != null && current != expected) throw SettingsConflictException()
@@ -79,6 +94,9 @@ class SettingsRepository(
         p[PHONE_SWIPE_DELETE] = settings.phoneSwipeDelete.name
         p[FOLDERS] = settings.folders.joinToString("\n") { "${it.name.replace('\t', ' ').replace('\n', ' ')}\t${it.treeUri}" }
         if (settings.pendingFolders.isEmpty()) p.remove(PENDING_FOLDERS) else p[PENDING_FOLDERS] = settings.pendingFolders.joinToString("\n")
+        if (settings.exclusions.folders.isEmpty()) p.remove(EXCLUSION_FOLDERS) else p[EXCLUSION_FOLDERS] = settings.exclusions.folders
+        if (settings.exclusions.apps.isEmpty()) p.remove(EXCLUSION_APPS) else p[EXCLUSION_APPS] = settings.exclusions.apps
+        if (settings.exclusions.keys.isEmpty()) p.remove(EXCLUSION_KEYS) else p[EXCLUSION_KEYS] = settings.exclusions.keys
     }
 
     /** Changes the settings in one step, so a change made meanwhile (e.g. restored settings) is never undone. */
@@ -269,6 +287,11 @@ class SettingsRepository(
                 if (tab <= 0 || tab == line.lastIndex) null else BackupFolder(treeUri = line.substring(tab + 1), name = line.substring(0, tab))
             },
             pendingFolders = p[PENDING_FOLDERS].orEmpty().lines().filter { it.isNotEmpty() },
+            exclusions = MediaExclusions(
+                folders = p[EXCLUSION_FOLDERS].orEmpty(),
+                apps = p[EXCLUSION_APPS].orEmpty(),
+                keys = p[EXCLUSION_KEYS].orEmpty(),
+            ),
         )
     }
 
@@ -302,6 +325,9 @@ class SettingsRepository(
         val CONFIG_BACKUP_LAST_FAILURE = longPreferencesKey("config_backup_last_failure")
         val CONFIG_BACKUP_LAST_ERROR = stringPreferencesKey("config_backup_last_error")
         val PENDING_FOLDERS = stringPreferencesKey("pending_folders")
+        val EXCLUSION_FOLDERS = stringSetPreferencesKey("exclusion_folders")
+        val EXCLUSION_APPS = stringSetPreferencesKey("exclusion_apps")
+        val EXCLUSION_KEYS = stringSetPreferencesKey("exclusion_keys")
         val PENDING_LANGUAGE = stringPreferencesKey("pending_language")
         val PENDING_GRANT_RELEASES = stringSetPreferencesKey("pending_grant_releases")
         val GENERATION = longPreferencesKey("settings_generation")
