@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,9 +31,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 
-/** Top bar of a gallery tab in select mode: the count, "Annuleren" and "Delen". */
+/** Top bar of a gallery tab in select mode: the count, "Annuleren", "Terugzetten" when [onRestore] is set, and "Delen". */
 @Composable
-fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit) {
+fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit, onRestore: (() -> Unit)? = null, restoreEnabled: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("selectionBar"),
         verticalAlignment = Alignment.CenterVertically,
@@ -39,6 +41,11 @@ fun SelectionBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit) {
     ) {
         Text(stringResource(R.string.gallery_selected_count, count), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         TextButton(onClick = onCancel, modifier = Modifier.testTag("selectionCancel")) { Text(stringResource(R.string.cancel)) }
+        if (onRestore != null) {
+            IconButton(onClick = onRestore, enabled = count > 0 && restoreEnabled, modifier = Modifier.testTag("selectionRestore")) {
+                Icon(Icons.Default.CloudDownload, stringResource(R.string.gallery_restore))
+            }
+        }
         Button(onClick = onShare, enabled = count > 0, modifier = Modifier.testTag("selectionShare")) {
             Icon(Icons.Default.Share, null, Modifier.padding(end = 6.dp).size(18.dp))
             Text(stringResource(R.string.gallery_share))

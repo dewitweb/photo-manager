@@ -239,6 +239,11 @@ class MainActivity : ComponentActivity() {
                             nasVm.clearSelection()
                         },
                         onCancelSelection = nasVm::clearSelection,
+                        onRestore = { nasVm.restore(it.path) },
+                        onRestoreSelected = nasVm::restoreSelected,
+                        onDismissRestore = nasVm::dismissRestore,
+                        restore = restoreVm.state.collectAsStateWithLifecycle().value,
+                        onDismissRestoreFinished = restoreVm::dismissFinished,
                     )
                     Tab.RESTORE -> RestoreScreen(
                         browse = restoreBrowseVm.state.collectAsStateWithLifecycle().value,

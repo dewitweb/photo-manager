@@ -147,8 +147,10 @@ class PhoneGalleryScreenTest {
         }
 
         compose.onNodeWithTag("tile:media:1").performTouchInput { longClick() }
+        compose.onNodeWithTag("restoreMenuItem").assertDoesNotExist()
         compose.onNodeWithText("Selecteren").performClick()
         compose.onNodeWithText("1 geselecteerd").assertIsDisplayed()
+        compose.onNodeWithTag("selectionRestore").assertDoesNotExist()
         compose.onNodeWithTag("tile:media:2").performClick()
         compose.onNodeWithText("2 geselecteerd").assertIsDisplayed()
         compose.onNodeWithTag("selectionShare").performClick()

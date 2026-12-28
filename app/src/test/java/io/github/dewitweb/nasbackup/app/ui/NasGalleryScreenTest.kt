@@ -4,14 +4,21 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.NasError
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryState
+import io.github.dewitweb.nasbackup.app.gallery.NasRestoreRequest
+import io.github.dewitweb.nasbackup.app.gallery.Selection
+import io.github.dewitweb.nasbackup.app.restore.RestoreProgress
+import io.github.dewitweb.nasbackup.app.restore.RestoreState
 import io.github.dewitweb.nasbackup.app.gallery.monthTitle
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
@@ -87,5 +94,58 @@ class NasGalleryScreenTest {
         show(NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), emptyList())))
         compose.onNodeWithTag("folderSort").performClick()
         assertEquals(listOf("sort"), events)
+    }
+
+    private fun showWithRestore(state: NasGalleryState, restore: RestoreState = RestoreState()) = compose.setContent {
+        NasGalleryScreen(
+            state,
+            onOpenFolder = {},
+            onUp = {},
+            onRetry = {},
+            onOpenSettings = {},
+            onOpen = { events += "open:${it.name}" },
+            onStartSelection = { events += "select:${it.name}" },
+            onRestore = { events += "restore:${it.name}" },
+            onRestoreSelected = { events += "restoreSelected" },
+            onDismissRestore = { events += "dismiss" },
+            restore = restore,
+        )
+    }
+
+    private fun oneFile(selection: Selection = Selection(), request: NasRestoreRequest = NasRestoreRequest()) = NasGalleryState(
+        root = "/p", path = "/p", loading = false,
+        folder = NasFolder("/p", emptyList(), listOf(NasMedia(entry("/p/a.jpg", false), MediaKind.IMAGE))),
+        selection = selection, restore = request,
+    )
+
+    @Test
+    fun long_press_offers_restore_for_one_file() {
+        showWithRestore(oneFile())
+        compose.onNodeWithTag("nasTile:a.jpg").performTouchInput { longClick() }
+        compose.onNodeWithTag("restoreMenuItem").performClick()
+        assertEquals(listOf("restore:a.jpg"), events)
+    }
+
+    @Test
+    fun selection_bar_restores_the_selection() {
+        showWithRestore(oneFile(Selection(true, setOf("/p/a.jpg"))))
+        compose.onNodeWithTag("selectionRestore").performClick()
+        assertEquals(listOf("restoreSelected"), events)
+    }
+
+    @Test
+    fun restore_button_is_disabled_while_queuing() {
+        showWithRestore(oneFile(Selection(true, setOf("/p/a.jpg")), NasRestoreRequest(queuing = true)))
+        compose.onNodeWithTag("selectionRestore").assertIsNotEnabled()
+        compose.onNodeWithText("Terugzetten klaarzetten…").assertIsDisplayed()
+    }
+
+    @Test
+    fun shows_a_queue_failure_and_the_running_restore_without_notifications() {
+        showWithRestore(oneFile(request = NasRestoreRequest(failed = true)), RestoreState(running = RestoreProgress(1, 3)))
+        compose.onNodeWithText("Terugzetten kon niet worden gestart. Probeer het opnieuw.").assertIsDisplayed()
+        compose.onNodeWithText("Bezig met terugzetten: 1 van 3").assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        assertEquals(listOf("dismiss"), events)
     }
 }

@@ -28,9 +28,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 import java.time.ZoneId
 
 enum class NasError { NOT_CONFIGURED, UNREACHABLE, NEEDS_USER }
+
+/** Restore started from the NAS tab: being queued, [started] files queued, or [failed] to queue. */
+data class NasRestoreRequest(val queuing: Boolean = false, val started: Int? = null, val failed: Boolean = false)
 
 data class NasGalleryState(
     val root: String? = null,
@@ -49,6 +53,7 @@ data class NasGalleryState(
     val folderSortDescending: Boolean = false,
     /** Media picked for sharing, by path. */
     val selection: Selection = Selection(),
+    val restore: NasRestoreRequest = NasRestoreRequest(),
 ) {
     val canGoUp: Boolean get() = !continuous && path != null && root != null && path != root
 
@@ -100,11 +105,17 @@ class NasGalleryViewModel(
     hidden: Flow<Set<String>> = flowOf(emptySet()),
     /** NAS paths that were deleted. */
     deleted: Flow<String> = emptyFlow(),
+    /** Saves NAS paths as a restore list and queues it; null when this view cannot restore. */
+    private val startRestore: (suspend (List<String>) -> Unit)? = null,
+    private val onRestoreFailed: (Exception) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     private val selection = MutableStateFlow(Selection())
-    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection) { s, h, descending, picked ->
-        s.without(h).sortedFolders(descending).let { shown -> shown.copy(selection = picked.within(shown.media.mapTo(HashSet()) { it.path })) }
+    private val restore = MutableStateFlow(NasRestoreRequest())
+    val state: StateFlow<NasGalleryState> = combine(_state, hidden, folderSortDescending, selection, restore) { s, h, descending, picked, r ->
+        s.without(h).sortedFolders(descending).let { shown ->
+            shown.copy(selection = picked.within(shown.media.mapTo(HashSet()) { it.path }), restore = r)
+        }
     }
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
@@ -148,6 +159,39 @@ class NasGalleryViewModel(
     /** Leaves select mode. */
     fun clearSelection() {
         selection.value = Selection()
+    }
+
+    /** Restores the shown file at [path] to the phone in the background. */
+    fun restore(path: String) {
+        if (state.value.media.any { it.path == path }) queueRestore(listOf(path), endSelection = false)
+    }
+
+    /** Restores the selected files that are still shown; the selection is cleared once they are queued. */
+    fun restoreSelected() = queueRestore(state.value.selectedMedia.map { it.path }, endSelection = true)
+
+    fun dismissRestore() {
+        restore.update { if (it.queuing) it else NasRestoreRequest() }
+    }
+
+    private fun queueRestore(paths: List<String>, endSelection: Boolean) {
+        val start = startRestore ?: return
+        val unique = paths.distinct()
+        if (unique.isEmpty() || restore.value.queuing) return
+        restore.value = NasRestoreRequest(queuing = true)
+        viewModelScope.launch {
+            try {
+                start(unique)
+            } catch (e: CancellationException) {
+                restore.value = NasRestoreRequest()
+                throw e
+            } catch (e: Exception) {
+                onRestoreFailed(e)
+                restore.value = NasRestoreRequest(failed = true)
+                return@launch
+            }
+            if (endSelection) clearSelection()
+            restore.value = NasRestoreRequest(started = unique.size)
+        }
     }
 
     /** Starts again at the photo folder, e.g. after the settings changed. */

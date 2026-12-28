@@ -24,6 +24,7 @@ import org.junit.Test
 class RestoreViewModelTest {
     private val nas = FakeNas()
     private var failure: Exception? = null
+    private var startFailure: Exception? = null
     private val started = mutableListOf<List<String>>()
     private val running = MutableStateFlow<RestoreProgress?>(null)
     private val finished = MutableStateFlow<RestoreSummary?>(null)
@@ -39,7 +40,7 @@ class RestoreViewModelTest {
 
     private fun vm() = RestoreViewModel(
         walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) } },
-        startRestore = { started += it },
+        startRestore = { startFailure?.let { e -> throw e }; started += it },
         running = running,
         finished = finished,
         dismissedAt = savedDismissedAt,
@@ -120,5 +121,25 @@ class RestoreViewModelTest {
 
         finished.value = RestoreSummary("Teruggezet: 1. Stond al op de telefoon: 0. Mislukt: 0.", 20)
         assertEquals(20L, restarted.state.value.finished?.finishedAt)
+    }
+
+    @Test
+    fun `a restore that cannot be queued keeps the selection and reports it`() = runTest {
+        val vm = vm()
+        vm.toggle("/photo/a.jpg")
+        startFailure = IllegalStateException("Cannot save the restore list")
+
+        vm.start()
+
+        assertTrue(vm.state.value.startFailed)
+        assertFalse(vm.state.value.starting)
+        assertEquals(setOf("/photo/a.jpg"), vm.state.value.selected)
+        assertNull(vm.state.value.started)
+
+        startFailure = null
+        vm.start()
+        assertEquals(listOf(listOf("/photo/a.jpg")), started)
+        assertFalse(vm.state.value.startFailed)
+        assertEquals(0, vm.state.value.count)
     }
 }

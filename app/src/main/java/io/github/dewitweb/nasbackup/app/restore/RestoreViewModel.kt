@@ -30,6 +30,10 @@ data class RestoreState(
     /** Collecting all media of a folder and its subfolders. */
     val collecting: Boolean = false,
     val collectFailed: Boolean = false,
+    /** The selection is being queued; further starts are ignored until that is done. */
+    val starting: Boolean = false,
+    /** Queuing the selection failed; the selection is kept to try again. */
+    val startFailed: Boolean = false,
     /** Number of files of the restore that was just started, for a confirmation. */
     val started: Int? = null,
     val running: RestoreProgress? = null,
@@ -50,6 +54,7 @@ class RestoreViewModel(
     private val setDismissedAt: suspend (Long) -> Unit = {},
     /** Restarts restores whose lists were kept, e.g. after they could not start in the background. */
     resumeKept: suspend () -> Unit = {},
+    private val onStartFailed: (Exception) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(RestoreState())
     val state: StateFlow<RestoreState> = _state.asStateFlow()
@@ -69,7 +74,7 @@ class RestoreViewModel(
     }
 
     fun toggle(path: String) = _state.update {
-        it.copy(selected = if (path in it.selected) it.selected - path else it.selected + path, started = null)
+        it.copy(selected = if (path in it.selected) it.selected - path else it.selected + path, started = null, startFailed = false)
     }
 
     /** Adds all photos/videos in [folder] and its subfolders to the selection. */
@@ -92,16 +97,26 @@ class RestoreViewModel(
 
     fun clear() {
         collectJob?.cancel()
-        _state.update { it.copy(selected = emptySet(), collecting = false, collectFailed = false) }
+        _state.update { it.copy(selected = emptySet(), collecting = false, collectFailed = false, startFailed = false) }
     }
 
-    /** Starts restoring the selection in the background and clears it. */
+    /** Starts restoring the selection in the background and clears it once it is queued; on failure it is kept. */
     fun start() {
         val s = _state.value
-        if (s.selected.isEmpty() || s.collecting) return
+        if (s.selected.isEmpty() || s.collecting || s.starting) return
+        _state.update { it.copy(starting = true, startFailed = false, started = null) }
         viewModelScope.launch {
-            startRestore(s.selected.sorted())
-            _state.update { it.copy(selected = it.selected - s.selected, started = s.selected.size) }
+            try {
+                startRestore(s.selected.sorted())
+            } catch (e: CancellationException) {
+                _state.update { it.copy(starting = false) }
+                throw e
+            } catch (e: Exception) {
+                onStartFailed(e)
+                _state.update { it.copy(starting = false, startFailed = true) }
+                return@launch
+            }
+            _state.update { it.copy(selected = it.selected - s.selected, started = s.selected.size, starting = false) }
         }
     }
 

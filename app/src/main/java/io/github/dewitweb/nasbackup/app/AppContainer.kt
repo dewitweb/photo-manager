@@ -201,6 +201,8 @@ class AppContainer(private val context: Context) {
         setFolderSortDescending = { v -> if (!browseOnly) settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
+        startRestore = if (browseOnly) null else { paths -> startRestore(paths) },
+        onRestoreFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
     )
 
     val restoreQueue: RestoreQueue by lazy { RestoreQueue(File(context.filesDir, "restore")) }
@@ -214,9 +216,14 @@ class AppContainer(private val context: Context) {
             knownCapturedAt = database.contentIndex()::knownCapturedAt,
             recordBackedUp = { entity -> database.files().upsert(listOf(entity)) },
             mediaScanLock = mediaScanLock,
-            warn = { Log.w("NasBackupRestore", it) },
+            warn = { Log.w(RESTORE_TAG, it) },
         )
         return RestoreRunner(FallbackConnector(settings.sftpConfigs())::connect, restorer)
+    }
+
+    /** Saves [paths] as a restore list and queues it behind any running restore. */
+    private suspend fun startRestore(paths: List<String>) {
+        withContext(Dispatchers.IO) { RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, paths) }
     }
 
     fun resumeRestores() {
@@ -228,7 +235,7 @@ class AppContainer(private val context: Context) {
         val restores = workManager.getWorkInfosByTagFlow(RestoreWorker.TAG)
         return RestoreViewModel(
             walk = { walker -> nasSessions.use { walker.next(it, minMedia = 500) } },
-            startRestore = { paths -> withContext(Dispatchers.IO) { RestoreWorker.start(workManager, restoreQueue, paths) } },
+            startRestore = ::startRestore,
             resumeKept = { withContext(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(workManager, restoreQueue) } } },
             running = restores.map { infos ->
                 infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let { p ->
@@ -238,6 +245,7 @@ class AppContainer(private val context: Context) {
             finished = restores.map(RestoreWorker::lastSummary).distinctUntilChanged(),
             dismissedAt = settings.restoreResultDismissedAt,
             setDismissedAt = settings::setRestoreResultDismissedAt,
+            onStartFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
         )
     }
 
@@ -255,5 +263,9 @@ class AppContainer(private val context: Context) {
             retryFailed = dao::retryFailed,
             verifyNas = nasVerifier()::verify,
         )
+    }
+
+    private companion object {
+        const val RESTORE_TAG = "NasBackupRestore"
     }
 }

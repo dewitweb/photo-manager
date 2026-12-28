@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.DropdownMenu
@@ -31,7 +32,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 
-/** Box that runs [onClick] on tap and offers "Lock"/"Unlock" on long press, plus "Select" when [onSelect] is set. */
+/**
+ * Box that runs [onClick] on tap and offers "Lock"/"Unlock" on long press,
+ * plus "Select" when [onSelect] is set and "Restore" when [onRestore] is set.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LockMenuBox(
@@ -40,6 +44,7 @@ fun LockMenuBox(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
     onSelect: (() -> Unit)? = null,
+    onRestore: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -64,6 +69,17 @@ fun LockMenuBox(
                         onSelect()
                     },
                     modifier = Modifier.testTag("selectMenuItem"),
+                )
+            }
+            if (onRestore != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.gallery_restore)) },
+                    leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                    onClick = {
+                        menu = false
+                        onRestore()
+                    },
+                    modifier = Modifier.testTag("restoreMenuItem"),
                 )
             }
         }

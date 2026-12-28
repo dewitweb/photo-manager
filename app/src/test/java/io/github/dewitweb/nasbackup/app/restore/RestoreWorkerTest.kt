@@ -186,6 +186,28 @@ class RestoreWorkerTest {
     }
 
     @Test
+    fun `regression - a list that cannot be queued is removed, so trying again does not restore it twice`() = runBlocking {
+        val failed = runCatching {
+            RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/a.jpg")) { _, _ -> throw IllegalStateException("no") }
+        }
+        assertTrue(failed.isFailure)
+        assertTrue(queue.ids().isEmpty())
+        assertTrue(RestoreWorker.resumeAll(workManager, queue).isEmpty())
+    }
+
+    @Test
+    fun `a restore started while another is queued waits behind it and both lists are restored`() = runBlocking {
+        val first = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/a.jpg"))
+        val second = RestoreWorker.start(workManager, queue, listOf("/photo/Camera/2026/03/b.jpg"))
+        assertEquals(WorkInfo.State.BLOCKED, workManager.getWorkInfoById(second).get()!!.state)
+
+        assertEquals(WorkInfo.State.SUCCEEDED, run(first).state)
+        assertEquals(WorkInfo.State.SUCCEEDED, run(second).state)
+        assertEquals(2, phone.files.size)
+        assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
     fun `an unreachable NAS is retried a few times, other problems end the restore with a notification`() {
         val unreachable = RestoreReport(0, 0, emptyList(), listOf("/x.jpg"), RemoteFsException("timeout"))
         assertTrue(RestoreWorker.toResult(unreachable, attempt = 0) is Result.Retry)

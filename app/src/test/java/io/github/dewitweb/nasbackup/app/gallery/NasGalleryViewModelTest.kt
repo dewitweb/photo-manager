@@ -51,7 +51,18 @@ class NasGalleryViewModelTest {
         setFolderSortDescending = { folderSortDesc.value = it },
         hidden = hidden,
         deleted = deleted,
+        startRestore = { paths ->
+            restoreGate?.await()
+            restoreFailure?.let { throw it }
+            restored += listOf(paths)
+        },
+        onRestoreFailed = { restoreErrors += it },
     )
+
+    private val restored = mutableListOf<List<String>>()
+    private var restoreFailure: Exception? = null
+    private var restoreGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private val restoreErrors = mutableListOf<Exception>()
 
     private val hidden = kotlinx.coroutines.flow.MutableStateFlow(setOf<String>())
     private val deleted = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -225,5 +236,81 @@ class NasGalleryViewModelTest {
         vm.startSelection("/photo/Phone/a.jpg")
         vm.open("/photo/Phone/Camera")
         assertFalse(vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `restore from the menu queues one shown file and keeps the selection`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/b.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.startSelection("/photo/Phone/b.jpg")
+
+        vm.restore("/photo/Phone/a.jpg")
+        vm.restore("/photo/Phone/missing.jpg")
+
+        assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
+        assertEquals(NasRestoreRequest(started = 1), vm.state.value.restore)
+        assertEquals(1, vm.state.value.selection.count)
+        vm.dismissRestore()
+        assertEquals(NasRestoreRequest(), vm.state.value.restore)
+    }
+
+    @Test
+    fun `restoring the selection queues the shown selected files once and then ends select mode`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/b.jpg", byteArrayOf(1))
+        nas.put("/photo/Phone/c.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.startSelection("/photo/Phone/a.jpg")
+        vm.toggleSelected("/photo/Phone/b.jpg")
+        vm.toggleSelected("/photo/Phone/c.jpg")
+        hidden.value = setOf("/photo/Phone/c.jpg")
+        assertEquals(2, vm.state.value.selection.count)
+
+        vm.restoreSelected()
+
+        assertEquals(1, restored.size)
+        assertEquals(listOf("/photo/Phone/a.jpg", "/photo/Phone/b.jpg"), restored.single().sorted())
+        assertEquals(2, vm.state.value.restore.started)
+        assertFalse(vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `a restore that cannot be queued keeps the selection, reports it, and can be tried again`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.startSelection("/photo/Phone/a.jpg")
+        restoreFailure = IllegalStateException("Cannot save the restore list")
+
+        vm.restoreSelected()
+
+        assertTrue(vm.state.value.restore.failed)
+        assertEquals(1, restoreErrors.size)
+        assertEquals(1, vm.state.value.selection.count)
+        assertTrue(restored.isEmpty())
+
+        restoreFailure = null
+        vm.restoreSelected()
+        assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
+        assertFalse(vm.state.value.selection.active)
+    }
+
+    @Test
+    fun `repeated restore taps while queuing are ignored`() = runTest {
+        nas.put("/photo/Phone/a.jpg", byteArrayOf(1))
+        val vm = vm()
+        vm.startSelection("/photo/Phone/a.jpg")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        restoreGate = gate
+
+        vm.restoreSelected()
+        vm.restoreSelected()
+        vm.restore("/photo/Phone/a.jpg")
+        assertTrue(vm.state.value.restore.queuing)
+        assertTrue(vm.state.value.selection.active)
+
+        gate.complete(Unit)
+        assertEquals(listOf(listOf("/photo/Phone/a.jpg")), restored)
+        assertEquals(1, vm.state.value.restore.started)
     }
 }

@@ -33,6 +33,7 @@
     <string name="gallery_selected">Geselecteerd</string>
     <string name="gallery_selected_count">%1$d geselecteerd</string>
     <string name="gallery_share">Delen</string>
+    <string name="gallery_restore">Terugzetten naar telefoon</string>
     <string name="share_downloading">Bestanden ophalen van de NAS</string>
     <string name="share_progress">%1$s van %2$s</string>
     <string name="share_failed">Delen is mislukt. Controleer de verbinding met de NAS.</string>
@@ -117,6 +118,8 @@
     <string name="restore_clear">Selectie wissen</string>
     <string name="restore_selected">Geselecteerd</string>
     <string name="restore_collecting">Bestanden in deze map verzamelen…</string>
+    <string name="restore_queuing">Terugzetten klaarzetten…</string>
+    <string name="restore_queue_failed">Terugzetten kon niet worden gestart. Probeer het opnieuw.</string>
     <string name="restore_hint">Tik op foto\'s en video\'s om ze te kiezen.</string>
     <plurals name="restore_started">
         <item quantity="one">%1$d bestand wordt op de achtergrond teruggezet.</item>

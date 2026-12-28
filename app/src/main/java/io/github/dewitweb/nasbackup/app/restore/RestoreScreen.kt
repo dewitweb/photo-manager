@@ -77,8 +77,24 @@ fun RestoreScreen(
             )
             IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, stringResource(R.string.gallery_nas_refresh)) }
         }
+        RestoreStatus(state, onDismissFinished)
+        Box(Modifier.weight(1f)) {
+            when {
+                browse.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                browse.error != null -> NasErrorMessage(browse.error, onRetry, onOpenSettings)
+                browse.folder != null -> FolderGrid(browse, state, onOpenFolder, onToggle, onSelectFolder)
+            }
+        }
+        SelectionBar(state, onClear, onStart)
+    }
+}
+
+/** Progress of the running restore, or the result of the last one until it is dismissed. Shown in the NAS tab too. */
+@Composable
+internal fun RestoreStatus(state: RestoreState, onDismissFinished: () -> Unit) {
+    Column {
         state.running?.let { p ->
-            Text(stringResource(R.string.restore_progress, p.done, p.total), Modifier.padding(horizontal = 16.dp))
+            Text(stringResource(R.string.restore_progress, p.done, p.total), Modifier.padding(horizontal = 16.dp).testTag("restoreProgress"))
             LinearProgressIndicator(
                 progress = { if (p.total == 0) 0f else p.done.toFloat() / p.total },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -92,14 +108,6 @@ fun RestoreScreen(
                 }
             }
         }
-        Box(Modifier.weight(1f)) {
-            when {
-                browse.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                browse.error != null -> NasErrorMessage(browse.error, onRetry, onOpenSettings)
-                browse.folder != null -> FolderGrid(browse, state, onOpenFolder, onToggle, onSelectFolder)
-            }
-        }
-        SelectionBar(state, onClear, onStart)
     }
 }
 
@@ -159,6 +167,7 @@ private fun SelectionBar(state: RestoreState, onClear: () -> Unit, onStart: () -
         when {
             state.collecting -> Text(stringResource(R.string.restore_collecting))
             state.collectFailed -> Text(stringResource(R.string.gallery_nas_unreachable))
+            state.startFailed -> Text(stringResource(R.string.restore_queue_failed), Modifier.testTag("restoreStartFailed"))
             state.started != null -> Text(pluralStringResource(R.plurals.restore_started, state.started, state.started))
             state.count == 0 -> Text(stringResource(R.string.restore_hint))
         }
@@ -167,7 +176,7 @@ private fun SelectionBar(state: RestoreState, onClear: () -> Unit, onStart: () -
                 TextButton(onClick = onClear) { Text(stringResource(R.string.restore_clear)) }
                 Button(
                     onClick = onStart,
-                    enabled = state.count > 0 && !state.collecting,
+                    enabled = state.count > 0 && !state.collecting && !state.starting,
                     modifier = Modifier.weight(1f).testTag("restoreStart"),
                 ) { Text(stringResource(R.string.restore_start, state.count)) }
             }

@@ -141,7 +141,10 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         private const val MAX_ATTEMPTS = 5
         private const val BACKOFF_MINUTES = 1L
 
-        /** Queues the restore of list [requestId]; restores run one after another. Returns the work id. */
+        /**
+         * Queues the restore of list [requestId]; restores run one after another. Waits until WorkManager stored it,
+         * so a failure is thrown here. Returns the work id. Blocking; call on an I/O dispatcher.
+         */
         fun enqueue(workManager: WorkManager, requestId: String): UUID {
             val request = OneTimeWorkRequestBuilder<RestoreWorker>()
                 .setInputData(workDataOf(KEY_REQUEST to requestId))
@@ -150,16 +153,31 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
                 .addTag(TAG)
                 .addTag(REQUEST_TAG_PREFIX + requestId)
                 .build()
-            workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request).result.get()
             return request.id
         }
 
         /** Makes saving plus queuing a new list atomic with respect to [resumeAll], so no list is queued twice. */
         private val queueLock = Mutex()
 
-        /** Saves [paths] as a new list in [queue] and queues its restore. Blocking I/O; call on an I/O dispatcher. */
-        suspend fun start(workManager: WorkManager, queue: RestoreQueue, paths: List<String>): UUID =
-            queueLock.withLock { enqueue(workManager, queue.add(paths)) }
+        /**
+         * Saves [paths] as a new list in [queue] and queues its restore. When queuing fails the list is removed again,
+         * so a retry by the user does not restore the files twice. Blocking I/O; call on an I/O dispatcher.
+         */
+        suspend fun start(
+            workManager: WorkManager,
+            queue: RestoreQueue,
+            paths: List<String>,
+            queueWork: (WorkManager, String) -> UUID = ::enqueue,
+        ): UUID = queueLock.withLock {
+            val id = queue.add(paths)
+            try {
+                queueWork(workManager, id)
+            } catch (e: Exception) {
+                queue.remove(id)
+                throw e
+            }
+        }
 
         /**
          * Queues every list left in [queue] that has no unfinished work, e.g. one that gave up because it could not start

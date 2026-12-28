@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -38,10 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.restore.RestoreState
+import io.github.dewitweb.nasbackup.app.restore.RestoreStatus
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasMedia
 
@@ -62,6 +66,13 @@ fun NasGalleryScreen(
     onToggleSelected: (NasMedia) -> Unit = {},
     onShareSelected: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
+    /** Restores one file to the phone; null hides "Restore". */
+    onRestore: ((NasMedia) -> Unit)? = null,
+    onRestoreSelected: (() -> Unit)? = null,
+    onDismissRestore: () -> Unit = {},
+    /** Progress and result of the background restore, shared with the restore tab. */
+    restore: RestoreState? = null,
+    onDismissRestoreFinished: () -> Unit = {},
 ) {
     BackHandler(enabled = state.canGoUp, onBack = onUp)
     BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
@@ -70,10 +81,11 @@ fun NasGalleryScreen(
         onOpen = { media -> if (state.selection.active) onToggleSelected(media) else onOpen(media) },
         onToggleLock = onToggleLock,
         onSelect = onStartSelection,
+        onRestore = onRestore,
     )
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
-            SelectionBar(state.selection.count, onShareSelected, onCancelSelection)
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onRestoreSelected, restoreEnabled = !state.restore.queuing)
         } else {
             ViewModeBar(
                 byFolder = !state.continuous,
@@ -95,6 +107,8 @@ fun NasGalleryScreen(
             )
             IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, stringResource(R.string.gallery_nas_refresh)) }
         }
+        restore?.let { RestoreStatus(it, onDismissRestoreFinished) }
+        NasRestoreMessage(state.restore, onDismissRestore)
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, tiles, onLoadMore, onRetry, onOpenSettings)
@@ -160,6 +174,7 @@ private fun MediaTile(media: NasMedia, locked: Boolean, tiles: NasTileActions) {
         onToggleLock = { tiles.onToggleLock(media) },
         onClick = { tiles.onOpen(media) },
         onSelect = { tiles.onSelect(media) },
+        onRestore = tiles.onRestore?.let { restore -> { restore(media) } },
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("nasTile:${media.name}"),
     ) {
         NasMediaThumbnail(media)
@@ -174,7 +189,23 @@ private class NasTileActions(
     val onOpen: (NasMedia) -> Unit,
     val onToggleLock: (NasMedia) -> Unit,
     val onSelect: (NasMedia) -> Unit,
+    val onRestore: ((NasMedia) -> Unit)?,
 )
+
+/** Whether the restore asked for in this tab is being queued, was queued or could not be queued. */
+@Composable
+private fun NasRestoreMessage(request: NasRestoreRequest, onDismiss: () -> Unit) {
+    val text = when {
+        request.queuing -> stringResource(R.string.restore_queuing)
+        request.failed -> stringResource(R.string.restore_queue_failed)
+        request.started != null -> pluralStringResource(R.plurals.restore_started, request.started, request.started)
+        else -> return
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp).testTag("nasRestoreMessage"), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f))
+        if (!request.queuing) TextButton(onClick = onDismiss) { Text(stringResource(R.string.restore_finished_dismiss)) }
+    }
+}
 
 /** Thumbnail of a NAS photo/video filling its parent, with a play icon on videos. */
 @Composable
