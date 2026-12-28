@@ -48,7 +48,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Tijdlijn van lokale media met back-upstatus per item
 - [ ] Instellingen: mappen, bron-apps en losse foto's daarbinnen uitsluiten van de app; keuzes bewaren na herstart, zonder bestanden op telefoon of NAS te verwijderen
 - [x] NAS-weergave: mappen `jaar/maand` bladeren
-- [ ] Thumbnails van de NAS uit `@eaDir` (Synology), fallback naar zelf gegenereerde thumbnails met lokale cache
+- [x] Thumbnails van de NAS uit `@eaDir` (Synology), fallback naar zelf gegenereerde thumbnails met lokale cache
 - [x] Foto- en videoweergave op volledig scherm (lokaal en vanaf NAS)
 - [ ] Foto's/video's op de NAS verwijderen vanuit de galerij (expliciet, met bevestiging; bij voorkeur naar `#recycle`)
 - [ ] Delen via apps op de telefoon (Android-deelmenu): één of meer foto's/video's, vanaf de telefoon én vanaf de NAS (NAS-bestand eerst tijdelijk naar de telefoon, gedeeld via een tijdelijke link die na het delen vervalt)
