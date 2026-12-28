@@ -4,12 +4,13 @@ Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DS
 
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
 - **Buiten huis:** via een eigen VPN (OpenVPN op DSM, WireGuard) of directe SFTP-poort; geen cloud nodig.
-- **Geen cloud:** alles gaat rechtstreeks tussen telefoon en NAS; herkenning en labels gebeuren op de telefoon.
+- **Geen cloud:** alles gaat rechtstreeks tussen telefoon en NAS; herkenning en labels gebeuren op de telefoon. Enige uitzondering: de dagelijkse updatecontrole bij GitHub (zie App-updates; uit te zetten).
 - **Terugzetten:** in het NAS-tabblad, met lang drukken op een foto of map of via een selectie (er is geen apart tabblad). Elke foto toont of het origineel op de telefoon staat, ontbreekt (verwijderd of in de prullenbak) of onbekend is. Bestanden die op de telefoon staan worden niet teruggezet; bij onbekende bestanden vraagt de app eerst toestemming, omdat terugzetten dan een dubbele kopie kan maken.
 - **Database-back-up:** de app bewaart dagelijks een kopie van haar eigen database in `photomanager backup` onder de fotomap op de NAS (uit te zetten in de instellingen). Op een nieuwe telefoon kun je die terugzetten; bestaande back-ups worden nooit overschreven of verwijderd.
 - **Waarschuwing bij de start:** bij de eerste start (en na een update die de tekst wijzigt) toont de app een waarschuwing over gegevensverlies. Pas na akkoord werkt de app; tot dan maakt ze geen verbinding met de NAS en starten backups en terugzetten op de achtergrond niet (lijsten om terug te zetten blijven bewaard). Bij "Ik ga niet akkoord" sluit de app. Het akkoord wordt per versie van de waarschuwing bewaard. De app is geen gegarandeerde of volledige standaardbackup: maak voor belangrijke foto's en video's altijd ook een onafhankelijke, volledige backup.
 - **Taal:** in Instellingen kies je Nederlands of English. Standaard is de app Nederlands, ook op een Engelstalige telefoon. De keuze blijft bewaard na herstarten en geldt voor de schermen, meldingen en werk op de achtergrond, en bij een volgende start ook voor de waarschuwing. Foutteksten van de NAS of de verbinding blijven in hun oorspronkelijke taal.
-- **Downloadpagina:** de bron staat in `docs/download/` (nog niet gepubliceerd). Pas na akkoord met dezelfde waarschuwing toont de pagina, met JavaScript, de link naar de releasepagina; er is nog geen release.
+- **Downloadpagina:** de bron staat in `docs/download/` (nog niet gepubliceerd). Pas na akkoord met dezelfde waarschuwing toont de pagina, met JavaScript, de link naar de officiële pagina met de nieuwste release; er is nog geen release.
+- **App-updates (zonder app store):** de code is klaar, maar er is nog geen gepubliceerde release, dus nog niets om te installeren. Na akkoord met de waarschuwing zoekt de app één keer per dag bij GitHub (`api.github.com`) naar de nieuwste release van dit project; GitHub ziet daarbij het IP-adres van de telefoon. Dit staat standaard aan en is uit te zetten in Instellingen → App-updates, waar je ook zelf kunt zoeken en installeren. Een nieuwe versie wordt één keer gemeld (melding en venster); downloaden en installeren gebeurt alleen na "Installeren", en Android vraagt altijd om bevestiging. De app controleert de download (grootte, SHA-256 als GitHub die geeft, pakketnaam, versie, Android-versie en dezelfde ondertekeningssleutel) en installeert niet tijdens een backup, terugzetactie, verwijdering of database-import. Terwijl een installatie wacht, weigert de app een nieuwe verwijdering of database-import met een melding (er verandert niets; start die na de update opnieuw); backups en terugzetten op de achtergrond starten later vanzelf en een wachtende terugzetlijst blijft bewaard. Dit duurt tot Android de installatie niet meer open heeft (geen vaste tijd); de app meldt het als Android die open houdt. Na de installatie sluit Android de app; open die opnieuw. Een debug-/testversie kan niet worden bijgewerkt met een officiële release; de app verwijdert nooit zelf iets.
 - **Modules:**
   - `backup-core` – platformonafhankelijke Kotlin/JVM-kern (SFTP, upload met hervatten en controle, indeling op de NAS, terugzetten). Herbruikbaar voor een latere desktopversie.
   - `app` – Android-app (Jetpack Compose): backup op de achtergrond, galerij, ruimte vrijmaken, terugzetten.
@@ -30,6 +31,14 @@ export JAVA_HOME=/snap/android-studio/current/jbr   # of een andere JDK
 ./gradlew test                 # volledige regressiesuite (kern + app)
 ./gradlew :app:assembleDebug   # debug-APK
 ```
+
+### Release ondertekenen en publiceren (nog niet gedaan)
+
+Er is nog geen ondertekeningssleutel en geen release. `./gradlew test` en debug-builds hebben de sleutel niet nodig; `:app:assembleRelease` stopt met een duidelijke fout zolang die ontbreekt. De sleutel komt nooit in git (`.gitignore` sluit `keystore.properties`, `*.jks` en `*.keystore` uit). Geef de sleutel op via de omgevingsvariabelen `NAS_BACKUP_KEYSTORE_FILE`, `NAS_BACKUP_KEYSTORE_PASSWORD`, `NAS_BACKUP_KEY_ALIAS` en `NAS_BACKUP_KEY_PASSWORD`, of via een eigen `keystore.properties` in de projectmap met `storeFile`, `storePassword`, `keyAlias` en `keyPassword`.
+
+- **Sleutel bewaren:** alle updates moeten met dezelfde sleutel ondertekend zijn; zonder die sleutel kan geen enkele geïnstalleerde app nog worden bijgewerkt. Bewaar het sleutelbestand en de wachtwoorden versleuteld op minstens twee plekken buiten deze computer (bijv. een wachtwoordmanager en een offline kopie), en nooit in de repository of op GitHub.
+- **Release:** verhoog `versionCode` en `versionName`, bouw `:app:assembleRelease` en publiceer op GitHub een gewone release (geen concept, geen pre-release) met precies één bestand `nas-backup-<versionName>-<versionCode>.apk`. De app leest de versiecode uit die bestandsnaam en controleert die met de APK zelf.
+- **Van debug naar release:** een geïnstalleerde debug-versie is met een andere sleutel ondertekend. Maak eerst een databasebackup, verwijder de debug-versie zelf en installeer daarna de release.
 
 ## Handmatig testen zonder echte NAS
 

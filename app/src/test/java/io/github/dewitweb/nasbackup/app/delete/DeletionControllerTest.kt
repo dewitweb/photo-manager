@@ -15,6 +15,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeletionControllerTest {
@@ -107,5 +109,12 @@ class DeletionControllerTest {
         controller.schedule(plan)
         advanceTimeBy(5_001)
         assertEquals(listOf<Throwable?>(cause), reported)
+    }
+
+    @Test
+    fun `a deletion refused during an app update says so and that nothing changed`() {
+        val refused = DeleteResult(plan, DeleteOutcome.Failed(phoneTrashed = false, cause = UpdatePendingException()))
+        assertEquals(R.string.update_pending_blocked, finishedMessage(refused))
+        assertEquals(R.string.delete_failed_nas, finishedMessage(DeleteResult(plan, DeleteOutcome.Failed(phoneTrashed = false))))
     }
 }

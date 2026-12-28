@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -58,6 +59,9 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
 
         fun runner(settings: NasSettings): RestoreRunner
 
+        /** Closed when the restore ends; null while an app update is being installed (see the container's gate). */
+        fun tryEnterWork(): AutoCloseable?
+
         suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) = worker.setForeground(info)
     }
 
@@ -70,6 +74,8 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         override suspend fun riskAccepted() = container.awaitRiskAccepted()
 
         override fun runner(settings: NasSettings) = container.restoreRunner(settings)
+
+        override fun tryEnterWork(): AutoCloseable? = container.operations.tryEnter()
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -90,6 +96,25 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             queue.remove(id)
             return@withContext finished(applicationContext.getString(R.string.attention_not_configured))
         }
+        // An app update is being installed and may stop the app: nothing is written; the list stays and the restore runs
+        // later. The wait is counted apart, so it does not use up the attempts for an unreachable NAS.
+        val ticket = deps.tryEnterWork() ?: return@withContext try {
+            notify(
+                BackupNotifications.ID_RESTORE_WAITING,
+                BackupNotifications.restoreWaiting(applicationContext, applicationContext.getString(R.string.update_pending_work_waiting)),
+            )
+            queue.addUpdateWait(id)
+            Result.retry()
+        } catch (e: IOException) {
+            // Without the count the next run could give up too early; the list stays for resumeAll when the app opens.
+            Log.w(LOG_TAG, "Cannot count the wait for an app update", e)
+            Result.success()
+        }
+        val attempt = (runAttemptCount - queue.updateWaits(id)).coerceAtLeast(0)
+        ticket.use { restore(id, queue, paths, settings, attempt) }
+    }
+
+    private suspend fun restore(id: String, queue: RestoreQueue, paths: List<String>, settings: NasSettings, attempt: Int): Result {
         try {
             deps.startForeground(this@RestoreWorker, foregroundInfo(0, paths.size, null))
         } catch (_: IllegalStateException) {
@@ -97,7 +122,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             // Nothing was written to the phone yet; keep the list, retry later and let the user continue from the app.
             // After a few attempts stop retrying (so restores chained behind it can run); the list stays for resumeAll.
             notify(BackupNotifications.ID_RESTORE_WAITING, BackupNotifications.restoreWaiting(applicationContext))
-            return@withContext if (runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
+            return if (attempt + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
         }
         var lastUpdate = 0L
         val report = deps.runner(settings).run(
@@ -116,8 +141,8 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             },
             bytes = { _, _ -> if (isStopped) throw CancellationException("Restore stopped") },
         )
-        val result = toResult(report, runAttemptCount)
-        if (result is Result.Retry) {
+        val result = toResult(report, attempt)
+        return if (result is Result.Retry) {
             queue.replace(id, report.notProcessed)
             result
         } else {

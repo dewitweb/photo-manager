@@ -72,7 +72,16 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 ### Language and consent
 - **Language choice**: Settings main screen. Choose Dutch (Nederlands) or English. Takes effect immediately; default is Dutch.
 - **Risk consent**: the app displays a warning on first launch and again if the warning version changes (not on every app update); must accept to proceed. No connection to NAS or background work until accepted (see [Important scope note](#important-scope-note)).
-- **No tracking**: no analytics, crash reporting, or cloud services. No data sent to any third party.
+- **No tracking**: no analytics, crash reporting, or cloud services. The only contact with a third party is the daily update check with GitHub (see App updates); you can turn it off.
+
+### App updates (without an app store)
+- **Status**: the code is available, but no release has been published yet, so there is nothing to install yet.
+- **Daily check**: after you accept the risk warning, the app asks GitHub (`api.github.com`) once a day for the newest release of this project. GitHub sees your IP address. On by default; turn it off in **Settings → App updates**.
+- **Your choice**: a new version is announced once (notification and popup). **Later** hides the popup for that version; it stays available in the settings. Nothing is downloaded or installed until you tap **Install**, and Android always asks you to confirm.
+- **Checks**: only the official release (no draft or pre-release) with exactly one APK from GitHub over HTTPS. The app checks the size, the SHA-256 when GitHub provides it, the package name, the version, the Android version and that the APK is signed with the same key as the installed app. Android does the final signature check.
+- **Never during work**: no install starts while a backup, restore, delete or database import runs. While an install waits, a delete or database import that you start is refused with a message (nothing changes; start it again after the update). Background backups and restores start later by themselves; a waiting restore keeps its list of files. This lasts until Android no longer has the installation open, not for a fixed time; if Android keeps it open (also after the app was stopped, or after you left Android's screen with Home), the app says so when you open it and **Stop** tries to end it. A waiting backup or restore shows a notification.
+- **After the install**: Android closes the app; open it again to use the new version.
+- **Test (debug) versions** cannot be updated with an official release. The app never uninstalls anything itself.
 
 ## Important scope note
 
@@ -95,8 +104,7 @@ Photo Manager is a management app for a **one-way backup workflow**, not a guara
 - Subject recognition (dogs, documents, beaches)
 - Alternative cloud backup targets (OneDrive, Dropbox, Google Photos)
 - Configuration backup (planned)
-- GitHub auto-updates (planned)
-- Published APK release (not yet available; will be announced when available)
+- Published APK release (not yet available; will be announced when available). The update code is in the app, but it has nothing to install until a release is published.
 - VPN requirement (back up away from home only when a VPN is active) and setup guides for outside-home access.
 
 See [ROADMAP.md](../ROADMAP.md) for other planned features and phases.

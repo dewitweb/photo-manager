@@ -1,10 +1,30 @@
 // Copyright (C) 2026 Wouter de Wit
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+}
+
+/**
+ * Release signing key, never in git: from environment variables, else from the untracked keystore.properties in the
+ * project root (see README). Debug builds and tests do not need it; only packaging a release fails without it.
+ */
+val releaseSigning: Map<String, String>? = run {
+    val file = rootProject.file("keystore.properties")
+    val props = Properties()
+    if (file.isFile) file.inputStream().use(props::load)
+    val keys = mapOf(
+        "storeFile" to "NAS_BACKUP_KEYSTORE_FILE",
+        "storePassword" to "NAS_BACKUP_KEYSTORE_PASSWORD",
+        "keyAlias" to "NAS_BACKUP_KEY_ALIAS",
+        "keyPassword" to "NAS_BACKUP_KEY_PASSWORD",
+    )
+    val values = keys.mapValues { (prop, env) -> providers.environmentVariable(env).orNull ?: props.getProperty(prop) }
+    if (values.values.all { !it.isNullOrBlank() }) values.mapValues { it.value!! } else null
 }
 
 android {
@@ -23,9 +43,21 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        releaseSigning?.let { key ->
+            create("release") {
+                storeFile = rootProject.file(key.getValue("storeFile"))
+                storePassword = key.getValue("storePassword")
+                keyAlias = key.getValue("keyAlias")
+                keyPassword = key.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseSigning != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -58,6 +90,20 @@ android {
         getByName("debug").assets.directories.add("$projectDir/schemas")
     }
 }
+
+val releaseSigningMissing = releaseSigning == null
+val checkReleaseSigning by tasks.registering {
+    description = "Fails a release build without the release signing key."
+    doLast {
+        if (releaseSigningMissing) {
+            throw GradleException(
+                "No release signing key. Set NAS_BACKUP_KEYSTORE_FILE, NAS_BACKUP_KEYSTORE_PASSWORD, NAS_BACKUP_KEY_ALIAS and " +
+                    "NAS_BACKUP_KEY_PASSWORD, or create the untracked keystore.properties (see README). Debug builds and tests do not need it.",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "packageRelease" || it.name == "packageReleaseBundle" }.configureEach { dependsOn(checkReleaseSigning) }
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")

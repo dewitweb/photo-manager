@@ -35,16 +35,24 @@ class BackupWorker(context: Context, params: WorkerParameters, private val riskA
      * first upload to a NAS the user chooses whether to restore a database backup found there; until then nothing is
      * uploaded. After a finished backup the database itself is backed up, at most once a day.
      * Without an accepted risk warning nothing starts (no foreground service, no connection) and the run is not retried;
-     * the periodic backup checks again at its next run.
+     * the periodic backup checks again at its next run. While an app update is being installed it does not start either
+     * and is retried later; see [io.github.dewitweb.nasbackup.app.update.OperationGate].
      */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!riskAccepted()) {
             notify(BackupNotifications.ID_ATTENTION, applicationContext.getString(R.string.risk_consent_needed))
             return@withContext Result.failure(workDataOf(KEY_OUTCOME to OUTCOME_RISK_NOT_ACCEPTED))
         }
-        setForeground(foregroundInfo(0, 0, null))
-        val dbBackup = container.dbBackup
-        dbBackup.runLock.withLock { backUp(dbBackup) }
+        // An app update is being installed and may stop the app: the backup starts later (retry), it is not lost.
+        val ticket = container.operations.tryEnter() ?: run {
+            notify(BackupNotifications.ID_ATTENTION, applicationContext.getString(R.string.update_pending_work_waiting))
+            return@withContext Result.retry()
+        }
+        ticket.use {
+            setForeground(foregroundInfo(0, 0, null))
+            val dbBackup = container.dbBackup
+            dbBackup.runLock.withLock { backUp(dbBackup) }
+        }
     }
 
     private suspend fun backUp(dbBackup: DbBackupService): Result {

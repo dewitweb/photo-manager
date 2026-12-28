@@ -25,6 +25,10 @@ object BackupNotifications {
     /** Database backup failed, or a database backup on the NAS waits for the user's restore choice. */
     const val ID_DB_BACKUP = 6
 
+    /** A newer app version is available; see [io.github.dewitweb.nasbackup.app.update.UpdateCheckWorker]. */
+    const val ID_UPDATE = 7
+    const val CHANNEL_UPDATES = "app_updates"
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -33,7 +37,20 @@ object BackupNotifications {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ATTENTION, context.getString(R.string.channel_attention), NotificationManager.IMPORTANCE_DEFAULT),
         )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_UPDATES, context.getString(R.string.channel_updates), NotificationManager.IMPORTANCE_DEFAULT),
+        )
     }
+
+    /** Tapping opens the app, which offers the update; nothing is downloaded before the user agrees there. */
+    fun updateAvailable(context: Context, versionName: String) =
+        NotificationCompat.Builder(context, CHANNEL_UPDATES)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(context.getString(R.string.update_notification_title))
+            .setContentText(context.getString(R.string.update_notification_text, versionName))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
 
     fun progress(
         context: Context,

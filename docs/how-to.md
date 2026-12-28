@@ -162,6 +162,24 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
 5. Until accepted, the app does not connect to the NAS and no background work starts.
 6. The warning is shown again only if the warning version changes (not on every app update).
 
+## App updates
+
+No release has been published yet, so for now a check reports that there is no published version.
+
+### Install an update
+1. When a new version is found, the app shows a notification and a popup once.
+2. Tap **Install** to download it; tap **Later** to hide the popup for this version.
+3. If Android asks, tap **Give permission** and allow **Install unknown apps** for Photo Manager, then go back. On Android 11 Android can close the app: open it again and tap **Install** again.
+4. Confirm the installation in Android's screen. Android then closes the app; open it again to use the new version. Settings and data stay.
+5. If a backup, restore, delete or database import runs, the app tells you to wait; tap **Try again** after it is done.
+6. While an install waits for you, a delete or database import that you start is not done: the app says so, nothing changes, and you start it again after the update. Backups and restores in the background start later by themselves; a waiting restore keeps its list of files.
+7. If the app says that Android still has the installation open, confirm or cancel it in Android's screen, or tap **Stop**. Backups and other work wait until Android has ended it. The app shows this each time you open it, also when you chose **Later** for the update, and a notification tells you when a backup or restore waits for it.
+
+### Turn off or check yourself
+1. Open **Settings → App updates**.
+2. Switch off **Look for a new version every day** to stop the daily contact with GitHub (GitHub sees your IP address when the app checks).
+3. Tap **Look now** to check yourself, and **Install** when a newer version is shown.
+
 **Note**: The app is a management tool, not a guaranteed backup. See [features.md: Important scope note](features.md#important-scope-note). Always keep independent, versioned backups outside this app.
 
 ## Future features
@@ -171,7 +189,6 @@ Step-by-step instructions for Photo Manager on Android. See [features.md](featur
 - Person, label, and place recognition
 - Alternative backup targets (OneDrive, Dropbox, Google Photos)
 - Configuration backup (planned)
-- GitHub auto-updates (planned)
 - Published APK release (planned; not yet available)
 
 See [ROADMAP.md](../ROADMAP.md) for details.

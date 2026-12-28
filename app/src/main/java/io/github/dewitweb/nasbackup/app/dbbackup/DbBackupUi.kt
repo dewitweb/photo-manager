@@ -37,6 +37,7 @@ import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
 import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +65,9 @@ sealed interface DbBackupMessage {
     data object NoneFound : DbBackupMessage
     data class Restored(val result: ImportResult, val waiting: Int) : DbBackupMessage
     data class RestoreFailed(val error: String) : DbBackupMessage
+
+    /** An app update is being installed; the restore did not start. */
+    data object UpdatePending : DbBackupMessage
     data class ListFailed(val error: String) : DbBackupMessage
 
     /** Wrong password or host key while looking for backups: fixed in the settings, nothing is chosen. */
@@ -169,6 +173,8 @@ class DbBackupViewModel(
             val (result, reconciled) = service.restore(settings, entry)
             ui.update { it.copy(choice = null, undecided = false, message = DbBackupMessage.Restored(result, reconciled.waiting)) }
             onDecided(settings)
+        } catch (_: UpdatePendingException) {
+            ui.update { it.copy(message = DbBackupMessage.UpdatePending) }
         } catch (e: IOException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         } catch (e: SQLException) {
@@ -333,6 +339,7 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
         R.string.db_restore_done, message.result.onNas, message.result.goneFromNas, message.result.exclusions, message.waiting,
     )
     is DbBackupMessage.RestoreFailed -> stringResource(R.string.db_restore_failed, message.error)
+    DbBackupMessage.UpdatePending -> stringResource(R.string.update_pending_blocked)
     is DbBackupMessage.ListFailed -> stringResource(R.string.db_restore_list_failed, message.error)
 }
 

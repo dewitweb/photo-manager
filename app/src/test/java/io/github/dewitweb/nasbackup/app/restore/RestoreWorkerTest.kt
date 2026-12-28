@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.restore
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -27,6 +28,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import androidx.work.testing.WorkManagerTestInitHelper
+import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.backup.InMemoryUploadIndex
@@ -66,6 +69,8 @@ class RestoreWorkerTest {
     private var riskAccepted = true
     private var runnersMade = 0
     private var foregroundStarts = 0
+    private var updatePending = false
+    private var workOpen = 0
 
     private val deps = object : RestoreWorker.Dependencies {
         override val queue get() = this@RestoreWorkerTest.queue
@@ -82,6 +87,8 @@ class RestoreWorkerTest {
                 restorer = PhoneRestorer(phone, settings.photoBaseDir, { emptyList() }, InMemoryUploadIndex()),
             )
         }
+
+        override fun tryEnterWork(): AutoCloseable? = if (updatePending) null else AutoCloseable { workOpen-- }.also { workOpen++ }
 
         override suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) {
             foregroundStarts++
@@ -140,6 +147,64 @@ class RestoreWorkerTest {
         assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
         assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
         assertTrue(queue.ids().isEmpty())
+    }
+
+    @Test
+    fun `a restore does not start while an app update is pending and runs afterwards with its list`() {
+        updatePending = true
+        val paths = listOf("/photo/Camera/2026/03/a.jpg")
+        val request = queue.add(paths)
+        val id = RestoreWorker.enqueue(workManager, request)
+        val waited = run(id)
+
+        assertEquals(WorkInfo.State.ENQUEUED, waited.state)
+        assertEquals(0, runnersMade + foregroundStarts)
+        assertEquals(paths, queue.load(request))
+        assertTrue(phone.files.isEmpty())
+        val shown = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(BackupNotifications.ID_RESTORE_WAITING)
+        assertEquals(context.getString(R.string.update_pending_work_waiting), shown.extras.getString(Notification.EXTRA_TEXT))
+
+        updatePending = false
+        val driver = WorkManagerTestInitHelper.getTestDriver(context)!!
+        driver.setInitialDelayMet(id)
+        driver.setAllConstraintsMet(id)
+        var waits = 0
+        while (!workManager.getWorkInfoById(id).get()!!.state.isFinished && waits++ < 500) Thread.sleep(10)
+        assertEquals(WorkInfo.State.SUCCEEDED, workManager.getWorkInfoById(id).get()!!.state)
+        assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
+        assertEquals(0, workOpen)
+    }
+
+    @Test
+    fun `regression - waiting for an app update does not use up the attempts for an unreachable NAS`() {
+        val paths = listOf("/photo/Camera/2026/03/a.jpg", "/photo/Camera/2026/03/b.jpg")
+        val request = queue.add(paths)
+        fun attempt(count: Int) = runBlocking {
+            TestListenableWorkerBuilder<RestoreWorker>(context)
+                .setInputData(workDataOf(RestoreWorker.KEY_REQUEST to request))
+                .setWorkerFactory(factory)
+                .setRunAttemptCount(count)
+                .build()
+                .doWork()
+        }
+
+        updatePending = true
+        repeat(7) { assertTrue(attempt(it) is Result.Retry) }
+        assertEquals(7, queue.updateWaits(request))
+        assertEquals(0, runnersMade)
+
+        // The first real attempt after the waits finds the NAS unreachable: retried, the list stays.
+        updatePending = false
+        connections += { throw RemoteFsException("timeout") }
+        assertTrue(attempt(7) is Result.Retry)
+        assertEquals(paths, queue.load(request))
+
+        // The genuine budget still ends: after the last real attempt the restore gives up and reports it.
+        connections += { throw RemoteFsException("timeout") }
+        assertTrue(attempt(7 + 4) is Result.Success)
+        assertTrue(queue.ids().isEmpty())
+        assertEquals(0, queue.updateWaits(request))
+        assertEquals(0, workOpen)
     }
 
     @Test

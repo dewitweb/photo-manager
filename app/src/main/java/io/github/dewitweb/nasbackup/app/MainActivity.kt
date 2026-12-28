@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -81,6 +82,11 @@ import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.update.UpdateCheckWorker
+import io.github.dewitweb.nasbackup.app.update.UpdateDialog
+import io.github.dewitweb.nasbackup.app.update.UpdateSettings
+import androidx.core.net.toUri
+import androidx.work.WorkManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -99,6 +105,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         enableEdgeToEdge()
+        // Each time the screen is in front with the risk warning accepted (also when the acceptance is only read after
+        // a cold start): a pending install is shown, and after Android's "install unknown apps" screen the update goes on.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                container.riskAccepted.collect { accepted -> if (accepted == true) container.updates.onResumed() }
+            }
+        }
         setContent {
             MaterialTheme {
                 // Nothing of the app (and no NAS connection) starts before the risk warning is accepted.
@@ -250,6 +263,41 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
         val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+        val updates = container.updates
+        val updateStored by updates.stored.collectAsStateWithLifecycle(initialValue = null)
+        val updatePhase by updates.phase.collectAsStateWithLifecycle()
+        // The daily check runs only after the risk warning is accepted (this screen) and while the user keeps it on.
+        val autoCheck = updateStored?.autoCheck
+        LaunchedEffect(autoCheck) {
+            if (autoCheck != null) UpdateCheckWorker.schedule(WorkManager.getInstance(applicationContext), autoCheck)
+        }
+        // Android's install confirmation is started once, by the visible screen; a recreated screen does not start it again.
+        LaunchedEffect(Unit) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                updates.userAction.collect { offered ->
+                    if (offered == null) return@collect
+                    // Null when the install ended meanwhile: a stale confirmation is never shown.
+                    val intent = updates.takeUserAction() ?: return@collect
+                    try {
+                        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: ActivityNotFoundException) {
+                        Log.w(UPDATE_TAG, "Cannot show the install confirmation", e)
+                        updates.userActionFailed()
+                    }
+                }
+            }
+        }
+        val openInstallPermission = {
+            // Holds back backup, restore and delete first: on Android 11 granting this stops the app.
+            if (updates.beforePermissionScreen()) {
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+                } catch (e: ActivityNotFoundException) {
+                    Log.w(UPDATE_TAG, "Cannot open the install permission screen", e)
+                    updates.onResumed()
+                }
+            }
+        }
         var showAllMissing by rememberSaveable { mutableStateOf(false) }
 
         Scaffold(
@@ -340,6 +388,21 @@ class MainActivity : ComponentActivity() {
                         dbBackup = {
                             DbBackupSection(dbState, onBackupNow = dbVm::backupNow, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
                         },
+                        updates = {
+                            updateStored?.let { stored ->
+                                UpdateSettings(
+                                    stored = stored,
+                                    installedName = installedVersionName(),
+                                    installedCode = updates.installedCode,
+                                    phase = updatePhase,
+                                    onAutoCheck = { enabled -> scope.launch { updates.setAutoCheck(enabled) } },
+                                    onCheckNow = updates::checkNow,
+                                    onInstall = updates::startInstall,
+                                    onCancel = updates::cancel,
+                                )
+                            }
+                        },
+                        updatesSummary = stringResource(R.string.update_installed_version, installedVersionName()),
                     )
                 }
             }
@@ -359,6 +422,18 @@ class MainActivity : ComponentActivity() {
             )
         }
         ShareProgressDialog(share)
+        updateStored?.let { stored ->
+            UpdateDialog(
+                stored = stored,
+                installedCode = updates.installedCode,
+                phase = updatePhase,
+                onInstall = updates::startInstall,
+                onLater = updates::dismiss,
+                onOpenPermission = openInstallPermission,
+                onCancel = updates::cancel,
+                onAcknowledge = updates::acknowledge,
+            )
+        }
         DbBackupDialogs(
             dbState,
             onRestore = dbVm::restore,
@@ -448,6 +523,8 @@ class MainActivity : ComponentActivity() {
         add(Manifest.permission.ACCESS_MEDIA_LOCATION)
     }.toTypedArray()
 
+    private fun installedVersionName(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+
     /** Full access is required; "selected photos only" access would silently skip most of the gallery. */
     private fun hasMediaPermission(): Boolean {
         val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -462,6 +539,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_RESUME_RESTORE = "io.github.dewitweb.nasbackup.RESUME_RESTORE"
         private const val MISSING_TAG = "NasBackupMissing"
         private const val CONSENT_TAG = "NasBackupConsent"
+        private const val UPDATE_TAG = "NasBackupUpdate"
 
         /** Without a NAS the NAS tab is hidden. */
         internal fun visibleTabs(target: BackupTargetState): List<Tab> =

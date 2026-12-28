@@ -25,7 +25,19 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
+import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
+import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
+import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
+import io.github.dewitweb.nasbackup.app.update.ApkDownloader
+import io.github.dewitweb.nasbackup.app.update.HttpsTransport
+import io.github.dewitweb.nasbackup.app.update.OperationGate
+import io.github.dewitweb.nasbackup.app.update.TrustedFetcher
+import io.github.dewitweb.nasbackup.app.update.UpdateChecker
+import io.github.dewitweb.nasbackup.app.update.UpdateController
+import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import io.github.dewitweb.nasbackup.app.update.UpdatePlatform
+import io.github.dewitweb.nasbackup.app.update.UpdatePrefs
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
@@ -151,6 +163,7 @@ class AppContainer(private val context: Context) {
                 onSettled = ::onSettled,
                 mediaScanLock = mediaScanLock,
             ),
+            operations = operations,
         )
     }
 
@@ -239,7 +252,51 @@ class AppContainer(private val context: Context) {
 
     /** Swipe deletes from the gallery viewer, run after an undo window even when the viewer was closed. */
     val deletions: DeletionController by lazy {
-        DeletionController(appScope, deleteExecutor::execute, onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) })
+        DeletionController(appScope, ::executeDelete, onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) })
+    }
+
+    /** A delete does not start while an app update is being installed; the items show again and the user can retry. */
+    private suspend fun executeDelete(plan: DeletePlan): DeleteOutcome {
+        val ticket = operations.tryEnter() ?: return DeleteOutcome.Failed(phoneTrashed = false, cause = UpdatePendingException())
+        return ticket.use { deleteExecutor.execute(plan) }
+    }
+
+    private val updatePlatform: UpdatePlatform by lazy { AndroidUpdatePlatform(context) }
+
+    private val updateDownloader: ApkDownloader by lazy {
+        ApkDownloader(TrustedFetcher(HttpsTransport()), File(context.noBackupFilesDir, "update"))
+    }
+
+    /**
+     * Keeps app updates and backup, restore, delete and database import apart; see [OperationGate]. An install hold ends
+     * only when Android reports no install session of this app; when Android cannot be asked, it stays.
+     */
+    val operations: OperationGate by lazy {
+        OperationGate(
+            File(context.noBackupFilesDir, "update-hold"),
+            ownedSessions = {
+                try {
+                    updatePlatform.ownedSessions()
+                } catch (e: RuntimeException) {
+                    Log.w(AndroidUpdatePlatform.TAG, "Cannot list the install sessions", e)
+                    null
+                }
+            },
+            busyElsewhere = { deletions.hidden.value.isNotEmpty() },
+        )
+    }
+
+    /** Store-free app updates from the project's GitHub releases; see [UpdateController]. */
+    val updates: UpdateController by lazy {
+        UpdateController(
+            prefs = UpdatePrefs(context.settingsStore),
+            checker = UpdateChecker(TrustedFetcher(HttpsTransport())) { updatePlatform.installed().versionCode },
+            downloader = updateDownloader,
+            platform = updatePlatform,
+            gate = operations,
+            scope = appScope,
+            io = Dispatchers.IO,
+        )
     }
 
     /** Temporary copies of NAS files for the share sheet; see the FileProvider in the manifest. */

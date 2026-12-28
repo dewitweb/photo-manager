@@ -4,7 +4,8 @@
 // The link is only created after the user accepts the warning, and on every visit again: nothing is remembered.
 (function () {
   "use strict";
-  var RELEASES = "https://github.com/dewitweb/nas-backup/releases";
+  // Only the official "latest release" page of the project; never a direct file link.
+  var RELEASES = "https://github.com/dewitweb/nas-backup/releases/latest";
   var choice = document.getElementById("choice");
   var download = document.getElementById("download");
   var declined = document.getElementById("declined");

@@ -3,6 +3,8 @@
 
 package io.github.dewitweb.nasbackup.app.backup
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,13 +13,18 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.NasBackupApp
+import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.update.UpdateHold
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlinx.coroutines.runBlocking
 
@@ -77,6 +84,26 @@ class BackupWorkerTest {
         assertTrue(result is Result.Failure)
         assertEquals(BackupWorker.OUTCOME_RISK_NOT_ACCEPTED, result.outputData.getString(BackupWorker.KEY_OUTCOME))
         assertEquals(0, foregroundStarts)
+    }
+
+    @Test
+    fun `while an app update is pending a backup starts nothing and runs later`() {
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                BackupWorker(appContext, workerParameters, riskAccepted = { true })
+        }
+        val operations = (context.applicationContext as NasBackupApp).container.operations
+        assertNotNull(operations.tryHold(UpdateHold.Kind.GRANT, 0))
+        try {
+            val result = runBlocking { worker(factory).doWork() }
+            assertTrue(result is Result.Retry)
+            assertEquals(0, foregroundStarts)
+            val shown = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(BackupNotifications.ID_ATTENTION)
+            assertEquals(context.getString(R.string.update_pending_work_waiting), shown.extras.getString(Notification.EXTRA_TEXT))
+            assertFalse(operations.busy)
+        } finally {
+            operations.releaseGrant()
+        }
     }
 
     @Test

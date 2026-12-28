@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -60,7 +61,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 
-enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY }
+enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY, UPDATES }
 
 private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
 
@@ -86,11 +87,14 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit = {},
     /** Status and actions of the database backup, shown on the backup page under its switch. */
     dbBackup: @Composable () -> Unit = {},
+    /** App updates page; takes effect at once (no save needed). Its summary is shown on the main menu. */
+    updates: @Composable () -> Unit = {},
+    updatesSummary: String = "",
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     if (page == SettingsPage.MAIN) {
-        MainMenu(state, localOnly, language, onLanguageChange, onOpen = { page = it }, modifier)
+        MainMenu(state, localOnly, language, onLanguageChange, updatesSummary, onOpen = { page = it }, modifier)
         return
     }
     val form = state.form
@@ -108,7 +112,12 @@ fun SettingsScreen(
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
             SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup)
             SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
+            SettingsPage.UPDATES -> updates()
             SettingsPage.MAIN -> Unit
+        }
+        if (page == SettingsPage.UPDATES) {
+            Spacer(Modifier.padding(24.dp))
+            return@Column
         }
 
         state.shownProblems().filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
@@ -144,6 +153,7 @@ private fun SettingsPage.title() = when (this) {
     SettingsPage.CONNECTION -> R.string.settings_connection
     SettingsPage.BACKUP -> R.string.settings_backup
     SettingsPage.GALLERY -> R.string.settings_gallery
+    SettingsPage.UPDATES -> R.string.settings_updates
     SettingsPage.MAIN -> R.string.tab_settings
 }
 
@@ -153,6 +163,7 @@ private fun MainMenu(
     localOnly: Boolean,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
+    updatesSummary: String,
     onOpen: (SettingsPage) -> Unit,
     modifier: Modifier,
 ) {
@@ -176,6 +187,7 @@ private fun MainMenu(
             summary = stringResource(if (localOnly) PhoneDeleteMode.PHONE_ONLY.label() else form.phoneSwipeDelete.label()),
             hasProblem = false, onOpen = onOpen,
         )
+        MenuEntry(SettingsPage.UPDATES, Icons.Default.SystemUpdate, summary = updatesSummary, hasProblem = false, onOpen = onOpen)
         LanguageChoice(language, onLanguageChange)
     }
 }

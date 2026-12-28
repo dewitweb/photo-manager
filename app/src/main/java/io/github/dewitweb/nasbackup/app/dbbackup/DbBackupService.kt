@@ -25,6 +25,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import io.github.dewitweb.nasbackup.app.update.OperationGate
+import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import java.io.IOException
 
 /** One NAS and photo folder, as a hash: the pinned host key (or else the first address) and the normalized folder. */
@@ -85,6 +87,8 @@ class DbBackupService(
     val runLock: Mutex = Mutex(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Keeps an app update from being installed during a restore; see [OperationGate]. */
+    private val operations: OperationGate? = null,
 ) {
     /** Whether the user chose for this NAS and folder (or it had no backups); stored in the settings, per [NasIdentity]. */
     suspend fun isDecided(settings: NasSettings): Boolean = NasIdentity.of(settings) in this.settings.restoreDecided.first()
@@ -154,7 +158,16 @@ class DbBackupService(
      * never replaced) and compares them with this phone. Nothing is transferred: restores and new backups are offered.
      * Throws on any problem; then the live database is unchanged.
      */
-    suspend fun restore(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> = runLock.withLock {
+    suspend fun restore(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
+        val ticket = operations?.let { it.tryEnter() ?: throw UpdatePendingException() }
+        return try {
+            runLock.withLock { restoreLocked(settings, entry) }
+        } finally {
+            ticket?.close()
+        }
+    }
+
+    private suspend fun restoreLocked(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
         val importer = DbImporter(database)
         val (rows, present) = withContext(io) {
             if (!importDir.isDirectory && !importDir.mkdirs()) throw IOException("Cannot create ${importDir.name}")
@@ -170,7 +183,7 @@ class DbBackupService(
         }
         val result = importer.merge(rows, settings.photoBaseDir, present)
         decide(settings)
-        result to reconciler.reconcile(settings.includeVideos)
+        return result to reconciler.reconcile(settings.includeVideos)
     }
 
     private suspend fun readMigrated(importer: DbImporter, file: File): ImportedRows {

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -56,6 +57,8 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
     DeleteOutcome.Locked -> R.string.gallery_locked
     DeleteOutcome.Cancelled -> R.string.delete_cancelled
     is DeleteOutcome.Failed -> when {
+        // Refused before anything was changed, because an app update is being installed.
+        outcome.cause is UpdatePendingException -> R.string.update_pending_blocked
         outcome.phoneTrashed -> R.string.delete_failed_after_phone
         result.plan.nasPath != null -> R.string.delete_failed_nas
         else -> R.string.delete_failed

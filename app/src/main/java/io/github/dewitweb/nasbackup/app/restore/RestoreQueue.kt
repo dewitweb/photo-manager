@@ -43,6 +43,22 @@ class RestoreQueue(private val dir: File) {
 
     fun remove(id: String) {
         file(id).delete()
+        waitsFile(id).delete()
+    }
+
+    /**
+     * How often the restore of [id] waited for an app update. Such waits use WorkManager retries but are no NAS
+     * attempts, so they are kept apart from the retry budget for an unreachable NAS.
+     */
+    fun updateWaits(id: String): Int = try {
+        waitsFile(id).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: 0
+    } catch (_: IOException) {
+        0
+    }
+
+    fun addUpdateWait(id: String) {
+        dir.mkdirs()
+        waitsFile(id).writeText((updateWaits(id) + 1).toString())
     }
 
     private fun write(id: String, paths: List<String>) {
@@ -58,6 +74,11 @@ class RestoreQueue(private val dir: File) {
     private fun file(id: String): File {
         require(id.matches(ID)) { "invalid restore id" }
         return File(dir, "$id.txt")
+    }
+
+    private fun waitsFile(id: String): File {
+        require(id.matches(ID)) { "invalid restore id" }
+        return File(dir, "$id.waits")
     }
 
     private companion object {

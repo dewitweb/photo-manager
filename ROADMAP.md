@@ -99,7 +99,9 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Open-source-licentie kiezen: GPL-3.0-or-later (`LICENSE` toegevoegd, copyright-kopteksten in de broncode)
 - [ ] Git-geschiedenis controleren op geheimen en persoonlijke gegevens; repository openbaar maken
 - [ ] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
-- [ ] Release-build ondertekenen; bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
+- [x] App-updates zonder app store (code): dagelijkse controle van de nieuwste GitHub-release (standaard aan, uit te zetten), melding en venster, downloaden en installeren alleen na akkoord, controle van pakket, versie en ondertekeningssleutel, geen installatie tijdens backup, terugzetten, verwijderen of database-import
+- [ ] Eerste release publiceren op GitHub (één APK `nas-backup-<versionName>-<versionCode>.apk`), downloadpagina publiceren
+- [ ] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`; de sleutel zelf en een veilige reservekopie moeten nog worden gemaakt); bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
 - [ ] Fastlane-metadata: beschrijving (NL/EN), schermafbeeldingen, pictogram, changelogs
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
