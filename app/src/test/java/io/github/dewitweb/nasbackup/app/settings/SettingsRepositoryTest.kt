@@ -17,13 +17,16 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsRepositoryTest {
@@ -252,5 +255,116 @@ class SettingsRepositoryTest {
         assertEquals(listOf(AppLanguage.EN), stored)
         assertEquals(null, repo().pendingLanguage())
         assertEquals(null, repo().replayPendingLanguage { error("nothing pending") })
+    }
+
+    /** A key that can be made busy, fail for a few calls, or be replaced (a lost key). */
+    private inner class SwitchableKey {
+        var current: SecretKey = key
+        var available = true
+        var failingCalls = 0
+        val cipher = SecretCipher {
+            if (failingCalls > 0) {
+                failingCalls--
+                throw GeneralSecurityException("Keystore hiccup")
+            }
+            if (!available) throw GeneralSecurityException("Keystore busy")
+            current
+        }
+    }
+
+    private suspend fun storedPassword(): String? = store.data.first()[stringPreferencesKey("password_encrypted")]
+
+    @Test
+    fun `regression - a password that fails to decrypt once during an update is kept`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.failingCalls = 1
+        repo(keystore.cipher).update { it.copy(wifiOnly = true) }
+        assertEquals("hunter2", repo(keystore.cipher).current().password)
+    }
+
+    @Test
+    fun `regression - a password that fails to decrypt once during a restore is kept`() = scope.runTest {
+        val keystore = SwitchableKey()
+        val repo = repo(keystore.cipher)
+        repo.save(settings)
+        val generation = repo.versioned.first().generation
+        keystore.failingCalls = 1
+        val saved = ConfigRestore.snapshotOf(settings.copy(wifiOnly = true), AppLanguage.EN, false)
+        repo.applyConfig(saved, ConfigGroup.entries.toSet(), generation)
+        assertEquals("hunter2", repo.current().password)
+    }
+
+    @Test
+    fun `regression - a password that cannot be decrypted for a moment survives a save of other settings`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.available = false
+        repo(keystore.cipher).update { it.copy(wifiOnly = true) }
+        keystore.available = true
+        assertEquals("hunter2", repo(keystore.cipher).current().password)
+        assertTrue(repo(keystore.cipher).current().wifiOnly)
+    }
+
+    @Test
+    fun `a readable password that the user cleared is removed`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        repo(keystore.cipher).save(settings.copy(password = ""))
+        assertNull(storedPassword())
+        assertEquals("", repo(keystore.cipher).current().password)
+    }
+
+    @Test
+    fun `regression - an unreadable password is removed when the NAS username changes`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.available = false
+        val loaded = repo(keystore.cipher).current()
+        repo(keystore.cipher).save(loaded.copy(username = "other"))
+        keystore.available = true
+        assertNull(storedPassword())
+    }
+
+    @Test
+    fun `regression - an unreadable password is removed when the NAS port changes`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.available = false
+        val loaded = repo(keystore.cipher).current()
+        repo(keystore.cipher).save(loaded.copy(addresses = listOf(NasAddress("192.168.1.10", 2223), settings.addresses[1])))
+        keystore.available = true
+        assertNull(storedPassword())
+    }
+
+    @Test
+    fun `regression - an unreadable password is removed when the NAS host changes`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.available = false
+        val loaded = repo(keystore.cipher).current()
+        repo(keystore.cipher).save(loaded.copy(addresses = listOf(NasAddress("192.168.1.99"), settings.addresses[1])))
+        keystore.available = true
+        assertNull(storedPassword())
+    }
+
+    @Test
+    fun `regression - an unreadable password is kept when the same NAS addresses are listed in another order`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.available = false
+        val loaded = repo(keystore.cipher).current()
+        repo(keystore.cipher).save(loaded.copy(addresses = settings.addresses.reversed()))
+        keystore.available = true
+        assertEquals("hunter2", repo(keystore.cipher).current().password)
+    }
+
+    @Test
+    fun `regression - an unreadable password is replaced by a password entered now`() = scope.runTest {
+        val keystore = SwitchableKey()
+        repo(keystore.cipher).save(settings)
+        keystore.current = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        repo(keystore.cipher).save(settings.copy(password = "new secret"))
+        assertEquals("new secret", repo(keystore.cipher).current().password)
     }
 }

@@ -61,9 +61,10 @@ class SettingsRepository(
     }
 
     private fun write(p: MutablePreferences, settings: NasSettings) {
+        val keepStored = settings.password.isEmpty() && settings.passwordUnreadable && sameAccount(p, settings)
         p[ADDRESSES] = settings.addresses.joinToString("\n")
         p[USERNAME] = settings.username.trim()
-        if (settings.password.isEmpty()) p.remove(PASSWORD) else p[PASSWORD] = cipher.encrypt(settings.password)
+        if (settings.password.isNotEmpty()) p[PASSWORD] = cipher.encrypt(settings.password) else if (!keepStored) p.remove(PASSWORD)
         settings.hostKeyFingerprint?.let { p[HOST_KEY] = it } ?: p.remove(HOST_KEY)
         p[PHOTO_DIR] = settings.photoBaseDir.trim()
         p[PHOTO_FOLDER_PER_APP] = settings.photoFolderPerApp
@@ -80,6 +81,11 @@ class SettingsRepository(
         p[FOLDERS] = settings.folders.joinToString("\n") { "${it.name.replace('\t', ' ').replace('\n', ' ')}\t${it.treeUri}" }
         if (settings.pendingFolders.isEmpty()) p.remove(PENDING_FOLDERS) else p[PENDING_FOLDERS] = settings.pendingFolders.joinToString("\n")
     }
+
+    /** Whether [settings] uses the NAS account stored in [p]; read before [write] overwrites it. */
+    private fun sameAccount(p: Preferences, settings: NasSettings): Boolean =
+        p[ADDRESSES].orEmpty().lines().mapNotNull(NasAddress::parse).toSet() == settings.addresses.toSet() &&
+            p[USERNAME].orEmpty() == settings.username.trim()
 
     /** Changes the settings in one step, so a change made meanwhile (e.g. restored settings) is never undone. */
     suspend fun update(transform: (NasSettings) -> NasSettings) {
@@ -247,10 +253,12 @@ class SettingsRepository(
 
     private fun toSettings(p: Preferences): NasSettings {
         val defaults = NasSettings()
+        val decrypted = p[PASSWORD]?.let { runCatching { cipher.decrypt(it) } }
         return NasSettings(
             addresses = p[ADDRESSES].orEmpty().lines().mapNotNull(NasAddress::parse),
             username = p[USERNAME].orEmpty(),
-            password = p[PASSWORD]?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty(),
+            password = decrypted?.getOrNull().orEmpty(),
+            passwordUnreadable = decrypted?.isFailure == true,
             hostKeyFingerprint = p[HOST_KEY],
             photoBaseDir = p[PHOTO_DIR] ?: defaults.photoBaseDir,
             photoFolderPerApp = p[PHOTO_FOLDER_PER_APP] ?: defaults.photoFolderPerApp,

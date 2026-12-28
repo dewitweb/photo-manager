@@ -34,6 +34,8 @@ data class SettingsForm(
     /** Restored folder names still waiting for a folder on this phone; see [NasSettings.pendingFolders]. */
     val pendingFolders: List<String> = emptyList(),
     val hostKeyFingerprint: String? = null,
+    /** The password was stored but could not be decrypted when loaded; an empty password then keeps the stored one. */
+    val passwordUnreadable: Boolean = false,
 ) {
     /** Address entries that could not be parsed. */
     val invalidAddresses: List<String>
@@ -45,6 +47,7 @@ data class SettingsForm(
         username = username.trim(),
         password = password,
         hostKeyFingerprint = hostKeyFingerprint,
+        passwordUnreadable = passwordUnreadable,
         photoBaseDir = photoBaseDir.trim(),
         photoFolderPerApp = photoFolderPerApp,
         folderBaseDir = folderBaseDir.trim(),
@@ -77,6 +80,7 @@ data class SettingsForm(
             folders = s.folders,
             pendingFolders = s.pendingFolders,
             hostKeyFingerprint = s.hostKeyFingerprint,
+            passwordUnreadable = s.passwordUnreadable,
         )
     }
 }
@@ -130,8 +134,12 @@ class SettingsViewModel(
         }
     }
 
-    fun edit(transform: (SettingsForm) -> SettingsForm) =
-        _state.update { it.copy(form = transform(it.form), dirty = true, testResult = null, folderAccessMissing = emptyList()) }
+    /** Typing a new password ends the unreadable state, so clearing it on purpose removes the stored password. */
+    fun edit(transform: (SettingsForm) -> SettingsForm) = _state.update { s ->
+        val form = transform(s.form)
+        val changedPassword = if (form.password != s.form.password) form.copy(passwordUnreadable = false) else form
+        s.copy(form = changedPassword, dirty = true, testResult = null, folderAccessMissing = emptyList())
+    }
 
     /** Takes access to a picked folder through [acquire] (short); this form keeps it until saved, reloaded or closed. */
     suspend fun takeFolder(treeUri: String, acquire: () -> Unit) = grants.take(this, treeUri, acquire)
