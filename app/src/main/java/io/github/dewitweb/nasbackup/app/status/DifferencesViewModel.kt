@@ -23,6 +23,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,10 @@ enum class QueueNote { TOO_LATE, NOT_FOUND, FAILED }
 /** A NAS delete the user is asked to confirm: the shown item and the request exactly as it will be queued. */
 data class QueueConfirm(val id: String, val item: NasOnlyItem)
 
+data class DifferenceProof(
+    val scope: String?, val checkedAt: Long?, val scannedAt: Long?, val side: DiffSide, val row: BackupFileEntity,
+)
+
 data class DifferencesUiState(
     val snapshot: DiffSnapshot? = null,
     val refresh: DiffRefresh? = null,
@@ -69,6 +74,12 @@ data class DifferencesUiState(
 data class DifferenceGroupState(
     val group: DifferenceGroup,
     val scope: String?,
+    val cached: Boolean = false,
+    val checkedAt: Long? = null,
+    val scannedAt: Long? = null,
+    val currentSnapshot: DiffSnapshot? = null,
+    val followSnapshot: Boolean = false,
+    val liveIntents: List<PendingNasDelete>? = null,
     val sources: Map<String, ViewSource> = emptyMap(),
     val previews: Map<String, NasPreview> = emptyMap(),
     val marks: Map<String, DiffMark> = emptyMap(),
@@ -76,6 +87,29 @@ data class DifferenceGroupState(
     val confirm: QueueConfirm? = null,
     val working: String? = null,
 ) {
+    fun currentProof(item: DifferenceItem): Boolean {
+        if (cached) return false
+        if (!followSnapshot) return true
+        val snapshot = currentSnapshot ?: return false
+        if (snapshot.cached || snapshot.scope == null || snapshot.scope != scope ||
+            snapshot.checkedAt == null || snapshot.scannedAt == null ||
+            snapshot.checkedAt != checkedAt || snapshot.scannedAt != scannedAt
+        ) return false
+        val entry = snapshot.entries.firstOrNull { it.id == item.id } ?: return false
+        return entry.side == group.side && entry.row?.let { RowFingerprint.of(it) } == RowFingerprint.of(item.row)
+    }
+
+    fun canPreview(item: DifferenceItem): Boolean {
+        if (!followSnapshot) return true
+        val snapshot = currentSnapshot ?: return false
+        if (scope == null || snapshot.scope != scope) return false
+        return snapshot.entries.firstOrNull { it.id == item.id }?.row?.let { RowFingerprint.of(it) } == RowFingerprint.of(item.row)
+    }
+
+    private fun queued(item: DifferenceItem): Boolean =
+        liveIntents?.any { !it.state.terminal && it.nasPath == item.row.remotePath }
+            ?: (item.entry.intentId != null)
+
     fun source(item: DifferenceItem): ViewSource = when {
         item.row.remotePath == null -> ViewSource.PHONE
         group.side == DiffSide.NAS_ONLY -> ViewSource.NAS
@@ -94,7 +128,7 @@ data class DifferenceGroupState(
      * of it is missing; the queue checks it all again.
      */
     fun queueItem(item: DifferenceItem): NasOnlyItem? {
-        if (group.side != DiffSide.NAS_ONLY || item.entry.intentId != null || source(item) != ViewSource.NAS) return null
+        if (!currentProof(item) || group.side != DiffSide.NAS_ONLY || queued(item) || source(item) != ViewSource.NAS) return null
         val row = item.row
         val path = row.remotePath ?: return null
         val sha = row.sha256 ?: return null
@@ -108,8 +142,9 @@ data class DifferenceGroupState(
      * on the phone only goes through the usual phone delete, which decides about the NAS copy itself.
      */
     fun actions(item: DifferenceItem): List<DiffAction> {
+        if (!currentProof(item)) return listOf(DiffAction.KEEP)
         val mark = marks[item.id]
-        val queued = item.entry.intentId != null || (mark?.action == DiffAction.QUEUE_NAS_DELETE && !mark.failed)
+        val queued = queued(item) || (mark?.action == DiffAction.QUEUE_NAS_DELETE && !mark.failed)
         val phone = DiffAction.DELETE_PHONE.takeIf { item.row.source == MediaStoreScanner.SOURCE }
         return when (group.side) {
             DiffSide.NAS_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.RESTORE, DiffAction.QUEUE_NAS_DELETE.takeUnless { queued })
@@ -155,13 +190,19 @@ class DifferencesViewModel(
     private val closeReview: suspend (String, ReviewDecision) -> Boolean,
     /** Checks the phone trash for a stale armed request again; it waits again or ends. */
     private val confirmArm: suspend (String) -> Boolean,
+    /** Checks process-local evidence and the current rows and NAS, without relying on the display collector. */
+    private val authoritative: suspend (String?, Long?, Long?, DiffSide, BackupFileEntity) -> Boolean,
     /** Fresh check of both copies, the operation gate and running work; null when the action may start. */
     private val check: suspend (BackupFileEntity) -> MissingBlock?,
     private val restore: suspend (BackupFileEntity) -> MissingRestore,
     private val backUpAgain: suspend (BackupFileEntity) -> MissingBlock?,
-    private val previewNas: suspend (BackupFileEntity) -> NasPreview,
+    private val previewNas: suspend (String?, BackupFileEntity) -> NasPreview,
     /** Hands the phone file to the usual phone delete, which asks its own questions and may also delete the NAS copy. */
     private val deletePhone: (BackupFileEntity) -> Unit,
+    private val guardedEnqueue: suspend (DifferenceProof, List<NasOnlyItem>) -> EnqueueResult? = { _, items -> enqueueNas(items) },
+    private val guardedRestore: suspend (DifferenceProof) -> MissingRestore = { restore(it.row) },
+    private val guardedBackup: suspend (DifferenceProof) -> MissingBlock? = { backUpAgain(it.row) },
+    private val guardedPhone: (DifferenceProof) -> Unit = { deletePhone(it.row) },
 ) : ViewModel() {
     private val _state = MutableStateFlow(DifferencesUiState())
     val state: StateFlow<DifferencesUiState> = _state.asStateFlow()
@@ -175,9 +216,22 @@ class DifferencesViewModel(
 
     /** Follows the comparison and the queue while the overview is shown; ends with the caller. */
     suspend fun watch(): Unit = coroutineScope {
-        launch { snapshots.collect { s -> _state.update { it.copy(snapshot = s) } } }
+        launch { snapshots.collect { s ->
+            _state.update { it.copy(snapshot = s) }
+            _group.update { group ->
+                group?.copy(currentSnapshot = s)?.let { current ->
+                    current.copy(previews = current.previews.filterKeys { id ->
+                        current.group.items.firstOrNull { it.id == id }?.let(current::canPreview) == true
+                    })
+                }
+            }
+            _group.value?.group?.current?.let(::preview)
+        } }
         launch { refreshes.collect { r -> _state.update { it.copy(refresh = r) } } }
-        launch { intents.collect { i -> _state.update { it.copy(intents = i) } } }
+        launch { intents.collect { i ->
+            _state.update { it.copy(intents = i) }
+            _group.update { it?.copy(liveIntents = i) }
+        } }
         launch { waits.collect { w -> _state.update { it.copy(wait = w) } } }
     }
 
@@ -193,7 +247,10 @@ class DifferencesViewModel(
         val group = DifferenceGroup.of(side, snapshot.entries, startId) ?: return
         close()
         groupScope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
-        _group.value = DifferenceGroupState(group, snapshot.scope)
+        _group.value = DifferenceGroupState(
+            group, snapshot.scope, cached = snapshot.cached, checkedAt = snapshot.checkedAt, scannedAt = snapshot.scannedAt,
+            currentSnapshot = snapshot, followSnapshot = true, liveIntents = _state.value.intents,
+        )
         preview(group.current)
     }
 
@@ -223,6 +280,10 @@ class DifferencesViewModel(
     fun act(id: String, action: DiffAction) {
         val state = _group.value ?: return
         val item = state.group.current.takeIf { it.id == id } ?: return
+        if (action != DiffAction.KEEP && !state.currentProof(item)) {
+            _group.update { it?.copy(block = id to MissingBlock.CHANGED) }
+            return
+        }
         if (action !in state.actions(item) || !state.enabled(item, action)) return
         when (action) {
             DiffAction.KEEP -> {
@@ -231,23 +292,40 @@ class DifferencesViewModel(
             }
             DiffAction.QUEUE_NAS_DELETE -> {
                 val queued = state.queueItem(item) ?: return
-                _group.update { it?.copy(confirm = QueueConfirm(id, queued), block = null) }
+                _group.update { it?.copy(working = id, block = null) }
+                launchInGroup {
+                    val valid = authorized(state, item)
+                    write { current ->
+                        if (valid && current.queueItem(item) == queued) {
+                            current.copy(working = null, confirm = QueueConfirm(id, queued))
+                        } else {
+                            current.copy(working = null, block = id to MissingBlock.CHANGED)
+                        }
+                    }
+                }
             }
-            DiffAction.DELETE_PHONE -> {
-                _group.update { it?.copy(marks = it.marks + (id to DiffMark(DiffAction.DELETE_PHONE)), block = null) }
-                deletePhone(item.row)
+            DiffAction.DELETE_PHONE -> work(id, action) {
+                if (!authorized(state, item)) MissingBlock.CHANGED else {
+                    ensureActive()
+                    guardedPhone(state.proof(item))
+                    null
+                }
             }
             DiffAction.RESTORE -> work(id, action) {
+                if (!authorized(state, item)) return@work MissingBlock.CHANGED
                 check(item.row) ?: run {
                     ensureActive()
-                    val r = withContext(NonCancellable) { restore(item.row) }
+                    if (!authorized(state, item)) return@work MissingBlock.CHANGED
+                    val r = withContext(NonCancellable) { guardedRestore(state.proof(item)) }
                     r.block ?: if (r.workId != null) null else MissingBlock.FAILED
                 }
             }
             DiffAction.BACK_UP -> work(id, action) {
+                if (!authorized(state, item)) return@work MissingBlock.CHANGED
                 check(item.row) ?: run {
                     ensureActive()
-                    withContext(NonCancellable) { backUpAgain(item.row) }
+                    if (!authorized(state, item)) return@work MissingBlock.CHANGED
+                    withContext(NonCancellable) { guardedBackup(state.proof(item)) }
                 }
             }
         }
@@ -262,13 +340,24 @@ class DifferencesViewModel(
         val c = state.confirm ?: return
         val item = state.group.current
         _group.update { it?.copy(confirm = null) }
-        if (state.working != null || item.id != c.id || state.queueItem(item) != c.item) return
+        if (!state.currentProof(item) || state.working != null || item.id != c.id || state.queueItem(item) != c.item) {
+            _group.update { it?.copy(block = c.id to MissingBlock.CHANGED) }
+            return
+        }
         _group.update { it?.copy(working = c.id) }
         launchInGroup {
             val mark = try {
-                when (val r = withContext(NonCancellable) { enqueueNas(listOf(c.item)) }) {
+                if (!authorized(state, item) || _group.value?.queueItem(item) != c.item) {
+                    write { it.copy(working = null, block = c.id to MissingBlock.CHANGED) }
+                    return@launchInGroup
+                }
+                when (val r = withContext(NonCancellable) { guardedEnqueue(state.proof(item), listOf(c.item)) }) {
                     is EnqueueResult.Queued -> DiffMark(DiffAction.QUEUE_NAS_DELETE)
                     is EnqueueResult.Refused -> DiffMark(DiffAction.QUEUE_NAS_DELETE, failed = true, note = r.byKey[item.row.key])
+                    null -> {
+                        write { it.copy(working = null, block = c.id to MissingBlock.CHANGED) }
+                        return@launchInGroup
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -330,21 +419,42 @@ class DifferencesViewModel(
         }
     }
 
+    private suspend fun authorized(state: DifferenceGroupState, item: DifferenceItem): Boolean {
+        if (!state.currentProof(item)) return false
+        val valid = try {
+            authoritative(state.scope, state.checkedAt, state.scannedAt, state.group.side, item.row)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+
+        currentCoroutineContext().ensureActive()
+        val current = _group.value ?: return false
+        return valid && current.scope == state.scope && current.checkedAt == state.checkedAt && current.scannedAt == state.scannedAt &&
+            current.group.side == state.group.side && current.group.current.id == item.id && current.currentProof(item)
+    }
+
+    private fun DifferenceGroupState.proof(item: DifferenceItem) =
+        DifferenceProof(scope, checkedAt, scannedAt, group.side, item.row)
+
     /** Reads the NAS copy of [item] once, when it is first shown as its NAS copy. */
     private fun preview(item: DifferenceItem) {
         val state = _group.value ?: return
-        if (state.source(item) != ViewSource.NAS || item.id in state.previews || !previewing.add(item.id)) return
+        if (!state.canPreview(item) || state.source(item) != ViewSource.NAS || item.id in state.previews || !previewing.add(item.id)) return
         launchInGroup {
             val preview = try {
-                previewNas(item.row)
+                previewNas(state.scope, item.row)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 NasPreview(block = MissingBlock.UNKNOWN)
             }
             write { s ->
-                s.copy(previews = s.previews + (item.id to preview), confirm = s.confirm?.takeUnless { it.id == item.id && it.item.pin != preview.pin })
+                if (!s.canPreview(item)) s else
+                    s.copy(previews = s.previews + (item.id to preview), confirm = s.confirm?.takeUnless { it.id == item.id && it.item.pin != preview.pin })
             }
+            previewing.remove(item.id)
         }
     }
 

@@ -35,8 +35,14 @@ interface ImportDao {
     @Query("SELECT * FROM backup_files")
     suspend fun allFiles(): List<BackupFileEntity>
 
+    @Query("SELECT * FROM backup_files")
+    fun observeFiles(): Flow<List<BackupFileEntity>>
+
     @Query("SELECT * FROM content_index")
     suspend fun allIndex(): List<ContentIndexEntity>
+
+    @Query("SELECT * FROM content_index")
+    fun observeIndex(): Flow<List<ContentIndexEntity>>
 
     @Query("SELECT * FROM locks")
     suspend fun allLocks(): List<LockEntity>

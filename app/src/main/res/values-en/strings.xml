@@ -232,6 +232,12 @@
     <string name="diff_never_checked">NAS not checked since the app started. Tap Refresh.</string>
     <string name="diff_last_scanned">Phone last checked: %1$s</string>
     <string name="diff_never_scanned">Phone not checked since the app started.</string>
+    <string name="diff_saved">Saved comparison. These results may be out of date.</string>
+    <string name="diff_saved_reopen">Saved comparison. Refresh and reopen this group to take action.</string>
+    <string name="diff_cache_read_error">The saved comparison cannot be read. Refresh to compare again.</string>
+    <string name="diff_cache_write_error">The current comparison could not be saved for restart.</string>
+    <string name="diff_cache_scope_error">The NAS settings changed. Refresh to compare this NAS.</string>
+    <string name="diff_phone_scan_error">The phone could not be checked. Refresh to try again.</string>
     <string name="diff_refresh">Refresh</string>
     <string name="diff_refreshing">Checking...</string>
     <string name="diff_side_nas_only">Only on NAS</string>
@@ -284,7 +290,7 @@
     <string name="diff_note_ref_changed">The backup records of this file changed. Nothing was deleted.</string>
     <string name="diff_note_shared">Other backup records in the app refer to this NAS file. Nothing was deleted.</string>
     <string name="diff_note_locked">This file is locked. Nothing was deleted.</string>
-    <string name="diff_note_restore_queued">Paused: the file is being restored to the phone. Nothing was deleted.</string>
+    <string name="diff_note_restore_queued">Paused for a restore. Nothing was deleted. It stays paused if the restore does not start or fails.</string>
     <string name="diff_note_already_queued">This NAS file is already in the queue.</string>
     <string name="diff_note_not_configured">No NAS is set up. Nothing was deleted.</string>
     <string name="diff_note_needs_user">Check the NAS settings. Nothing was deleted.</string>

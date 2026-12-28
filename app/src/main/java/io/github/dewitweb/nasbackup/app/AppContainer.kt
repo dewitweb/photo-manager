@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.withTransaction
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
@@ -33,6 +34,10 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.DiffRefresh
 import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
 import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
+import io.github.dewitweb.nasbackup.app.status.DifferencesCache
+import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
+import io.github.dewitweb.nasbackup.app.status.DiffSide
+import io.github.dewitweb.nasbackup.app.status.DifferenceProof
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
 import io.github.dewitweb.nasbackup.app.status.MissingGroupActions
 import io.github.dewitweb.nasbackup.app.status.NasEvidence
@@ -48,6 +53,8 @@ import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
+import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NasPin
 import io.github.dewitweb.nasbackup.app.delete.nasBaseFolderThere
@@ -74,6 +81,7 @@ import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -367,80 +375,223 @@ class AppContainer(private val context: Context) {
     val nasDeleteQueue: NasDeleteQueueApi get() = nasDeletes
 
     /** The proof of the last refresh in this process: its phone scan (with the rows taken with it) and its NAS check. */
-    private class DiffEvidence(val phone: PhoneEvidence?, val nas: NasEvidence?)
+    private class DiffEvidence(
+        val phone: PhoneEvidence?, val nas: NasEvidence?, val rows: Map<String, RowFingerprint> = emptyMap(),
+    )
 
     private val diffEvidence = MutableStateFlow(DiffEvidence(null, null))
     private val diffRefreshState = MutableStateFlow(DiffRefresh())
     private val diffRefreshing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val diffCache by lazy { DifferencesCache(File(context.noBackupFilesDir, "differences.json")) }
+    private val savedDiff by lazy { DifferencesCacheState(appScope, diffCache::read, diffCache::write) }
+
+    private fun NasSettings.diffScope(): String? = try {
+        if (targetState == BackupTargetState.READY) deleteScope() else null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 
     /** A refresh running, or why the last one did not check the NAS. */
     val diffRefresh: StateFlow<DiffRefresh> = diffRefreshState.asStateFlow()
 
     /**
      * The differences between phone and NAS, built again when the rows, the queued NAS deletes or the settings change.
-     * Only the last refresh ([refreshDiffs]) proves a side; without it every item is UNKNOWN. Nothing is hashed for it.
+     * Saved results are display only. Only a refresh in this process proves a side.
      */
     val differences: StateFlow<DiffSnapshot> by lazy {
-        combine(diffEvidence, nasDeleteQueue.intents, database.files().statusCounts(), settings.settings) { evidence, intents, _, current ->
-            val scope = try {
-                current.deleteScope()
-            } catch (e: IllegalArgumentException) {
-                null
+        val imports = database.imports()
+        val rows = combine(imports.observeFiles(), imports.observeIndex()) { files, index -> files to index }
+        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, _, current ->
+            val scope = current.diffScope()
+            val (files, index) = withContext(Dispatchers.IO) {
+                database.withTransaction { imports.allFiles() to imports.allIndex() }
             }
-            withContext(Dispatchers.IO) {
-                val imports = database.imports()
-                DifferencesIndex.build(imports.allFiles(), imports.allIndex(), evidence.phone, evidence.nas, scope, intents)
+            val valid = evidence.nas != null && evidence.phone != null && scope == evidence.nas.scope &&
+                evidence.rows == files.associate { it.key to RowFingerprint.of(it) }
+            if (evidence.nas != null && !valid) mediaScanLock.withLock {
+                diffEvidence.compareAndSet(evidence, DiffEvidence(null, null))
+            }
+            if (valid) {
+                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents).copy(cacheProblem = saved.problem)
+            } else if (saved.saved != null) {
+                DifferencesIndex.saved(files, index, scope, intents, saved.saved).let {
+                    if (it.cacheProblem == null) it.copy(cacheProblem = saved.problem) else it
+                }
+            } else {
+                DifferencesIndex.build(files, index, null, null, scope, intents).copy(cacheProblem = saved.problem)
             }
         }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
-        }.stateIn(appScope, SharingStarted.WhileSubscribed(DIFF_STOP_MS), DiffSnapshot(null, null, emptyList()))
+        }.stateIn(appScope, SharingStarted.Eagerly, DiffSnapshot(null, null, emptyList()))
     }
 
     /**
      * Scans the phone and checks the NAS copies of the backup records (sizes, no hashes), as the proof for [differences].
-     * A refresh that runs already is not started again. A failed scan or NAS check leaves that side UNKNOWN; old proof
-     * is not kept.
+     * A failed scan or check keeps the last saved comparison as historical display, not proof.
      */
     fun refreshDiffs() {
         if (!diffRefreshing.compareAndSet(false, true)) return
         diffRefreshState.value = DiffRefresh(running = true)
         appScope.launch(Dispatchers.IO) {
             var error: VerifyResult? = null
+            var phoneFailed = false
             try {
+                savedDiff.ready()
                 val current = settings.current()
-                var phone = if (scanPhone(current) != null) lastScan else null
+                val scanned = scanPhone(current)
+                var phone = scanned?.evidence
+                phoneFailed = phone == null
                 var nas: NasEvidence? = null
-                val scope = try {
-                    current.deleteScope()
-                } catch (e: IllegalArgumentException) {
-                    null
-                }
+                val scope = current.diffScope()
                 if (current.targetState != BackupTargetState.NONE && current.canConnect && scope != null) {
                     val (result, facts) = nasVerifier().verifyWithFacts(current)
                     if (result is VerifyResult.Checked) {
                         val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key })
                         nas = checked
                         // The check itself moved rows between DONE and NAS_GONE: the scan still proves their phone side.
-                        phone = phone?.let { (evidence, scanned) ->
-                            evidence.afterNasCheck(scanned, database.files().bySource(MediaStoreScanner.SOURCE), checked) to scanned
+                        phone = phone?.let { evidence ->
+                            evidence.afterNasCheck(requireNotNull(scanned).rows, database.files().bySource(MediaStoreScanner.SOURCE), checked)
                         }
                         kickNasDeletes()
                     } else {
                         error = result
                     }
+                } else {
+                    error = VerifyResult.NeedsUser
                 }
-                diffEvidence.value = DiffEvidence(phone?.first, nas)
+                val phoneEvidence = phone
+                val nasEvidence = nas
+                if (phoneEvidence != null && nasEvidence != null && settings.current().diffScope() == scope) {
+                    val imports = database.imports()
+                    val files = mediaScanLock.withLock {
+                        if (lastScan !== scanned) return@withLock null
+                        database.withTransaction {
+                            val files = imports.allFiles()
+                            if (settings.current().diffScope() == scope &&
+                                savedDiff.saveIfComplete(files, imports.allIndex(), phoneEvidence, nasEvidence, scope)
+                            ) {
+                                if (settings.current().diffScope() == scope) {
+                                    diffEvidence.value = DiffEvidence(phoneEvidence, nasEvidence, files.associate { it.key to RowFingerprint.of(it) })
+                                    files
+                                } else null
+                            } else null
+                        }
+                    }
+                    if (files == null) {
+                        error = VerifyResult.Unreachable
+                        mediaScanLock.withLock { diffEvidence.value = DiffEvidence(null, null) }
+                    }
+                } else {
+                    if (!phoneFailed && error == null) error = VerifyResult.NeedsUser
+                    mediaScanLock.withLock { diffEvidence.value = DiffEvidence(null, null) }
+                }
             } catch (e: CancellationException) {
+                withContext(NonCancellable) { mediaScanLock.withLock { diffEvidence.value = DiffEvidence(null, null) } }
                 throw e
             } catch (e: Exception) {
                 Log.w(MISSING_TAG, "Differences not refreshed: ${e.javaClass.simpleName}")
-                diffEvidence.value = DiffEvidence(null, null)
+                mediaScanLock.withLock { diffEvidence.value = DiffEvidence(null, null) }
                 error = VerifyResult.Unreachable
             } finally {
-                diffRefreshState.value = DiffRefresh(running = false, error = error)
+                diffRefreshState.value = DiffRefresh(running = false, error = error, phoneFailed = phoneFailed)
                 diffRefreshing.set(false)
             }
         }
+    }
+
+    /** Checks process-local proof and the current database directly, without waiting for the display flow. */
+    suspend fun checkDifference(
+        scope: String?, checkedAt: Long?, scannedAt: Long?, side: DiffSide, row: BackupFileEntity,
+    ): Boolean = withContext(Dispatchers.IO) {
+        mediaScanLock.withLock {
+            database.withTransaction { checkDifferenceLocked(DifferenceProof(scope, checkedAt, scannedAt, side, row)) }
+        }
+    }
+
+    private suspend fun checkDifferenceLocked(proof: DifferenceProof): Boolean {
+        if (diffRefreshing.get()) return false
+        val evidence = diffEvidence.value
+        val scan = lastScan
+        if (settings.current().diffScope() != proof.scope) return false
+        val rows = database.imports().allFiles()
+        return DifferencesIndex.currentProof(
+            proof.scope, proof.checkedAt, proof.scannedAt, proof.side, proof.row,
+            evidence.phone, evidence.nas, evidence.rows, rows, scan?.evidence,
+        ) && !diffRefreshing.get() && diffEvidence.value === evidence && lastScan === scan &&
+            settings.current().diffScope() == proof.scope
+    }
+
+    suspend fun scheduleDifferencePhone(proof: DifferenceProof, plan: BatchPlan): Boolean? = withContext(Dispatchers.IO) {
+        mediaScanLock.withLock {
+            database.withTransaction {
+                if (!checkDifferenceLocked(proof)) null else deletions.scheduleBatch(plan) != null
+            }
+        }
+    }
+
+    suspend fun backupDifference(proof: DifferenceProof): MissingBlock? = withContext(Dispatchers.IO) {
+        val queued = mediaScanLock.withLock {
+            database.withTransaction {
+                checkDifferenceLocked(proof) && database.files().rebackup(listOf(proof.row.key)) == 1
+            }
+        }
+        if (!queued) MissingBlock.CHANGED else {
+            BackupScheduler(WorkManager.getInstance(context)).runNow(settings.current())
+            null
+        }
+    }
+
+    suspend fun enqueueDifference(proof: DifferenceProof, items: List<NasOnlyItem>): EnqueueResult? = withContext(Dispatchers.IO) {
+        val result = mediaScanLock.withLock {
+            database.withTransaction {
+                if (!checkDifferenceLocked(proof)) null else nasDeletes.enqueueNasOnlyWithoutKick(items)
+            }
+        }
+        if (result is EnqueueResult.Queued) kickNasDeletes()
+        result
+    }
+
+    suspend fun restoreDifference(proof: DifferenceProof): MissingRestore = withContext(Dispatchers.IO) {
+        val path = proof.row.remotePath ?: return@withContext MissingRestore(block = MissingBlock.CHANGED)
+        pausingNasDeletes(listOf(path)) {
+            val queued = RestoreWorker.startGuarded(WorkManager.getInstance(context), restoreQueue, path) {
+                mediaScanLock.withLock {
+                    database.withTransaction {
+                        if (checkDifferenceLocked(proof)) restoreQueue.add(listOf(path)) else null
+                    }
+                }
+            }
+            when {
+                queued == null -> MissingRestore(block = MissingBlock.CHANGED)
+                queued.workId == null -> MissingRestore(block = MissingBlock.BUSY)
+                else -> MissingRestore(workId = queued.workId)
+            }
+        }
+    }
+
+    /** A read-only preview on the captured NAS, independent of whether the displayed comparison is saved. */
+    suspend fun previewDifference(scope: String?, row: BackupFileEntity): NasPreview = withContext(Dispatchers.IO) {
+        val current = settings.current()
+        val path = row.remotePath ?: return@withContext NasPreview(block = MissingBlock.CHANGED)
+        if (scope == null || current.diffScope() != scope ||
+            database.files().get(row.key)?.let { RowFingerprint.of(it) } != RowFingerprint.of(row)
+        ) return@withContext NasPreview(block = MissingBlock.CHANGED)
+        val preview = try {
+            nasConnector(current.sftpConfigs())().use { remote ->
+                if (!nasBaseFolderThere(current, path) { remote.stat(it) }) return@use NasPreview(block = MissingBlock.UNKNOWN)
+                val found = remote.stat(path) ?: return@use NasPreview(block = MissingBlock.SURVIVOR_GONE)
+                val time = found.modifiedAt
+                if (found.isDirectory || time == null) NasPreview(block = MissingBlock.CHANGED)
+                else NasPreview(NasPin(found.size, time.toEpochMilli()))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            NasPreview(block = MissingBlock.UNKNOWN)
+        }
+        if (settings.current().diffScope() != scope ||
+            database.files().get(row.key)?.let { RowFingerprint.of(it) } != RowFingerprint.of(row)
+        ) NasPreview(block = MissingBlock.CHANGED) else preview
     }
 
     /** Why the queued NAS deletes wait now, as the last run found; null while none waits. Set by [NasDeleteWorker]. */
@@ -645,7 +796,7 @@ class AppContainer(private val context: Context) {
         val dao = database.files()
         val scanned = scanPhone(current)
         // Rows from a restored database backup: compared again now that access or storage may have changed.
-        if (dbBackup.reconcileIfIdle(current) != null && scanned != null) updatePresence(scanned, current.includeVideos)
+        if (dbBackup.reconcileIfIdle(current) != null && scanned != null) updatePresence(scanned.keys, current.includeVideos)
         if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
             val result = nasVerifier().verify(current)
             if (result is VerifyResult.Checked) kickNasDeletes() else Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
@@ -661,7 +812,11 @@ class AppContainer(private val context: Context) {
 
     /** The last applied phone scan with the rows taken together with it, under [mediaScanLock]; null after a failed scan. */
     @Volatile
-    private var lastScan: Pair<PhoneEvidence, List<BackupFileEntity>>? = null
+    private var lastScan: PhoneScan? = null
+
+    private data class PhoneScan(val keys: Set<String>, val evidence: PhoneEvidence, val rows: List<BackupFileEntity>)
+
+    internal var afterPhoneScan: (suspend () -> Unit)? = null
 
     private val phoneMedia by lazy { AndroidPhoneMedia(context) }
 
@@ -758,12 +913,12 @@ class AppContainer(private val context: Context) {
 
     /**
      * Scans the phone media and applies the scan (missing files, moved files) and updates [phonePresence].
-     * Returns the keys found, or null when the scan failed; then nothing changes and the presence is unknown.
+     * Returns this scan's keys, presence and rows, or null when the scan failed and the presence is unknown.
      */
-    private suspend fun scanPhone(current: NasSettings): Set<String>? = withContext(Dispatchers.IO) {
+    private suspend fun scanPhone(current: NasSettings): PhoneScan? = withContext(Dispatchers.IO) {
         val dao = database.files()
-        try {
-            mediaScanLock.withLock {
+        val result = mediaScanLock.withLock {
+            try {
                 val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
                 val keys = scanned.mapTo(HashSet()) { it.key }
                 val covers = mediaScope(current.includeVideos)
@@ -771,34 +926,39 @@ class AppContainer(private val context: Context) {
                 scanEpoch++
                 val open = openLocal()
                 onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
-                updatePresence(keys, current.includeVideos)
                 val rows = dao.bySource(MediaStoreScanner.SOURCE)
-                lastScan = phonePresence.value?.let { presence ->
-                    PhoneEvidence(scanEpoch, System.currentTimeMillis(), presence, rows.associate { it.key to RowFingerprint.of(it) }) to rows
+                val presence = updatePresence(keys, current.includeVideos, rows)
+                PhoneScan(
+                    keys.toSet(), PhoneEvidence(scanEpoch, System.currentTimeMillis(), presence, rows.associate { it.key to RowFingerprint.of(it) }),
+                    rows.toList(),
+                ).also { lastScan = it }
+            } catch (e: Exception) {
+                phonePresence.value = null
+                lastScan = null
+                diffEvidence.value = DiffEvidence(null, null)
+                when (e) {
+                    is SecurityException -> null
+                    is IOException -> {
+                        Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
+                        null
+                    }
+                    else -> throw e
                 }
-                keys
             }
-        } catch (_: SecurityException) {
-            // No media access: nothing can be found missing.
-            phonePresence.value = null
-            lastScan = null
-            null
-        } catch (e: IOException) {
-            Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
-            phonePresence.value = null
-            lastScan = null
-            null
         }
+        afterPhoneScan?.invoke()
+        result
     }
 
-    private suspend fun updatePresence(scanned: Set<String>, includeVideos: Boolean) {
-        phonePresence.value = PhonePresenceIndex.of(
-            database.files().bySource(MediaStoreScanner.SOURCE),
+    private suspend fun updatePresence(
+        scanned: Set<String>, includeVideos: Boolean, rows: List<BackupFileEntity>? = null,
+    ): PhonePresenceIndex =
+        PhonePresenceIndex.of(
+            rows ?: database.files().bySource(MediaStoreScanner.SOURCE),
             scanned,
             mediaScope(includeVideos),
             MediaStoreScanner.readable(canReadImages(), canReadVideos(), includeVideos),
-        )
-    }
+        ).also { phonePresence.value = it }
 
     /** Re-runs [checkMissing] whenever MediaStore changes; collect while the app is in the foreground. */
     @OptIn(FlowPreview::class)
@@ -875,17 +1035,17 @@ class AppContainer(private val context: Context) {
             override suspend fun check(row: BackupFileEntity): MissingBlock? = checkMissingCopy(row)
 
             override suspend fun restore(row: BackupFileEntity): MissingRestore = withContext(Dispatchers.IO) {
-                // A queued NAS delete of it is paused first, so it gives up the scan lock instead of holding it.
-                pausingNasDeletes(listOfNotNull(row.remotePath)) {
-                    // Queued under the scan lock, which a last-copy NAS delete also holds: it sees this restore, or it ran first.
-                    mediaScanLock.withLock {
-                        val path = row.remotePath
-                        when {
-                            path == null || !unchanged(row) -> MissingRestore(block = MissingBlock.CHANGED)
-                            path in restoreQueue.allPaths() -> MissingRestore(block = MissingBlock.BUSY)
-                            else -> RestoreWorker.start(WorkManager.getInstance(context), restoreQueue, listOf(path)).workId
-                                ?.let { MissingRestore(workId = it) } ?: MissingRestore(block = MissingBlock.BUSY)
+                val path = row.remotePath ?: return@withContext MissingRestore(block = MissingBlock.CHANGED)
+                pausingNasDeletes(listOf(path)) {
+                    val queued = RestoreWorker.startGuarded(WorkManager.getInstance(context), restoreQueue, path) {
+                        mediaScanLock.withLock {
+                            if (unchanged(row)) restoreQueue.add(listOf(path)) else null
                         }
+                    }
+                    when {
+                        queued == null -> MissingRestore(block = MissingBlock.CHANGED)
+                        queued.workId == null -> MissingRestore(block = MissingBlock.BUSY)
+                        else -> MissingRestore(workId = queued.workId)
                     }
                 }
             }
@@ -925,9 +1085,9 @@ class AppContainer(private val context: Context) {
             when (snapshot.status) {
                 BackupStatus.PHONE_GONE -> {
                     if (path == null) return@use MissingBlock.CHANGED
-                    if (scanPhone(settings.current()) == null) return@use MissingBlock.UNKNOWN
+                    val scan = scanPhone(settings.current()) ?: return@use MissingBlock.UNKNOWN
                     if (!unchanged(snapshot)) return@use MissingBlock.CHANGED
-                    when (phonePresence.value?.of(path)) {
+                    when (scan.evidence.presence.of(path)) {
                         PhonePresence.ABSENT -> {}
                         PhonePresence.PRESENT -> return@use MissingBlock.REAPPEARED
                         else -> return@use MissingBlock.UNKNOWN
@@ -1129,7 +1289,7 @@ class AppContainer(private val context: Context) {
      */
     private suspend fun startRestore(paths: List<String>): RestoreQueued = withContext(Dispatchers.IO) {
         val current = settings.current()
-        val index = if (scanPhone(current) != null) phonePresence.value else null
+        val index = scanPhone(current)?.evidence?.presence
         val (onPhone, rest) = paths.distinct().partition { index?.of(it) == PhonePresence.PRESENT }
         val queued = if (rest.isEmpty()) {
             RestoreQueued(queued = 0)
@@ -1186,8 +1346,6 @@ class AppContainer(private val context: Context) {
         const val RESTORE_TAG = "NasBackupRestore"
         const val MISSING_TAG = "NasBackupMissing"
 
-        /** How long [differences] keeps being built after its last watcher left. */
-        const val DIFF_STOP_MS = 5_000L
         const val MISSING_DEBOUNCE_MS = 1_000L
         const val MAX_KEYS = 500
     }

@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
 /** Which copies of one photo/video a refresh in this process proved; UNKNOWN whenever that proof is missing, old or for other content. */
 enum class DiffSide { PHONE_ONLY, NAS_ONLY, BOTH, UNKNOWN }
@@ -48,6 +49,8 @@ data class DiffSnapshot(
     val entries: List<DiffEntry>,
     val nasInventoryComplete: Boolean = false,
     val scope: String? = null,
+    val cached: Boolean = false,
+    val cacheProblem: DiffCacheProblem? = null,
 ) {
     fun count(side: DiffSide): Int = entries.count { it.side == side }
 
@@ -55,12 +58,18 @@ data class DiffSnapshot(
 }
 
 /** A refresh running, or why the last one did not check the NAS. */
-data class DiffRefresh(val running: Boolean = false, val error: VerifyResult? = null)
+data class DiffRefresh(val running: Boolean = false, val error: VerifyResult? = null, val phoneFailed: Boolean = false)
 
 /** A row as a refresh saw it; its evidence counts only while the row is still exactly this. */
-data class RowFingerprint(val status: BackupStatus, val remotePath: String?, val sha256: String?) {
+data class RowFingerprint(
+    val source: String, val uri: String, val relativePath: String, val size: Long, val modifiedAt: Long, val capturedAt: Long,
+    val status: BackupStatus, val remotePath: String?, val sha256: String?, val marker: String?,
+) {
     companion object {
-        fun of(row: BackupFileEntity) = RowFingerprint(row.status, row.remotePath, row.sha256)
+        fun of(row: BackupFileEntity) = RowFingerprint(
+            row.source, row.uri, row.relativePath, row.size, row.modifiedAt, row.capturedAt, row.status, row.remotePath, row.sha256,
+            row.lastError?.takeIf { it == IMPORT_UNSETTLED || it == DELETED_IN_APP },
+        )
     }
 }
 
@@ -91,15 +100,70 @@ fun PhoneEvidence.afterNasCheck(scanned: List<BackupFileEntity>, now: List<Backu
         val fact = nas.facts[row.key] ?: return@mapNotNull null
         val byCheck = old.status != row.status && old.status in CHECKED && row.status in CHECKED &&
             old.status.phoneGone == row.status.phoneGone && fact.status == row.status
-        val samePhysical = rows[row.key] == RowFingerprint.of(old) && old.source == row.source && old.uri == row.uri &&
-            old.size == row.size && old.modifiedAt == row.modifiedAt && old.remotePath == row.remotePath &&
-            old.sha256 == row.sha256 && fact.remotePath == row.remotePath && fact.sha256 == row.sha256
+        val samePhysical = rows[row.key] == RowFingerprint.of(old) &&
+            RowFingerprint.of(old).copy(status = row.status) == RowFingerprint.of(row) &&
+            fact.remotePath == row.remotePath && fact.sha256 == row.sha256
         if (byCheck && samePhysical) row.key to RowFingerprint.of(row) else null
     }
     return if (moved.isEmpty()) this else copy(rows = rows + moved)
 }
 
 object DifferencesIndex {
+    fun completePhoneScan(rows: List<BackupFileEntity>, phone: PhoneEvidence): Boolean =
+        phone.rows == rows.filter { it.source == MediaStoreScanner.SOURCE }.associate { it.key to RowFingerprint.of(it) }
+
+    fun completeNasCheck(rows: List<BackupFileEntity>, nas: NasEvidence): Boolean =
+        rows.filter { it.status in CHECKED && it.remotePath != null }.all { row ->
+            nas.facts[row.key]?.let { it.remotePath == row.remotePath && it.sha256 == row.sha256 && it.status == row.status } == true
+        }
+
+    fun comparison(
+        rows: List<BackupFileEntity>, index: List<ContentIndexEntity>, phone: PhoneEvidence, nas: NasEvidence, scope: String?,
+    ): SavedComparison? {
+        if (scope == null || scope != nas.scope || !completePhoneScan(rows, phone) || !completeNasCheck(rows, nas)) return null
+        return SavedComparison.of(build(rows, index, phone, nas, scope, emptyList()))
+    }
+
+    fun currentProof(
+        scope: String?, checkedAt: Long?, scannedAt: Long?, side: DiffSide, row: BackupFileEntity,
+        phone: PhoneEvidence?, nas: NasEvidence?, provenRows: Map<String, RowFingerprint>,
+        currentRows: List<BackupFileEntity>, latestPhone: PhoneEvidence?,
+    ): Boolean {
+        if (scope == null || phone == null || nas == null || latestPhone == null ||
+            nas.scope != scope || nas.at != checkedAt || phone.at != scannedAt ||
+            provenRows != currentRows.associate { it.key to RowFingerprint.of(it) }
+        ) return false
+        val path = row.remotePath ?: return false
+        if (phone.rows[row.key] != RowFingerprint.of(row) ||
+            (latestPhone.generation != phone.generation && latestPhone.rows[row.key] != RowFingerprint.of(row)) ||
+            latestPhone.presence.of(path) != phone.presence.of(path)
+        ) return false
+        return build(currentRows, emptyList(), phone, nas, scope, emptyList()).entries.any {
+            it.id == row.key && it.side == side && it.row?.let { row -> RowFingerprint.of(row) } == RowFingerprint.of(row)
+        }
+    }
+
+    fun saved(
+        rows: List<BackupFileEntity>,
+        index: List<ContentIndexEntity>,
+        scope: String?,
+        intents: List<PendingNasDelete>,
+        saved: SavedComparison,
+    ): DiffSnapshot {
+        val unknown = build(rows, index, null, null, scope, intents)
+        if (scope == null || scope != saved.scope) return unknown.copy(cacheProblem = DiffCacheProblem.SCOPE_CHANGED)
+        return unknown.copy(
+            checkedAt = saved.checkedAt, scannedAt = saved.scannedAt, scope = saved.scope, cached = true,
+            entries = unknown.entries.map { entry ->
+                val row = entry.row
+                val previous = row?.let { saved.rows[it.key] }
+                if (row != null && previous != null && previous.fingerprint == RowFingerprint.of(row)) {
+                    entry.copy(side = previous.side, reason = previous.reason)
+                } else entry
+            },
+        )
+    }
+
     /**
      * Compares every row with the evidence of this process. BOTH, PHONE_ONLY and NAS_ONLY need a NAS fact and a phone scan
      * for this very row (same status, NAS path and content) and, for the NAS, the NAS set up now ([scope]). Files not

@@ -6,10 +6,15 @@ package io.github.dewitweb.nasbackup.app.status
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.IntentNote
+import io.github.dewitweb.nasbackup.app.data.IntentOrigin
+import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.delete.CancelResult
 import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
 import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.NasPin
+import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
+import io.github.dewitweb.nasbackup.app.gallery.NasImage
+import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +29,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,13 +40,19 @@ import java.util.UUID
 class DifferencesViewModelTest {
     private val pin = NasPin(10, 20)
     private val snapshots = MutableStateFlow<DiffSnapshot?>(null)
+    private val intents = MutableStateFlow<List<PendingNasDelete>>(emptyList())
     private val enqueued = mutableListOf<List<NasOnlyItem>>()
     private val cancels = mutableListOf<String>()
     private val phoneDeletes = mutableListOf<String>()
+    private val previews = mutableListOf<Pair<String?, String>>()
+    private val restored = mutableListOf<String>()
+    private val backups = mutableListOf<String>()
+    private var allowed = true
     private val watchers = mutableListOf<Job>()
     private var cancelResult: CancelResult = CancelResult.Cancelled
     private var enqueueResult: (NasOnlyItem) -> EnqueueResult = { EnqueueResult.Queued(listOf("r")) }
     private var restoreGate: CompletableDeferred<Unit>? = null
+    private var checkGate: CompletableDeferred<Unit>? = null
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -63,11 +75,15 @@ class DifferencesViewModelTest {
     private fun snapshot(vararg entries: DiffEntry, scope: String? = "nas-1") =
         DiffSnapshot(checkedAt = 1, scannedAt = 1, entries = entries.toList(), scope = scope)
 
-    private fun vm() = DifferencesViewModel(
+    private fun vm(
+        guardedEnqueue: (suspend (DifferenceProof, List<NasOnlyItem>) -> EnqueueResult?)? = null,
+        guardedRestore: (suspend (DifferenceProof) -> MissingRestore)? = null,
+        guardedBackup: (suspend (DifferenceProof) -> MissingBlock?)? = null,
+    ) = DifferencesViewModel(
         snapshots = snapshots,
         refreshes = MutableStateFlow(DiffRefresh()),
         startRefresh = {},
-        intents = MutableStateFlow(emptyList()),
+        intents = intents,
         waits = MutableStateFlow(null),
         enqueueNas = { items ->
             enqueued += items
@@ -79,14 +95,23 @@ class DifferencesViewModelTest {
         },
         closeReview = { _, _ -> true },
         confirmArm = { true },
-        check = { null },
+        authoritative = { _, _, _, _, _ -> allowed },
+        check = { checkGate?.await(); null },
         restore = {
             restoreGate?.await()
+            restored += it.key
             MissingRestore(workId = UUID.randomUUID())
         },
-        backUpAgain = { null },
-        previewNas = { NasPreview(pin) },
+        backUpAgain = { backups += it.key; null },
+        previewNas = { scope, row -> previews += scope to row.key; NasPreview(pin) },
         deletePhone = { r -> phoneDeletes += r.key },
+        guardedEnqueue = guardedEnqueue ?: { _, items -> enqueued += items; enqueueResult(items.single()) },
+        guardedRestore = guardedRestore ?: { proof ->
+            restoreGate?.await()
+            restored += proof.row.key
+            MissingRestore(workId = UUID.randomUUID())
+        },
+        guardedBackup = guardedBackup ?: { proof -> backups += proof.row.key; null },
     ).also { vm -> watchers += CoroutineScope(Dispatchers.Main).launch { vm.watch() } }
 
     @Test
@@ -162,6 +187,8 @@ class DifferencesViewModelTest {
     @Test
     fun `unknown files only offer keep, both only the usual phone delete, and a queued file is not queued again`() {
         snapshots.value = snapshot(entry("u", DiffSide.UNKNOWN), entry("b", DiffSide.BOTH), entry("q", DiffSide.NAS_ONLY, intentId = "r0"))
+        intents.value = listOf(PendingNasDelete("r0", listOf("q"), "/nas/q.jpg", "q.jpg", 5, IntentOrigin.NAS_ONLY,
+            IntentState.WAITING, null, null, false, 1, 1))
         val vm = vm()
 
         vm.open(DiffSide.UNKNOWN)
@@ -182,6 +209,143 @@ class DifferencesViewModelTest {
         val queued = vm.group.value!!
         assertEquals(listOf(DiffAction.KEEP, DiffAction.RESTORE), queued.actions(queued.group.current))
         assertTrue(enqueued.isEmpty())
+    }
+
+    @Test
+    fun `saved group stays view only even after refresh and live queue badges change`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY)).copy(cached = true)
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        val saved = vm.group.value!!
+        assertEquals(listOf(DiffAction.KEEP), saved.actions(saved.group.current))
+        assertEquals(listOf("nas-1" to "a"), previews)
+        assertEquals(pin, saved.previews["a"]?.pin)
+        assertTrue(saved.group.viewerRequest(setOf("a"), mapOf("a" to pin)).items.single().image is NasImage)
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        vm.act("a", DiffAction.RESTORE)
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertTrue(enqueued.isEmpty())
+        assertTrue(vm.group.value!!.cached)
+        assertNull(vm.group.value!!.confirm)
+        vm.open(DiffSide.NAS_ONLY)
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertEquals("a", vm.group.value!!.confirm?.id)
+    }
+
+    @Test
+    fun `live group rejects actions and confirmation after current proof is lost`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertNotNull(vm.group.value!!.confirm)
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY)).copy(cached = true)
+        vm.confirmQueue()
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertTrue(enqueued.isEmpty())
+        assertEquals(listOf(DiffAction.KEEP), vm.group.value!!.actions(vm.group.value!!.group.current))
+
+        snapshots.value = snapshot(entry("a", DiffSide.UNKNOWN))
+        vm.act("a", DiffAction.DELETE_PHONE)
+        assertTrue(phoneDeletes.isEmpty())
+    }
+
+    @Test
+    fun `authoritative proof loss rejects actions even while the collector still shows the old live snapshot`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        allowed = false
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertNull(vm.group.value!!.confirm)
+        assertEquals(MissingBlock.CHANGED, vm.group.value!!.block?.second)
+        vm.act("a", DiffAction.RESTORE)
+        assertTrue(restored.isEmpty())
+        assertTrue(enqueued.isEmpty())
+
+        snapshots.value = snapshot(entry("b", DiffSide.PHONE_ONLY))
+        vm.open(DiffSide.PHONE_ONLY)
+        vm.act("b", DiffAction.BACK_UP)
+        vm.act("b", DiffAction.DELETE_PHONE)
+        assertTrue(backups.isEmpty())
+        assertTrue(phoneDeletes.isEmpty())
+    }
+
+    @Test
+    fun `confirmation rechecks authoritative proof before enqueue`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertNotNull(vm.group.value!!.confirm)
+        allowed = false
+        vm.confirmQueue()
+        assertTrue(enqueued.isEmpty())
+        assertEquals(MissingBlock.CHANGED, vm.group.value!!.block?.second)
+    }
+
+    @Test
+    fun `final handoffs reject proof loss after the earlier authorization`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val vm = vm(
+            guardedEnqueue = { _, _ -> null },
+            guardedRestore = { MissingRestore(block = MissingBlock.CHANGED) },
+            guardedBackup = { MissingBlock.CHANGED },
+        )
+        vm.open(DiffSide.NAS_ONLY)
+        vm.act("a", DiffAction.QUEUE_NAS_DELETE)
+        assertNotNull(vm.group.value!!.confirm)
+        vm.confirmQueue()
+        assertEquals(MissingBlock.CHANGED, vm.group.value!!.block?.second)
+        assertTrue(enqueued.isEmpty())
+        vm.act("a", DiffAction.RESTORE)
+        assertTrue(restored.isEmpty())
+
+        snapshots.value = snapshot(entry("b", DiffSide.PHONE_ONLY))
+        vm.open(DiffSide.PHONE_ONLY)
+        vm.act("b", DiffAction.BACK_UP)
+        assertEquals(MissingBlock.CHANGED, vm.group.value!!.block?.second)
+        assertTrue(backups.isEmpty())
+    }
+
+    @Test
+    fun `restore rechecks proof after its fresh check suspends`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val gate = CompletableDeferred<Unit>().also { checkGate = it }
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        vm.act("a", DiffAction.RESTORE)
+        allowed = false
+        gate.complete(Unit)
+        assertTrue(restored.isEmpty())
+        assertEquals(MissingBlock.CHANGED, vm.group.value!!.block?.second)
+    }
+
+    @Test
+    fun `saved preview is removed when its NAS or row changes`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY)).copy(cached = true)
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        assertEquals(pin, vm.group.value!!.previews["a"]?.pin)
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY), scope = "other").copy(cached = true)
+        assertTrue(vm.group.value!!.previews.isEmpty())
+        assertEquals(listOf("nas-1" to "a"), previews)
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY, row = row("a").copy(uri = "content://changed"))).copy(cached = true)
+        assertTrue(vm.group.value!!.previews.isEmpty())
+        assertEquals(listOf("nas-1" to "a"), previews)
+    }
+
+    @Test
+    fun `open group follows the current queue instead of its original badge`() {
+        snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY))
+        val vm = vm()
+        vm.open(DiffSide.NAS_ONLY)
+        intents.value = listOf(PendingNasDelete("i", listOf("a"), "/nas/a.jpg", "a.jpg", 5, IntentOrigin.NAS_ONLY,
+            IntentState.WAITING, null, null, false, 1, 1))
+        assertFalse(DiffAction.QUEUE_NAS_DELETE in vm.group.value!!.actions(vm.group.value!!.group.current))
+        intents.value = emptyList()
+        assertTrue(DiffAction.QUEUE_NAS_DELETE in vm.group.value!!.actions(vm.group.value!!.group.current))
     }
 
     @Test

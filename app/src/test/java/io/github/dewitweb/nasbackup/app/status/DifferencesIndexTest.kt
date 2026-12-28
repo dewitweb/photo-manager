@@ -123,6 +123,46 @@ class DifferencesIndexTest {
         assertNull(build(intents = listOf(intent.copy(state = IntentState.DONE))).of("c").intentId)
     }
 
+    @Test
+    fun `a partial NAS check must not replace the saved comparison`() {
+        val checked = nas(rows)
+        assertTrue(DifferencesIndex.completeNasCheck(rows, checked))
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows, checked.copy(facts = checked.facts - "a")))
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows.map { if (it.key == "c") it.copy(sha256 = "new") else it }, checked))
+    }
+
+    @Test
+    fun `authoritative proof checks raw evidence current rows scope and the latest phone scan`() {
+        val original = rows.first()
+        val checked = nas(rows)
+        val scanned = phone(rows)
+        val fingerprints = rows.associate { it.key to RowFingerprint.of(it) }
+        fun valid(
+            scope: String? = SCOPE, current: List<BackupFileEntity> = rows,
+            evidence: NasEvidence? = checked, latest: PhoneEvidence? = scanned,
+        ) = DifferencesIndex.currentProof(scope, 7, 5, DiffSide.BOTH, original, scanned, evidence, fingerprints, current, latest)
+
+        assertTrue(valid())
+        assertEquals(false, valid(scope = "other"))
+        assertEquals(false, valid(evidence = null))
+        assertEquals(false, valid(current = rows.map { if (it.key == "a") it.copy(uri = "content://changed") else it }))
+        assertEquals(false, valid(latest = scanned.copy(generation = 2, presence = PhonePresenceIndex(emptySet(), setOf("/p/a.jpg")))))
+    }
+
+    @Test
+    fun `scan proof accepts verified NAS status moves but not other row changes`() {
+        val original = row("a", BackupStatus.DONE)
+        val moved = original.copy(status = BackupStatus.NAS_GONE)
+        val fact = NasEvidence(SCOPE, 7, mapOf("a" to NasFact("a", "/p/a.jpg", original.sha256, BackupStatus.NAS_GONE, false)))
+        val scan = phone(listOf(original))
+        val adjusted = scan.afterNasCheck(listOf(original), listOf(moved), fact)
+        assertTrue(DifferencesIndex.completePhoneScan(listOf(moved), adjusted))
+        assertTrue(DifferencesIndex.comparison(listOf(moved), emptyList(), adjusted, fact, SCOPE) != null)
+        val changed = moved.copy(relativePath = "changed")
+        val notAdjusted = scan.afterNasCheck(listOf(original), listOf(changed), fact)
+        assertEquals(false, DifferencesIndex.completePhoneScan(listOf(changed), notAdjusted))
+    }
+
     private companion object {
         const val SCOPE = "nas"
     }

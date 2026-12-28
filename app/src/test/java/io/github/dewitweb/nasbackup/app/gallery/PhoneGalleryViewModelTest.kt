@@ -16,6 +16,7 @@ import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -75,6 +77,7 @@ class PhoneGalleryViewModelTest {
     private fun vm(
         decide: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
         schedule: (BatchPlan) -> Boolean = { false },
+        askManageMedia: suspend () -> Boolean = { false },
     ) = PhoneGalleryViewModel(
         scan = ::scan,
         statuses = statuses,
@@ -90,6 +93,7 @@ class PhoneGalleryViewModelTest {
         changes = changes,
         decideDelete = decide,
         scheduleDelete = schedule,
+        askManageMedia = askManageMedia,
     )
 
     private val hidden = MutableStateFlow(setOf<String>())
@@ -368,5 +372,95 @@ class PhoneGalleryViewModelTest {
         assertEquals(listOf(plan), scheduled)
         assertNull(vm.deleteStep.value)
         assertEquals(1, vm.state.value.selection.count)
+    }
+
+    @Test
+    fun `differences authorization is rechecked after both questions before scheduling`() = runTest {
+        val target = PhoneTarget("media:1", "content://media/1")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target))))
+        val summary = BatchSummary(1, 0, emptyMap(), emptyMap())
+        var allowed = true
+        var scheduled = 0
+        val vm = vm(
+            decide = { _, choice -> if (choice == null) BatchDecision.NeedsChoice(summary, summary) else BatchDecision.Delete(plan) },
+            askManageMedia = { true },
+            schedule = { scheduled++; true },
+        )
+
+        vm.deleteTargets(listOf(target)) { p -> if (allowed) { assertEquals(plan, p); scheduled++; true } else null }
+        assertTrue(vm.deleteStep.value is PhoneDeleteStep.Ask)
+        vm.chooseDelete(PhoneChoice.PHONE_ONLY)
+        assertTrue(vm.deleteStep.value is PhoneDeleteStep.ManageMedia)
+        allowed = false
+        vm.deleteWithoutManageMedia()
+
+        assertEquals(PhoneDeleteStep.Changed, vm.deleteStep.value)
+        assertEquals(0, scheduled)
+    }
+
+    @Test
+    fun `dismissing a differences question clears its guard for ordinary phone selection`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val target = PhoneTarget("media:1", "content://media/1")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target))))
+        var scheduled = 0
+        val vm = vm(decide = { _, _ -> BatchDecision.Delete(plan) }, schedule = { scheduled++; true }, askManageMedia = { true })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        vm.deleteTargets(listOf(target)) { null }
+        vm.dismissDeleteStep()
+        vm.startSelection("media:1")
+        vm.deleteSelected()
+        vm.deleteWithoutManageMedia()
+        assertEquals(1, scheduled)
+        assertNull(vm.deleteStep.value)
+    }
+
+    @Test
+    fun `continuing twice while the differences guard waits never schedules without it`() = runTest {
+        val target = PhoneTarget("media:1", "content://media/1")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target))))
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        var scheduled = 0
+        val vm = vm(decide = { _, _ -> BatchDecision.Delete(plan) }, schedule = { scheduled++; true }, askManageMedia = { true })
+        vm.deleteTargets(listOf(target)) {
+            calls++
+            release.await()
+            null
+        }
+
+        vm.deleteWithoutManageMedia()
+        vm.deleteWithoutManageMedia()
+        assertEquals(1, calls)
+        assertEquals(0, scheduled)
+        release.complete(Unit)
+        assertEquals(PhoneDeleteStep.Changed, vm.deleteStep.value)
+        assertEquals(0, scheduled)
+    }
+
+    @Test
+    fun `dismissed guard cannot replace or schedule a later phone request`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val target = PhoneTarget("media:1", "content://media/1")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target))))
+        val release = CompletableDeferred<Unit>()
+        var scheduled = 0
+        val vm = vm(decide = { _, _ -> BatchDecision.Delete(plan) }, schedule = { scheduled++; true }, askManageMedia = { true })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.deleteTargets(listOf(target)) {
+            withContext(NonCancellable) { release.await() }
+            null
+        }
+        vm.deleteWithoutManageMedia()
+        vm.dismissDeleteStep()
+        vm.startSelection("media:1")
+        vm.deleteSelected()
+        assertTrue(vm.deleteStep.value is PhoneDeleteStep.ManageMedia)
+        release.complete(Unit)
+        assertTrue(vm.deleteStep.value is PhoneDeleteStep.ManageMedia)
+        assertEquals(0, scheduled)
+        vm.deleteWithoutManageMedia()
+        assertEquals(1, scheduled)
     }
 }

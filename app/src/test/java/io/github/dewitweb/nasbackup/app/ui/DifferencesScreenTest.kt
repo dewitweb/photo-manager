@@ -21,6 +21,7 @@ import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.DiffAction
+import io.github.dewitweb.nasbackup.app.status.DiffCacheProblem
 import io.github.dewitweb.nasbackup.app.status.DiffEntry
 import io.github.dewitweb.nasbackup.app.status.DiffReason
 import io.github.dewitweb.nasbackup.app.status.DiffRefresh
@@ -85,6 +86,16 @@ class DifferencesScreenTest {
         compose.onNodeWithTag("diffIntentional").assertIsDisplayed()
         compose.onNodeWithTag("diffFilter:UNKNOWN").performClick()
         assertEquals(listOf("filter:UNKNOWN"), clicks)
+    }
+
+    @Test
+    fun saved_comparison_and_write_error_are_visible() {
+        show(DifferencesUiState(snapshot = DiffSnapshot(
+            checkedAt = 200, scannedAt = 100, entries = listOf(entry("a", DiffSide.NAS_ONLY)),
+            scope = "nas", cached = true, cacheProblem = DiffCacheProblem.WRITE,
+        )))
+        compose.onNodeWithTag("diffSaved").assertIsDisplayed()
+        compose.onNodeWithTag("diffCacheError").assertIsDisplayed()
     }
 
     @Test

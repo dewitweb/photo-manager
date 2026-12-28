@@ -21,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,6 +78,8 @@ sealed interface PhoneDeleteStep {
 
     /** The facts could not be read; nothing was scheduled. */
     data object Failed : PhoneDeleteStep
+
+    data object Changed : PhoneDeleteStep
 }
 
 /** An app folder on the phone (Camera, WhatsApp, …) with its items, newest first. */
@@ -269,22 +273,29 @@ class PhoneGalleryViewModel(
     val deleteStep: StateFlow<PhoneDeleteStep?> = _deleteStep.asStateFlow()
     private var deciding: Job? = null
 
-    /** Whether the delete being decided is of the selection, which ends once it is scheduled. */
-    private var ofSelection = true
+    private class DeleteRequest(
+        val targets: List<PhoneTarget>,
+        val ofSelection: Boolean,
+        val guard: (suspend (BatchPlan) -> Boolean?)?,
+    )
+
+    private var deleteRequest: DeleteRequest? = null
 
     /** Deletes the selected items as one group; the selection ends only once the delete is scheduled. */
     fun deleteSelected() {
         val targets = state.value.selectedItems.map { PhoneTarget(it.key, it.uri) }
         if (targets.isEmpty() || !idle()) return
-        ofSelection = true
-        decide(targets, null)
+        val request = DeleteRequest(targets, ofSelection = true, guard = null)
+        deleteRequest = request
+        decide(request, null)
     }
 
     /** Deletes [targets] from elsewhere (the differences) as one group, with the usual questions; the selection stays. */
-    fun deleteTargets(targets: List<PhoneTarget>) {
+    fun deleteTargets(targets: List<PhoneTarget>, guarded: (suspend (BatchPlan) -> Boolean?)? = null) {
         if (targets.isEmpty() || !idle()) return
-        ofSelection = false
-        decide(targets, null)
+        val request = DeleteRequest(targets.toList(), ofSelection = false, guard = guarded)
+        deleteRequest = request
+        decide(request, null)
     }
 
     private fun idle(): Boolean = deciding?.isActive != true && _deleteStep.value == null
@@ -292,50 +303,77 @@ class PhoneGalleryViewModel(
     /** The answer to [PhoneDeleteStep.Ask], for the whole group. */
     fun chooseDelete(choice: PhoneChoice) {
         val ask = _deleteStep.value as? PhoneDeleteStep.Ask ?: return
+        val request = deleteRequest ?: return
+        if (deciding?.isActive == true || ask.targets != request.targets) return
         _deleteStep.value = null
-        decide(ask.targets, choice)
+        decide(request, choice)
     }
 
     /** Goes on without "Media beheren" from [PhoneDeleteStep.ManageMedia]. */
     fun deleteWithoutManageMedia() {
         val step = _deleteStep.value as? PhoneDeleteStep.ManageMedia ?: return
-        viewModelScope.launch { declineManageMedia() }
-        schedule(step.plan)
-    }
-
-    fun dismissDeleteStep() {
+        val request = deleteRequest ?: return
+        if (deciding?.isActive == true) return
         _deleteStep.value = null
-    }
-
-    private fun decide(targets: List<PhoneTarget>, choice: PhoneChoice?) {
-        if (deciding?.isActive == true || _deleteStep.value != null) return
         deciding = viewModelScope.launch {
-            _deleteStep.value = try {
-                when (val decision = decideDelete(targets, choice)) {
-                    is BatchDecision.NeedsChoice -> PhoneDeleteStep.Ask(targets, decision)
-                    is BatchDecision.Delete -> when {
-                        decision.plan.plans.isEmpty() -> PhoneDeleteStep.NothingToDelete(decision.plan.summary)
-                        askManageMedia() -> PhoneDeleteStep.ManageMedia(decision.plan)
-                        else -> {
-                            schedule(decision.plan)
-                            return@launch
-                        }
-                    }
-                }
+            try {
+                declineManageMedia()
+                currentCoroutineContext().ensureActive()
+                if (deleteRequest === request) schedule(request, step.plan)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                PhoneDeleteStep.Failed
+                if (deleteRequest === request) _deleteStep.value = PhoneDeleteStep.Failed
             }
         }
     }
 
-    private fun schedule(plan: BatchPlan) {
-        if (scheduleDelete(plan)) {
+    fun dismissDeleteStep() {
+        _deleteStep.value = null
+        deleteRequest = null
+        deciding?.cancel()
+        deciding = null
+    }
+
+    private fun decide(request: DeleteRequest, choice: PhoneChoice?) {
+        if (deleteRequest !== request || deciding?.isActive == true || _deleteStep.value != null) return
+        deciding = viewModelScope.launch {
+            try {
+                val decision = decideDelete(request.targets, choice)
+                currentCoroutineContext().ensureActive()
+                if (deleteRequest !== request) return@launch
+                val step = when (decision) {
+                    is BatchDecision.NeedsChoice -> PhoneDeleteStep.Ask(request.targets, decision)
+                    is BatchDecision.Delete -> when {
+                        decision.plan.plans.isEmpty() -> PhoneDeleteStep.NothingToDelete(decision.plan.summary)
+                        askManageMedia() -> PhoneDeleteStep.ManageMedia(decision.plan)
+                        else -> {
+                            schedule(request, decision.plan)
+                            return@launch
+                        }
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                if (deleteRequest === request) _deleteStep.value = step
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (deleteRequest === request) _deleteStep.value = PhoneDeleteStep.Failed
+            }
+        }
+    }
+
+    private suspend fun schedule(request: DeleteRequest, plan: BatchPlan) {
+        if (deleteRequest !== request) return
+        val result = if (request.guard != null) request.guard.invoke(plan) else scheduleDelete(plan)
+        currentCoroutineContext().ensureActive()
+        if (deleteRequest !== request) return
+        if (result == true) {
             _deleteStep.value = null
-            if (ofSelection) clearSelection()
+            deleteRequest = null
+            if (request.ofSelection) clearSelection()
         } else {
-            _deleteStep.value = PhoneDeleteStep.Busy
+            _deleteStep.value = if (result == null) PhoneDeleteStep.Changed else PhoneDeleteStep.Busy
         }
     }
 

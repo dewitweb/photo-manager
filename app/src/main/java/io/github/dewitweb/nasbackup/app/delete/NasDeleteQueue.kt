@@ -331,7 +331,11 @@ class NasDeleteQueue(
         return waiting
     }
 
-    override suspend fun enqueueNasOnly(items: List<NasOnlyItem>): EnqueueResult {
+    override suspend fun enqueueNasOnly(items: List<NasOnlyItem>): EnqueueResult = enqueueNasOnly(items, kick = true)
+
+    internal suspend fun enqueueNasOnlyWithoutKick(items: List<NasOnlyItem>): EnqueueResult = enqueueNasOnly(items, kick = false)
+
+    private suspend fun enqueueNasOnly(items: List<NasOnlyItem>, kick: Boolean): EnqueueResult {
         // Nothing to queue is never reported as queued.
         if (items.isEmpty()) return EnqueueResult.Refused(emptyMap())
         val install = install()
@@ -368,7 +372,7 @@ class NasDeleteQueue(
                 EnqueueResult.Queued(intents.map { it.id })
             }
         }
-        if (result is EnqueueResult.Queued) kickWorker()
+        if (kick && result is EnqueueResult.Queued) kickWorker()
         return result
     }
 

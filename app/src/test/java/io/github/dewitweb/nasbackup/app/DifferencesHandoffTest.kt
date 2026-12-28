@@ -1,0 +1,231 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app
+
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.room.withTransaction
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.delete.BatchPlan
+import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.SecretCipher
+import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.status.DiffSide
+import io.github.dewitweb.nasbackup.app.status.DifferenceProof
+import io.github.dewitweb.nasbackup.app.status.DifferencesCache
+import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
+import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
+import io.github.dewitweb.nasbackup.app.status.NasEvidence
+import io.github.dewitweb.nasbackup.app.status.NasFact
+import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
+import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.annotation.Config
+import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGenerator
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+
+@RunWith(AndroidJUnit4::class)
+@Config(application = Application::class, sdk = [33])
+class DifferencesHandoffTest {
+    class MediaProvider : ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor =
+            MatrixCursor(projection).apply {
+                if (args?.contains(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) == true) {
+                    addRow(arrayOf<Any?>(1L, "clip.mp4", 3L, 1L, 1_000L, "DCIM/", "external_primary"))
+                }
+            }
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+    }
+
+    private val dir = File("build/differences-handoff-tests/${UUID.randomUUID()}")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var db: BackupDatabase
+    private lateinit var container: AppContainer
+    private lateinit var repository: SettingsRepository
+    private val settings = NasSettings(
+        addresses = listOf(NasAddress("nas.local")), username = "user", password = "secret",
+        photoBaseDir = "/photo", includeVideos = true,
+    )
+    private val row = BackupFileEntity(
+        key = "media:1", source = "media", uri = "content://media/external_primary/file/1",
+        name = "clip.mp4", relativePath = "DCIM/clip.mp4", size = 3, modifiedAt = 1_000, capturedAt = 1_000,
+        status = BackupStatus.DONE, sha256 = "sha", remotePath = "/photo/clip.mp4",
+    )
+
+    @Before
+    fun setup() = runBlocking {
+        dir.mkdirs()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        Robolectric.setupContentProvider(MediaProvider::class.java, MediaStore.AUTHORITY)
+        db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
+        repository = SettingsRepository(store, SecretCipher { key })
+        repository.save(settings)
+        container = AppContainer(context)
+        setField("database\$delegate", lazyOf(db))
+        setField("settings\$delegate", lazyOf(repository))
+        db.files().upsert(listOf(row))
+    }
+
+    @After
+    fun cleanup() {
+        container.afterPhoneScan = null
+        (getField("appScope") as CoroutineScope).cancel()
+        scope.cancel()
+        db.close()
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `a later video-disabled scan cannot replace the earlier scan used for a saved comparison`() = runBlocking {
+        val firstFinished = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        container.afterPhoneScan = {
+            if (calls.getAndIncrement() == 0) {
+                firstFinished.complete(Unit)
+                releaseFirst.await()
+            }
+        }
+        try {
+            val first = async(Dispatchers.IO) { scan(settings) }
+            withTimeout(10_000) { firstFinished.await() }
+            val second = withTimeout(10_000) { scan(settings.copy(includeVideos = false)) }
+            releaseFirst.complete(Unit)
+            val original = withTimeout(10_000) { first.await() }
+            val rows = db.imports().allFiles()
+            val nas = nasEvidence()
+            val oldPhone = evidence(original)
+            val newPhone = evidence(second)
+            val cache = DifferencesCache(File(dir, "comparison.json"))
+            val state = DifferencesCacheState(scope, cache::read, cache::write)
+            assertTrue(state.saveIfComplete(rows, emptyList(), oldPhone, nas, settings.deleteScope()))
+            assertEquals(DiffSide.BOTH, cache.read()!!.rows.getValue(row.key).side)
+            assertEquals(
+                DiffSide.UNKNOWN,
+                DifferencesIndex.comparison(rows, emptyList(), newPhone, nas, settings.deleteScope())!!.rows.getValue(row.key).side,
+            )
+        } finally {
+            releaseFirst.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `a row write after validation blocks the real handoff and prevents scheduling`() = runBlocking {
+        val phone = evidence(scan(settings))
+        val rows = db.imports().allFiles()
+        val nas = nasEvidence()
+        setEvidence(phone, nas, rows.associate { it.key to RowFingerprint.of(it) })
+        val proof = DifferenceProof(settings.deleteScope(), nas.at, phone.at, DiffSide.BOTH, row)
+        assertTrue(container.checkDifference(proof.scope, proof.checkedAt, proof.scannedAt, proof.side, proof.row))
+
+        val changed = CompletableDeferred<Unit>()
+        val commit = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget(row.key, row.uri)))))
+        val writer = async(Dispatchers.IO) {
+            db.withTransaction {
+                db.files().upsert(listOf(row.copy(uri = "content://media/changed")))
+                changed.complete(Unit)
+                commit.await()
+            }
+        }
+        try {
+            withTimeout(10_000) { changed.await() }
+            val handoff = async(Dispatchers.IO) {
+                started.complete(Unit)
+                container.scheduleDifferencePhone(proof, plan)
+            }
+            withTimeout(10_000) { started.await() }
+            assertFalse(withTimeoutOrNull(200) { handoff.await(); true } ?: false)
+            val scanLock = getField("mediaScanLock") as Mutex
+            val unlocked = scanLock.tryLock()
+            if (unlocked) scanLock.unlock()
+            assertFalse(unlocked)
+            commit.complete(Unit)
+            withTimeout(10_000) { writer.await() }
+            assertNull(withTimeout(10_000) { handoff.await() })
+            assertTrue(container.deletions.hidden.value.isEmpty())
+        } finally {
+            commit.complete(Unit)
+        }
+    }
+
+    private fun nasEvidence() = NasEvidence(
+        settings.deleteScope(), 2_000,
+        mapOf(row.key to NasFact(row.key, requireNotNull(row.remotePath), row.sha256, row.status, true)),
+    )
+
+    private fun setField(name: String, value: Any) {
+        AppContainer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(container, value)
+    }
+
+    private fun getField(name: String): Any =
+        AppContainer::class.java.getDeclaredField(name).apply { isAccessible = true }.get(container)
+
+    private suspend fun scan(current: NasSettings): Any = suspendCoroutineUninterceptedOrReturn { continuation ->
+        val method = AppContainer::class.java.getDeclaredMethod("scanPhone", NasSettings::class.java, Continuation::class.java)
+        method.isAccessible = true
+        try {
+            method.invoke(container, current, continuation)
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        }
+    } ?: error("Phone scan failed")
+
+    private fun evidence(scan: Any): PhoneEvidence =
+        scan.javaClass.getDeclaredMethod("getEvidence").apply { isAccessible = true }.invoke(scan) as PhoneEvidence
+
+    @Suppress("UNCHECKED_CAST")
+    private fun setEvidence(phone: PhoneEvidence, nas: NasEvidence, rows: Map<String, RowFingerprint>) {
+        val type = Class.forName("${AppContainer::class.java.name}\$DiffEvidence")
+        val constructor = type.declaredConstructors.single { it.parameterCount == 3 }.apply { isAccessible = true }
+        (getField("diffEvidence") as MutableStateFlow<Any>).value = constructor.newInstance(phone, nas, rows)
+    }
+}

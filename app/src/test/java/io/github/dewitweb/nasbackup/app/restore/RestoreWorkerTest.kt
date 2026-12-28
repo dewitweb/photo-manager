@@ -117,6 +117,26 @@ class RestoreWorkerTest {
         nas.put("/photo/Camera/2026/03/b.jpg", byteArrayOf(4, 5, 6))
     }
 
+    @Test
+    fun `guarded restore does not schedule when reservation is refused`() = runBlocking {
+        val result = RestoreWorker.startGuarded(workManager, queue, "/photo/a.jpg") { null }
+        assertEquals(null, result)
+        assertTrue(queue.ids().isEmpty())
+        assertTrue(workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get().isEmpty())
+    }
+
+    @Test
+    fun `guarded restore reserves and schedules one list`() = runBlocking {
+        val result = RestoreWorker.startGuarded(workManager, queue, "/photo/a.jpg") {
+            queue.add(listOf("/photo/a.jpg"))
+        }!!
+        assertEquals(1, result.queued)
+        assertTrue(result.workId != null)
+        assertEquals(1, queue.ids().size)
+        assertEquals(1, workManager.getWorkInfosForUniqueWork(RestoreWorker.UNIQUE_WORK).get().size)
+        assertEquals(0, RestoreWorker.startGuarded(workManager, queue, "/photo/a.jpg") { error("duplicate") }!!.queued)
+    }
+
     private fun run(id: UUID): WorkInfo {
         WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(id)
         repeat(500) {

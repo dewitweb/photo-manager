@@ -232,6 +232,12 @@
     <string name="diff_never_checked">NAS nog niet gecontroleerd sinds de app is gestart. Tik op Vernieuwen.</string>
     <string name="diff_last_scanned">Telefoon laatst gecontroleerd: %1$s</string>
     <string name="diff_never_scanned">Telefoon nog niet gecontroleerd sinds de app is gestart.</string>
+    <string name="diff_saved">Opgeslagen vergelijking. Deze resultaten kunnen verouderd zijn.</string>
+    <string name="diff_saved_reopen">Opgeslagen vergelijking. Vernieuw en open deze groep opnieuw om iets te doen.</string>
+    <string name="diff_cache_read_error">De opgeslagen vergelijking kan niet worden gelezen. Vernieuw om opnieuw te vergelijken.</string>
+    <string name="diff_cache_write_error">De huidige vergelijking kon niet worden opgeslagen voor na het opnieuw starten.</string>
+    <string name="diff_cache_scope_error">De NAS-instellingen zijn gewijzigd. Vernieuw om deze NAS te vergelijken.</string>
+    <string name="diff_phone_scan_error">De telefoon kon niet worden gecontroleerd. Vernieuw om het opnieuw te proberen.</string>
     <string name="diff_refresh">Vernieuwen</string>
     <string name="diff_refreshing">Bezig met controleren...</string>
     <string name="diff_side_nas_only">Alleen op NAS</string>
@@ -284,7 +290,7 @@
     <string name="diff_note_ref_changed">De back-upgegevens van dit bestand zijn veranderd. Er is niets verwijderd.</string>
     <string name="diff_note_shared">Andere back-upgegevens in de app verwijzen naar dit NAS-bestand. Er is niets verwijderd.</string>
     <string name="diff_note_locked">Dit bestand is vergrendeld. Er is niets verwijderd.</string>
-    <string name="diff_note_restore_queued">Gepauzeerd: het bestand wordt teruggezet naar de telefoon. Er is niets verwijderd.</string>
+    <string name="diff_note_restore_queued">Gepauzeerd voor terugzetten. Er is niets verwijderd. De verwijdering blijft gepauzeerd als het terugzetten niet start of mislukt.</string>
     <string name="diff_note_already_queued">Dit NAS-bestand staat al in de wachtrij.</string>
     <string name="diff_note_not_configured">Er is geen NAS ingesteld. Er is niets verwijderd.</string>
     <string name="diff_note_needs_user">Controleer de NAS-instellingen. Er is niets verwijderd.</string>

@@ -255,12 +255,21 @@ class MainActivity : ComponentActivity() {
                 cancelIntent = { id -> queue.cancel(id) },
                 closeReview = { id, decision -> queue.closeReview(id, decision) },
                 confirmArm = { id -> queue.confirmStaleArm(id) },
+                authoritative = container::checkDifference,
                 check = actions::check,
                 restore = actions::restore,
                 backUpAgain = actions::backUpAgain,
-                previewNas = actions::previewNas,
+                previewNas = container::previewDifference,
                 // The usual phone delete with its settings and questions; a NAS copy it deletes goes through the queue there.
                 deletePhone = { row -> phoneVm.deleteTargets(listOf(PhoneTarget(row.key, row.uri))) },
+                guardedEnqueue = container::enqueueDifference,
+                guardedRestore = container::restoreDifference,
+                guardedBackup = container::backupDifference,
+                guardedPhone = { proof ->
+                    phoneVm.deleteTargets(listOf(PhoneTarget(proof.row.key, proof.row.uri))) { plan ->
+                        container.scheduleDifferencePhone(proof, plan)
+                    }
+                },
             )
         }
         val settingsVm = viewModel {

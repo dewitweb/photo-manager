@@ -244,6 +244,7 @@ fun PhoneDeleteDialogs(
         is PhoneDeleteStep.NothingToDelete -> batchNothingText(resources, step.summary)
         PhoneDeleteStep.Busy -> stringResource(R.string.delete_batch_busy)
         PhoneDeleteStep.Failed -> stringResource(R.string.delete_batch_failed)
+        PhoneDeleteStep.Changed -> stringResource(R.string.missing_block_changed)
         else -> null
     }
     val scope = rememberCoroutineScope()

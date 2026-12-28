@@ -98,8 +98,21 @@ fun DifferencesScreen(
             }
             item {
                 Column(Modifier.testTag("diffLastChecked")) {
+                    if (snapshot?.cached == true) Text(stringResource(R.string.diff_saved), Modifier.testTag("diffSaved"))
                     Text(snapshot?.checkedAt?.let { stringResource(R.string.diff_last_checked, formatTime(it)) } ?: stringResource(R.string.diff_never_checked))
                     Text(snapshot?.scannedAt?.let { stringResource(R.string.diff_last_scanned, formatTime(it)) } ?: stringResource(R.string.diff_never_scanned))
+                }
+            }
+            snapshot?.cacheProblem?.let { problem ->
+                item {
+                    Text(
+                        stringResource(when (problem) {
+                            DiffCacheProblem.READ -> R.string.diff_cache_read_error
+                            DiffCacheProblem.WRITE -> R.string.diff_cache_write_error
+                            DiffCacheProblem.SCOPE_CHANGED -> R.string.diff_cache_scope_error
+                        }),
+                        Modifier.testTag("diffCacheError"), color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
             item {
@@ -110,6 +123,9 @@ fun DifferencesScreen(
             if (running) item { LinearProgressIndicator(Modifier.fillMaxWidth().testTag("diffProgress")) }
             state.refresh?.error?.let { error ->
                 item { Text(verifyText(error), Modifier.testTag("diffError"), color = MaterialTheme.colorScheme.error) }
+            }
+            if (state.refresh?.phoneFailed == true) {
+                item { Text(stringResource(R.string.diff_phone_scan_error), Modifier.testTag("diffPhoneError"), color = MaterialTheme.colorScheme.error) }
             }
             state.note?.let { note ->
                 item {
@@ -275,11 +291,16 @@ private fun Banner(state: DifferenceGroupState, intents: List<PendingNasDelete>,
                 modifier = Modifier.testTag("diffGroupPosition"),
             )
         }
+        if (state.cached) {
+            Text(stringResource(R.string.diff_saved_reopen), color = Color.White, modifier = Modifier.testTag("diffGroupSaved"))
+            state.checkedAt?.let { Text(stringResource(R.string.diff_last_checked, formatTime(it)), color = Color.White) }
+            state.scannedAt?.let { Text(stringResource(R.string.diff_last_scanned, formatTime(it)), color = Color.White) }
+        }
         item.entry.reason?.let {
             Text(stringResource(it.text), color = Color.White, modifier = Modifier.testTag("diffGroupReason:${item.id}"))
         }
         if (item.entry.deletedInApp) Text(stringResource(R.string.diff_deleted_in_app), color = Color.White)
-        intents.firstOrNull { it.id == item.entry.intentId }?.let {
+        intents.firstOrNull { !it.state.terminal && it.nasPath == item.row.remotePath }?.let {
             Text(stringResource(it.state.text), color = Color.White, modifier = Modifier.testTag("diffGroupIntent:${item.id}"))
         }
         markText(state.marks[item.id])?.let { Text(it, color = Color.White, modifier = Modifier.testTag("diffGroupMark:${item.id}")) }
@@ -300,7 +321,7 @@ private fun Banner(state: DifferenceGroupState, intents: List<PendingNasDelete>,
         val preview = state.previews[item.id]
         if (source == ViewSource.NAS && preview?.pin == null) {
             Text(
-                stringResource(preview?.block?.text ?: R.string.missing_group_preview_checking),
+                stringResource(if (!state.canPreview(item)) MissingBlock.CHANGED.text else preview?.block?.text ?: R.string.missing_group_preview_checking),
                 color = Color.White,
                 modifier = Modifier.testTag("diffGroupPreview:${item.id}"),
             )

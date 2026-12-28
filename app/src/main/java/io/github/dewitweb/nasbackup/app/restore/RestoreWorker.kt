@@ -238,6 +238,24 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
             RestoreQueued(queued = fresh.size, alreadyQueued = asked.size - fresh.size, workId = workId)
         }
 
+        internal suspend fun startGuarded(
+            workManager: WorkManager,
+            queue: RestoreQueue,
+            path: String,
+            reserve: suspend () -> String?,
+        ): RestoreQueued? = queueLock.withLock {
+            if (path in queue.allPaths()) return@withLock RestoreQueued(queued = 0, alreadyQueued = 1)
+            val id = reserve() ?: return@withLock null
+            val workId = try {
+                resumeInactive(workManager, queue, ::enqueue, except = id)
+                enqueue(workManager, id)
+            } catch (e: Exception) {
+                queue.remove(id)
+                throw e
+            }
+            RestoreQueued(queued = 1, workId = workId)
+        }
+
         /**
          * Queues every list left in [queue] that has no unfinished work, e.g. one that gave up because it could not start
          * in the background. Called each time the app comes to the foreground; running and waiting restores are left alone,
@@ -250,9 +268,11 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         ): List<UUID> = queueLock.withLock { resumeInactive(workManager, queue, queueWork) }
 
         /** Call with [queueLock] held. */
-        private fun resumeInactive(workManager: WorkManager, queue: RestoreQueue, queueWork: (WorkManager, String) -> UUID): List<UUID> {
+        private fun resumeInactive(
+            workManager: WorkManager, queue: RestoreQueue, queueWork: (WorkManager, String) -> UUID, except: String? = null,
+        ): List<UUID> {
             val active = activeRequests(workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get())
-            return queue.ids().filterNot(active::contains).map { queueWork(workManager, it) }
+            return queue.ids().filter { it != except && it !in active }.map { queueWork(workManager, it) }
         }
 
         /** Ids of the lists whose restore is running or waiting to run (not finished) among [infos]. */
