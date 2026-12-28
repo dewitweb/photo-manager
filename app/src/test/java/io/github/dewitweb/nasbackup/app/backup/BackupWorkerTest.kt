@@ -3,9 +3,13 @@
 
 package io.github.dewitweb.nasbackup.app.backup
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.ListenableWorker.Result
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import org.junit.Assert.assertEquals
@@ -15,11 +19,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "nl")
 class BackupWorkerTest {
-    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
 
     private val needsUser = listOf(
         BackupOutcome.NeedsUser.WrongPassword,
@@ -50,6 +55,28 @@ class BackupWorkerTest {
         )
         assertTrue(folderText!!.contains("WhatsApp"))
         assertNotNull(BackupWorker.attentionText(context, BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true)))
+    }
+
+    private fun worker(factory: WorkerFactory? = null): BackupWorker {
+        val builder = TestListenableWorkerBuilder<BackupWorker>(context)
+            .setForegroundUpdater { _, _, _ -> foregroundStarts++; error("foreground started") }
+        factory?.let(builder::setWorkerFactory)
+        return builder.build()
+    }
+
+    private var foregroundStarts = 0
+
+    @Test
+    fun `without an accepted risk warning a backup starts nothing and is not retried`() {
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                BackupWorker(appContext, workerParameters, riskAccepted = { false })
+        }
+        val result = runBlocking { worker(factory).doWork() }
+
+        assertTrue(result is Result.Failure)
+        assertEquals(BackupWorker.OUTCOME_RISK_NOT_ACCEPTED, result.outputData.getString(BackupWorker.KEY_OUTCOME))
+        assertEquals(0, foregroundStarts)
     }
 
     @Test

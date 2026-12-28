@@ -4,6 +4,8 @@
 package io.github.dewitweb.nasbackup.app.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -116,6 +118,21 @@ class SettingsRepositoryTest {
         repo().setRestoreResultDismissedAt(42)
         repo().save(settings)
         assertEquals(42L, repo().restoreResultDismissedAt.first())
+    }
+
+    @Test
+    fun `regression - an existing installation must accept the risk warning once and the acceptance survives restarts`() = scope.runTest {
+        repo().save(settings)
+        assertFalse(repo().riskAccepted.first())
+        repo().acceptRisk()
+        repo().save(settings.copy(wifiOnly = true))
+        assertTrue(repo().riskAccepted.first())
+    }
+
+    @Test
+    fun `an acceptance of an older warning version does not count`() = scope.runTest {
+        store.edit { it[intPreferencesKey("risk_accepted_version")] = RISK_CONSENT_VERSION - 1 }
+        assertFalse(repo().riskAccepted.first())
     }
 
     @Test

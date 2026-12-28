@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.restore
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -46,6 +47,9 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
 
         suspend fun settings(): NasSettings
 
+        /** Whether the user accepted the risk warning; waits until that is known. */
+        suspend fun riskAccepted(): Boolean
+
         fun runner(settings: NasSettings): RestoreRunner
 
         suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) = worker.setForeground(info)
@@ -57,6 +61,8 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
 
         override suspend fun settings() = container.settings.current()
 
+        override suspend fun riskAccepted() = container.awaitRiskAccepted()
+
         override fun runner(settings: NasSettings) = container.restoreRunner(settings)
     }
 
@@ -64,6 +70,15 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         val id = inputData.getString(KEY_REQUEST) ?: return@withContext Result.success()
         val queue = deps.queue
         val paths = queue.load(id) ?: return@withContext Result.success()
+        if (!deps.riskAccepted()) {
+            // Nothing starts and the list stays; resumeAll queues it again once the warning is accepted in the app.
+            Log.w(LOG_TAG, "Restore waits: the risk warning is not accepted")
+            notify(
+                BackupNotifications.ID_RESTORE_WAITING,
+                BackupNotifications.restoreWaiting(applicationContext, applicationContext.getString(R.string.risk_consent_needed)),
+            )
+            return@withContext Result.success()
+        }
         val settings = deps.settings()
         if (!settings.canConnect || settings.photoBaseDir.isBlank()) {
             queue.remove(id)
@@ -137,6 +152,7 @@ class RestoreWorker(context: Context, params: WorkerParameters, private val deps
         const val KEY_FINISHED_AT = "finishedAt"
         const val UNIQUE_WORK = "restore"
         private const val PROGRESS_INTERVAL_MS = 1_000L
+        private const val LOG_TAG = "NasBackupRestore"
         private const val REQUEST_TAG_PREFIX = "restore-request:"
         private const val MAX_ATTEMPTS = 5
         private const val BACKOFF_MINUTES = 1L

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- Copyright (C) 2026 Wouter de Wit. SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source only: this page is not published yet. The download link is added by download.js after acceptance. -->
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Photo Manager downloaden</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    .warning { border: 2px solid #b00020; border-radius: 8px; padding: 1rem 1.25rem; }
+    button { display: block; width: 100%; margin: 0.75rem 0; padding: 0.75rem; font-size: 1rem; cursor: pointer; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Photo Manager</h1>
+
+  <section class="warning" lang="nl">
+    <h2>Waarschuwing: gebruik op eigen risico</h2>
+    <p><strong>Ik aanvaard geen enkele aansprakelijkheid voor verlies van gegevens, foto’s of video’s door het gebruik van deze app. Gebruik is geheel op eigen risico.</strong></p>
+    <p>Deze app is geen gegarandeerde of volledige standaardbackup. Er is geen garantie dat elke foto of video goed op de NAS komt of goed terug te zetten is. Maak voor belangrijke foto’s en video’s daarom altijd ook een onafhankelijke, volledige backup op een andere manier.</p>
+  </section>
+
+  <section class="warning" lang="en">
+    <h2>Warning: use at your own risk</h2>
+    <p><strong>I accept no liability whatsoever for loss of data, photos or videos caused by the use of this app. Use is entirely at your own risk.</strong></p>
+    <p>This app is not a guaranteed or complete standard backup. There is no guarantee that every photo or video arrives safely on the NAS or can be restored. Therefore, for important photos and videos, always also make an independent, complete backup in another way.</p>
+  </section>
+
+  <noscript>
+    <p lang="nl">JavaScript is nodig om na akkoord de downloadinformatie te tonen. Zonder JavaScript staat hier geen downloadlink.</p>
+    <p lang="en">JavaScript is needed to show the download information after you agree. Without JavaScript there is no download link here.</p>
+  </noscript>
+
+  <div id="choice" hidden>
+    <button type="button" id="accept">Ik ben bekend met de risico's van gegevensverlies door gebruik van deze app en aanvaard deze / I am aware of the risks of data loss from using this app and I accept them</button>
+    <button type="button" id="decline">Ik ga niet akkoord / I do not agree</button>
+  </div>
+
+  <p id="declined" hidden>Zonder akkoord is er geen download. Je kunt deze pagina sluiten. / Without agreement there is no download. You can close this page.</p>
+
+  <section id="download" hidden>
+    <h2>Download</h2>
+    <p lang="nl">Er is nog geen release van Photo Manager gepubliceerd. Een release (APK) komt op de releasepagina van het project zodra die er is:</p>
+    <p lang="en">No release of Photo Manager has been published yet. A release (APK) will appear on the project's release page once available:</p>
+    <p id="link"></p>
+  </section>
+
+  <script src="download.js"></script>
+</body>
+</html>

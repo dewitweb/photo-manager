@@ -61,6 +61,9 @@ class RestoreWorkerTest {
     /** Connections handed out per run, in order; afterwards the fake NAS. */
     private val connections = ArrayDeque<() -> RemoteFs>()
     private var foregroundAllowed = true
+    private var riskAccepted = true
+    private var runnersMade = 0
+    private var foregroundStarts = 0
 
     private val deps = object : RestoreWorker.Dependencies {
         override val queue get() = this@RestoreWorkerTest.queue
@@ -68,12 +71,18 @@ class RestoreWorkerTest {
         override suspend fun settings() =
             NasSettings(addresses = listOf(NasAddress("nas")), username = "u", password = "p", photoBaseDir = "/photo")
 
-        override fun runner(settings: NasSettings) = RestoreRunner(
-            connect = { (connections.removeFirstOrNull() ?: nas::connect)() },
-            restorer = PhoneRestorer(phone, settings.photoBaseDir, { emptyList() }, InMemoryUploadIndex()),
-        )
+        override suspend fun riskAccepted() = riskAccepted
+
+        override fun runner(settings: NasSettings): RestoreRunner {
+            runnersMade++
+            return RestoreRunner(
+                connect = { (connections.removeFirstOrNull() ?: nas::connect)() },
+                restorer = PhoneRestorer(phone, settings.photoBaseDir, { emptyList() }, InMemoryUploadIndex()),
+            )
+        }
 
         override suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) {
+            foregroundStarts++
             if (!foregroundAllowed) throw IllegalStateException("ForegroundServiceStartNotAllowedException")
         }
     }
@@ -107,6 +116,28 @@ class RestoreWorkerTest {
             Thread.sleep(10)
         }
         error("work $id did not run")
+    }
+
+    @Test
+    fun `regression - without an accepted risk warning a queued restore keeps its list and continues after acceptance`() {
+        riskAccepted = false
+        val paths = listOf("/photo/Camera/2026/03/a.jpg")
+        val request = queue.add(paths)
+        val waited = run(RestoreWorker.enqueue(workManager, request))
+
+        assertEquals(WorkInfo.State.SUCCEEDED, waited.state)
+        assertEquals(0, runnersMade + foregroundStarts)
+        assertEquals(listOf(request), queue.ids())
+        assertEquals(paths, queue.load(request))
+        assertTrue(phone.files.isEmpty())
+        // Not reported as a finished restore.
+        assertEquals(null, RestoreWorker.lastSummary(workManager.getWorkInfosByTag(RestoreWorker.TAG).get()))
+
+        riskAccepted = true
+        val resumed = runBlocking { RestoreWorker.resumeAll(workManager, queue) }
+        assertEquals(WorkInfo.State.SUCCEEDED, run(resumed.single()).state)
+        assertArrayEquals(byteArrayOf(1, 2, 3), phone.files["DCIM/Camera/a.jpg"])
+        assertTrue(queue.ids().isEmpty())
     }
 
     @Test

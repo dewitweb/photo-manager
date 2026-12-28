@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -96,6 +97,16 @@ class SettingsRepository(
     }
 
     /**
+     * True once the user accepted the risk warning of version [RISK_CONSENT_VERSION] (or newer). Nothing is stored before
+     * that, so existing installations ask once too. Declining stores nothing.
+     */
+    val riskAccepted: Flow<Boolean> = store.data.map { (it[RISK_ACCEPTED_VERSION] ?: 0) >= RISK_CONSENT_VERSION }
+
+    suspend fun acceptRisk() {
+        store.edit { it[RISK_ACCEPTED_VERSION] = RISK_CONSENT_VERSION }
+    }
+
+    /**
      * Random ID of this app installation (32 hex characters), made on first use. Marks the database backups this
      * installation made. App data is never backed up or transferred (see the manifest), so a new phone gets a new one.
      */
@@ -156,6 +167,7 @@ class SettingsRepository(
         val DB_BACKUP_LAST_ERROR = stringPreferencesKey("db_backup_last_error")
         val RESTORE_DECIDED = stringSetPreferencesKey("db_restore_decided")
         val INSTALL_ID = stringPreferencesKey("install_id")
+        val RISK_ACCEPTED_VERSION = intPreferencesKey("risk_accepted_version")
     }
 }
 

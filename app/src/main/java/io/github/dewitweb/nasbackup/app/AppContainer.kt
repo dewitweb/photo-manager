@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
@@ -67,6 +69,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreQueue
 import io.github.dewitweb.nasbackup.app.restore.RestoreRunner
 import io.github.dewitweb.nasbackup.app.restore.RestoreViewModel
 import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
+import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
@@ -80,6 +83,8 @@ import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.SftpConfig
+import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -126,7 +131,7 @@ class AppContainer(private val context: Context) {
         DbBackupService(
             database = database,
             settings = settings,
-            connector = { configs -> FallbackConnector(configs)::connect },
+            connector = ::nasConnector,
             creator = SnapshotCreator(database, File(context.filesDir, "dbbackup")),
             importDir = File(context.filesDir, "dbimport"),
             openCopy = { file -> BackupDatabase.openCopy(context, file) },
@@ -156,7 +161,7 @@ class AppContainer(private val context: Context) {
             mediaScope = ::mediaScope,
             scanFolder = { folder -> FolderScanner().scan(folder, SafDocNode.root(resolver, folder.treeUri.toUri())) },
             openFile = { entity -> ContentLocalFile(resolver, entity, requireOriginal = hasLocationAccess) },
-            connector = { configs -> FallbackConnector(configs)::connect },
+            connector = ::nasConnector,
             onMoved = { from, to -> database.locks().move(LockScope.NAS, from, to) },
             mediaScanLock = mediaScanLock,
             nasLock = nasLock,
@@ -182,9 +187,27 @@ class AppContainer(private val context: Context) {
         settings.settings.map { it.targetState }.distinctUntilChanged().stateIn(appScope, SharingStarted.Eagerly, null)
     }
 
+    /** Whether the user accepted the risk warning; null until it is loaded. Until it is true nothing connects to the NAS. */
+    val riskAccepted: StateFlow<Boolean?> by lazy {
+        settings.riskAccepted.distinctUntilChanged().stateIn(appScope, SharingStarted.Eagerly, null)
+    }
+
+    /** Waits until [riskAccepted] is loaded; for background work, before it does anything. */
+    suspend fun awaitRiskAccepted(): Boolean = riskAccepted.filterNotNull().first()
+
+    private fun requireRiskAccepted() {
+        if (riskAccepted.value != true) throw RiskNotAcceptedException()
+    }
+
+    /** Every NAS connection of the app is made here, so none is made before the risk warning is accepted. */
+    private fun nasConnector(configs: List<SftpConfig>): () -> RemoteFs = {
+        requireRiskAccepted()
+        FallbackConnector(configs).connect()
+    }
+
     /** Shared NAS connection for the gallery (browsing and thumbnails). */
     val nasSessions: NasSessionProvider by lazy {
-        NasSessionProvider({ settings.current() }, appScope, connector = { configs -> FallbackConnector(configs)::connect })
+        NasSessionProvider({ settings.current() }, appScope, connector = ::nasConnector)
     }
 
     val thumbnailCache: ThumbnailCache by lazy { ThumbnailCache(File(context.cacheDir, "nas-thumbnails")) }
@@ -232,17 +255,17 @@ class AppContainer(private val context: Context) {
     private suspend fun connectNas(): RemoteFs {
         val current = settings.current()
         if (!current.canConnect) throw NasNotConfiguredException()
-        return withContext(Dispatchers.IO) { FallbackConnector(current.sftpConfigs()).connect() }
+        return withContext(Dispatchers.IO) { nasConnector(current.sftpConfigs())() }
     }
 
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
     fun nasVideoConnection() = NasVideoConnection {
         val current = runBlocking { settings.current() }
         if (!current.canConnect) throw NasNotConfiguredException()
-        FallbackConnector(current.sftpConfigs()).connect()
+        nasConnector(current.sftpConfigs())()
     }
 
-    fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect }, nasLock = nasLock)
+    fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
     /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. */
     val goneFiles: Flow<List<BackupFileEntity>> get() = database.files().gone().map { rows -> rows.filter { it.lastError != IMPORT_UNSETTLED } }
@@ -356,7 +379,7 @@ class AppContainer(private val context: Context) {
             mediaScanLock = mediaScanLock,
             warn = { Log.w(RESTORE_TAG, it) },
         )
-        return RestoreRunner(FallbackConnector(settings.sftpConfigs())::connect, restorer)
+        return RestoreRunner(nasConnector(settings.sftpConfigs()), restorer)
     }
 
     /** Saves [paths] as a restore list and queues it behind any running restore. */
@@ -365,7 +388,9 @@ class AppContainer(private val context: Context) {
     }
 
     fun resumeRestores() {
-        appScope.launch(Dispatchers.IO) { runCatching { RestoreWorker.resumeAll(WorkManager.getInstance(context), restoreQueue) } }
+        appScope.launch(Dispatchers.IO) {
+            if (awaitRiskAccepted()) runCatching { RestoreWorker.resumeAll(WorkManager.getInstance(context), restoreQueue) }
+        }
     }
 
     fun restoreViewModel(): RestoreViewModel {
@@ -388,7 +413,11 @@ class AppContainer(private val context: Context) {
     }
 
     fun settingsViewModel(onSaved: (NasSettings) -> Unit) =
-        SettingsViewModel(repository = settings, testConnection = ConnectionTester()::test, onSaved = onSaved)
+        SettingsViewModel(
+            repository = settings,
+            testConnection = ConnectionTester(connect = { config -> requireRiskAccepted(); SftpRemoteFs.connect(config) })::test,
+            onSaved = onSaved,
+        )
 
     fun statusViewModel(scheduler: BackupScheduler): StatusViewModel {
         val dao = database.files()

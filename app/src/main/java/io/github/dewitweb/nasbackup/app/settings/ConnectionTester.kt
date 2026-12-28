@@ -9,7 +9,6 @@ import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
-import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 
 sealed interface ConnectionTestResult {
@@ -31,9 +30,9 @@ sealed interface ConnectionTestResult {
 /**
  * Checks the settings against the real NAS: tries each address in order and, once connected,
  * verifies that the configured backup folders exist (or can be created) and are writable.
- * Blocking; call from a background dispatcher.
+ * Blocking; call from a background dispatcher. [connect] has no default, so the app always passes its gated connection.
  */
-class ConnectionTester(private val connect: (SftpConfig) -> RemoteFs = SftpRemoteFs::connect) {
+class ConnectionTester(private val connect: (SftpConfig) -> RemoteFs) {
     fun test(settings: NasSettings): ConnectionTestResult {
         val errors = mutableListOf<Pair<NasAddress, String>>()
         for ((address, config) in settings.addresses.zip(settings.sftpConfigs())) {

@@ -71,6 +71,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreScreen
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
@@ -88,7 +89,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { App() } }
+        setContent {
+            MaterialTheme {
+                // Nothing of the app (and no NAS connection) starts before the risk warning is accepted.
+                val riskAccepted by container.riskAccepted.collectAsStateWithLifecycle()
+                RiskConsentGate(
+                    accepted = riskAccepted,
+                    onAccept = {
+                        lifecycleScope.launch {
+                            runCatching { container.settings.acceptRisk() }.onFailure { Log.w(CONSENT_TAG, "Cannot save the acceptance", it) }
+                        }
+                    },
+                    onDecline = ::finishAndRemoveTask,
+                ) { App() }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -425,6 +440,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_RESUME_RESTORE = "io.github.dewitweb.nasbackup.RESUME_RESTORE"
         private const val MISSING_TAG = "NasBackupMissing"
+        private const val CONSENT_TAG = "NasBackupConsent"
 
         /** Without a NAS the NAS and restore tabs are hidden. */
         internal fun visibleTabs(target: BackupTargetState): List<Tab> =

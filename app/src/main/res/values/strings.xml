@@ -253,4 +253,11 @@
     <string name="db_restore_compare_any_storage">Nu vergelijken, ook zonder geheugenkaart</string>
     <string name="db_snapshot_this_phone">Van deze telefoon</string>
     <string name="db_snapshot_other_phone">Van een andere telefoon of installatie</string>
+
+    <string name="risk_title">Waarschuwing: gebruik op eigen risico</string>
+    <string name="risk_liability">Ik aanvaard geen enkele aansprakelijkheid voor verlies van gegevens, foto’s of video’s door het gebruik van deze app. Gebruik is geheel op eigen risico.</string>
+    <string name="risk_explanation">Deze app is geen gegarandeerde of volledige standaardbackup. Er is geen garantie dat elke foto of video goed op de NAS komt of goed terug te zetten is. Maak voor belangrijke foto’s en video’s daarom altijd ook een onafhankelijke, volledige backup op een andere manier.</string>
+    <string name="risk_accept">Ik ben bekend met de risico\'s van gegevensverlies door gebruik van deze app en aanvaard deze</string>
+    <string name="risk_decline">Ik ga niet akkoord</string>
+    <string name="risk_consent_needed">Open de app en aanvaard eerst de waarschuwing. Tot dan maakt de app geen verbinding met de NAS; wat klaarstaat, blijft bewaard.</string>
 </resources>

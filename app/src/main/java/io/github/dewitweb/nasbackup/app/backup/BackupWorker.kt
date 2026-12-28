@@ -19,16 +19,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Runs one backup as a foreground (data sync) job and maps the outcome to a WorkManager result. */
-class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+/**
+ * Runs one backup as a foreground (data sync) job and maps the outcome to a WorkManager result.
+ * [riskAccepted] tells whether the user accepted the risk warning; WorkManager uses the app's own check.
+ */
+class BackupWorker(context: Context, params: WorkerParameters, private val riskAccepted: suspend () -> Boolean) :
+    CoroutineWorker(context, params) {
+    constructor(context: Context, params: WorkerParameters) :
+        this(context, params, { (context.applicationContext as NasBackupApp).container.awaitRiskAccepted() })
+
     private val container get() = (applicationContext as NasBackupApp).container
 
     /**
      * Holds the database backup lock for the whole run, so a database restore never runs during a backup. Before the
      * first upload to a NAS the user chooses whether to restore a database backup found there; until then nothing is
      * uploaded. After a finished backup the database itself is backed up, at most once a day.
+     * Without an accepted risk warning nothing starts (no foreground service, no connection) and the run is not retried;
+     * the periodic backup checks again at its next run.
      */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (!riskAccepted()) {
+            notify(BackupNotifications.ID_ATTENTION, applicationContext.getString(R.string.risk_consent_needed))
+            return@withContext Result.failure(workDataOf(KEY_OUTCOME to OUTCOME_RISK_NOT_ACCEPTED))
+        }
         setForeground(foregroundInfo(0, 0, null))
         val dbBackup = container.dbBackup
         dbBackup.runLock.withLock { backUp(dbBackup) }
@@ -100,6 +113,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         const val KEY_TOTAL = "total"
         const val KEY_OUTCOME = "outcome"
         const val OUTCOME_RESTORE_CHOICE = "RestoreChoice"
+        const val OUTCOME_RISK_NOT_ACCEPTED = "RiskNotAccepted"
         private const val PROGRESS_INTERVAL_MS = 1_000L
 
         /** Unreachable NAS → retry later with backoff; problems needing the user → failure; otherwise success. */
