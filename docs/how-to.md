@@ -1,0 +1,177 @@
+# Photo Manager how-to guide
+
+Step-by-step instructions for Photo Manager on Android. See [features.md](features.md) for what is available.
+
+## Connect to your NAS
+
+### Enable SFTP on the NAS
+1. On your Synology NAS, open **Control Panel** > **File Services** > **FTP**.
+2. Enable **SFTP** (port 22, or any non-standard port you prefer).
+3. Note the NAS **hostname** (or IP address) and port.
+
+### Configure Photo Manager
+1. Open **Photo Manager** > **Settings** tab (gear icon).
+2. Tap **NAS connection** to enter NAS details.
+3. Enter:
+   - **NAS addresses**: one hostname or IP address per line, with an optional `:port` (default port 22). The app tries the addresses in the given order.
+   - **Username**: your NAS login
+   - **Password**: your NAS password (securely stored on phone)
+4. Tap **Test connection**.
+5. On first connection, the app shows the NAS **host key fingerprint**. Compare it with the fingerprint on your NAS (or ask your NAS admin). Tap **This is my NAS** only if they match.
+6. Tap **Save** to store the connection settings.
+
+### Choose backup target
+1. In Settings, tap **Backup** to open backup settings.
+2. Enter **Folder for photos and videos** on the NAS (where photos and videos will be stored; example: `/photo/Phone`). Files go into subfolders `year/month`.
+3. Toggle **Folder per app** (default: on) to organize photos by source app (Camera, WhatsApp, Screenshots).
+4. Enter **Folder for selected folders** on the NAS (where custom folders will be stored; example: `/homes/yourname/Phone`).
+5. Set backup conditions: 
+   - **Only over wifi** (default: on): only back up when connected to wifi
+   - **Only while charging** (default: off): only back up while the phone is charging
+   - **Include videos** (default: on): also back up videos from the phone's photo library
+6. Tap **Save** to store the changes.
+
+### Add custom folders
+1. In Settings > **Backup**, tap **Add folder**.
+2. Select a folder from your phone using the folder picker.
+3. Each custom folder gets its own subfolder under the **Folder for selected folders** setting. You cannot change the destination of one folder; to organize, remove the folder and add it again.
+4. Tap **Save** to store the changes.
+
+## Back up your photos and videos
+
+### Start backup
+1. Open the **Status** tab.
+2. Tap **Back up now** to start immediately (if conditions allow).
+3. Or wait for automatic backup (default: only over wifi; charging is not required unless **Only while charging** is on).
+
+### Monitor progress
+- **Status** tab shows how many files are pending, in progress, done, or failed.
+- Notifications show backup progress in the background.
+- If backup needs attention, check the notification **Backup needs attention** for details (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable).
+
+### Retry failed files
+1. If some files fail, tap **Retry failed files** in the Status tab.
+2. The app marks the files for retry and starts a backup right away if your backup conditions are met (wifi if **Only over wifi** is on, and charging if **Only while charging** is on); otherwise it waits.
+
+### Verify files on NAS
+1. Tap **Verify NAS** to check that backed up files are still there.
+2. The app categorizes any missing files:
+   - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
+   - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
+   - **Deleted from both phone and NAS**: reported for awareness (cannot be restored).
+   - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
+3. Tap **OK** to close.
+
+## Browse the NAS gallery
+
+### View folders and media
+1. Open the **NAS** tab.
+2. Tap folders to browse year/month structure.
+3. Tap a photo or video to open it in the full-screen viewer.
+4. In the full-screen viewer, swipe up/down to browse other items. Swipe left deletes (can be permanent); swipe right locks.
+
+### Lock or unlock media
+1. While viewing a photo full-screen, tap **Lock** (or swipe right) to prevent accidental deletion.
+2. A locked photo shows a grey **Locked** button in the viewer. Swipe right does nothing on a locked photo. The viewer has no unlock button.
+3. To unlock, long-press the item in the gallery and choose unlock from the menu.
+4. Locked items show a lock icon in the gallery.
+
+### Share media
+1. In the NAS gallery, tap a photo to view it full-screen.
+2. Tap **Share** to send the photo or video to another app.
+3. The file is temporarily fetched from the NAS to your phone, then shared.
+4. The temporary copy stays in the cache until the app starts again and cleans up copies older than 1 day.
+
+## Manage media
+
+### Delete from phone (swipe in Phone tab)
+1. Open the **Phone** tab and tap a photo to view it full-screen.
+2. **Swipe left** to delete the photo. You can tap **Undo** to restore it (available for about 5 seconds).
+3. **Swipe right**: locks a photo (see [Lock or unlock media](#lock-or-unlock-media) for how to unlock).
+4. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
+   - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
+   - **Delete only if on NAS**: deletes from phone only if already safely on NAS; otherwise shows "not yet safely on NAS".
+   - **Delete from both**: removes from phone (to Android trash) and removes from NAS (permanent).
+   - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
+5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
+6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). NAS deletions are permanent.
+
+### Delete from NAS (gallery)
+1. Open the **NAS** tab and tap a photo or video to view it full-screen.
+2. **Swipe left** to delete it from the NAS (or tap the red delete button at the bottom).
+3. If the item is locked, the app shows "Locked" and prevents deletion. To unlock, go back to the gallery and long-press the item, then choose unlock from the menu.
+4. The app asks what to do with any copy on the phone:
+   - **Also delete from phone**: remove from phone.
+   - **Keep on phone, don't back up anymore**: keep on phone but exclude from future backups.
+   - **Keep on phone, back up again next time**: keep on phone and allow re-backing-up later.
+5. If the phone copy is locked or is a non-MediaStore file (not managed by Photos app), the **Also delete from phone** option is greyed out. You can still delete the NAS copy by choosing either "Keep on phone…" option.
+6. After you choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent.
+
+**Important**: NAS deletions are permanent. Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
+
+## Restore to phone
+
+### Restore from NAS
+1. Open the **NAS** tab and browse to a photo, video, or folder. The app shows each item's status on the phone with a small icon (present, missing, unknown, or being restored).
+2. **For a single photo or video**: long-press to open the menu and tap **Restore to phone**.
+3. **For a folder**: long-press and tap **Restore folder to phone** (includes subfolders).
+4. **For multiple photos/videos**: 
+   - Long-press one to open the menu.
+   - Tap **Select**.
+   - Tap other photos/videos to add them to the selection.
+   - Tap **Restore** in the selection bar at the bottom.
+5. **If file presence is unknown**: the app shows a dialog explaining that restoring unknown files can create duplicates. Choose:
+   - **Cancel**: do not restore.
+   - **Restore anyway**: also download the unknown and missing files (can create duplicates).
+   - **Only missing** (appears if some files are definitely missing): download only the definitely missing files, skip unknown and already present.
+6. The app starts the restore in the background, skipping files already on the phone or already queued for restore. While restoring, the app shows progress on the NAS tab. When complete, a notification shows the final count: "Restored: N. Already on phone: N. Failed: N."
+
+## Database backup
+
+### Enable or disable
+1. Open **Settings** > **Backup**.
+2. Toggle **Save app database to NAS daily** on or off.
+3. When on, the app saves its database (what is on the NAS, locked status, exclusions) to `photomanager backup` folder on the NAS daily (maximum once per day, only after a successful backup).
+
+### Back up now
+1. Tap **Back up database now** to save immediately.
+2. The app shows the label **Last database backup:** with the timestamp of the last successful database backup.
+
+### Restore database
+1. When first connecting to a NAS with existing database backups, the app offers to restore one.
+2. In Settings > **Backup**, tap **Restore database...** to choose a snapshot.
+3. Select a date and tap **Restore**.
+4. The app merges the data by SHA-256 hash: nothing is overwritten; exclusions and locked status from the backup are restored.
+5. If files have the same name and size as excluded files from the backup (but no SHA match), the app shows an **Excluded files?** dialog. Choose:
+   - **Keep excluded**: keep those files excluded from uploads.
+   - **Back up anyway**: remove the exclusion and allow uploads.
+6. After restore, re-backing-up or restoring files is offered if needed.
+
+## Language and consent
+
+### Change language
+1. Open **Settings** (the main settings screen with tabs at the bottom).
+2. On the Settings main menu, below **NAS connection**, **Backup** and the gallery entry, see **Language** heading followed by radio button choices: **Nederlands** or **English**.
+3. Tap to choose. The app switches immediately; preference is saved.
+
+### Accept risk consent
+1. When you first launch the app, it shows a **Warning: use at your own risk**.
+2. Read the warning carefully.
+3. Tap **I am aware of the risks of data loss from using this app and I accept them** to proceed.
+4. Or tap **I do not agree** to close the app.
+5. Until accepted, the app does not connect to the NAS and no background work starts.
+6. The warning is shown again only if the warning version changes (not on every app update).
+
+**Note**: The app is a management tool, not a guaranteed backup. See [features.md: Important scope note](features.md#important-scope-note). Always keep independent, versioned backups outside this app.
+
+## Future features
+- SSH key login alternative
+- VPN requirement for outside-home backups
+- Scheduled restore with exclusions
+- Person, label, and place recognition
+- Alternative backup targets (OneDrive, Dropbox, Google Photos)
+- Configuration backup (planned)
+- GitHub auto-updates (planned)
+- Published APK release (planned; not yet available)
+
+See [ROADMAP.md](../ROADMAP.md) for details.

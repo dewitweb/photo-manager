@@ -16,6 +16,11 @@ Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DS
 
 Zie [ROADMAP.md](ROADMAP.md) en [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
+## Documentatie
+
+- [**Functies en werkwijze**](docs/features.md) – Uitgebreide beschrijving van alle mogelijkheden (Engels).
+- [**Handleiding stap voor stap**](docs/how-to.md) – Hoe NAS verbindingen, back-ups, herstellen en instellingen (Engels).
+
 ## Bouwen en testen
 
 Vereist een volledige JDK 17+ (bijv. de JBR van Android Studio) en de Android SDK met platform 37.2.
