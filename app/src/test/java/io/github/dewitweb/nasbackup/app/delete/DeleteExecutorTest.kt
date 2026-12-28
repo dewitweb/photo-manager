@@ -522,7 +522,7 @@ class DeleteExecutorTest {
     private var phoneReads = 0
 
     /** [single]: used for one swipe, whose caller holds the operation ticket instead of the gate. */
-    private fun batchExecutor(max: Int = PhoneTrash.MAX_URIS_PER_REQUEST, single: Boolean = false) = DeleteExecutor(
+    private fun batchExecutor(max: Int = PhoneTrash.MAX_URIS_PER_REQUEST, single: Boolean = false, nasLock: Mutex = this.nasLock) = DeleteExecutor(
         db,
         deleteOnNas = { p ->
             duringNasDelete()
@@ -1184,8 +1184,16 @@ class DeleteExecutorTest {
     fun `a NAS file locked while its delete waited for a backup is kept`() = runTest {
         onPhone(row(1))
         nasLock.lock()
-        val waiting = async(UnconfinedTestDispatcher(testScheduler)) { batchExecutor(single = true).execute(nasPlan) }
-        // Its first lock check is done once it waits for the NAS lock.
+        val asked = CompletableDeferred<Unit>()
+        val signalling = object : Mutex by nasLock {
+            override suspend fun lock(owner: Any?) {
+                asked.complete(Unit)
+                nasLock.lock(owner)
+            }
+        }
+        val waiting = async(UnconfinedTestDispatcher(testScheduler)) { batchExecutor(single = true, nasLock = signalling).execute(nasPlan) }
+        // Its first lock check is done once it asks for the NAS lock.
+        asked.await()
         db.locks().lock(LockEntity(LockScope.NAS, path))
         assertFalse(waiting.isCompleted)
         nasLock.unlock()
