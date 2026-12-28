@@ -8,7 +8,7 @@ No release has been published yet. Only the latest version on the `main` branch 
 
 Please report security issues privately. Do not open a public issue.
 
-1. Go to the **Security** tab of https://github.com/dewitweb/nas-backup and click **Report a vulnerability**.
+1. Go to the **Security** tab of https://github.com/dewitweb/photo-manager and click **Report a vulnerability**.
 2. If that button is not available, open a new issue that only asks for a private contact channel. Do not include any details of the problem in that issue.
 
 ## What to include

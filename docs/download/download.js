@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   // Only the official "latest release" page of the project; never a direct file link.
-  var RELEASES = "https://github.com/dewitweb/nas-backup/releases/latest";
+  var RELEASES = "https://github.com/dewitweb/photo-manager/releases/latest";
   var choice = document.getElementById("choice");
   var download = document.getElementById("download");
   var declined = document.getElementById("declined");

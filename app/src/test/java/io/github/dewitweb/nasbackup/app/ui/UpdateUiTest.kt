@@ -118,7 +118,7 @@ class UpdateUiTest {
         browser = true
         compose.onNodeWithTag("updateLinkHowTo").performScrollTo().performClick()
         compose.onNodeWithTag("updateLinkError").assertDoesNotExist()
-        assertEquals(listOf("https://github.com/dewitweb/nas-backup/blob/main/docs/how-to.md"), opened)
+        assertEquals(listOf("https://github.com/dewitweb/photo-manager/blob/main/docs/how-to.md"), opened)
         assertEquals(emptyList<String>(), events)
     }
 
@@ -131,9 +131,9 @@ class UpdateUiTest {
         compose.onNodeWithTag("updateLinkReleases").performScrollTo().performClick()
         assertEquals(
             listOf(
-                "https://github.com/dewitweb/nas-backup/blob/main/docs/how-to.md",
-                "https://github.com/dewitweb/nas-backup/blob/main/docs/features.md",
-                "https://github.com/dewitweb/nas-backup/releases",
+                "https://github.com/dewitweb/photo-manager/blob/main/docs/how-to.md",
+                "https://github.com/dewitweb/photo-manager/blob/main/docs/features.md",
+                "https://github.com/dewitweb/photo-manager/releases",
             ),
             opened,
         )

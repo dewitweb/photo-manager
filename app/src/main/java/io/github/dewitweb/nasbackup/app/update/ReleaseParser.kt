@@ -9,7 +9,7 @@ import org.json.JSONObject
 /** The official repository whose releases the app checks. Only its latest published (not draft, not pre-) release counts. */
 object UpdateSource {
     const val OWNER = "dewitweb"
-    const val REPO = "nas-backup"
+    const val REPO = "photo-manager"
     const val LATEST_URL = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
     const val RELEASES_PAGE = "https://github.com/$OWNER/$REPO/releases"
 
