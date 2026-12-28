@@ -21,6 +21,23 @@ import java.time.ZoneId
 import kotlin.random.Random
 
 class UploadEngineTest {
+    @Test
+    fun `stale first candidate does not hide a matching second candidate`() {
+        val nas = FakeNas()
+        val file = TestFile("new.jpg", byteArrayOf(1, 2, 3))
+        nas.put("/photo/valid.jpg", file.data.copyOf())
+        val index = object : UploadIndex {
+            override fun findPath(sha256: String) = "/photo/stale.jpg"
+            override fun candidates(sha256: String) = listOf("/photo/stale.jpg", "/photo/valid.jpg")
+            override fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?) = Unit
+        }
+        val result = nas.connect().use {
+            UploadEngine(index).upload(it, file, TargetPlan("/photo/new.jpg", ConflictPolicy.KEEP_BOTH, true))
+        }
+        assertEquals("/photo/valid.jpg", result.remotePath)
+        assertEquals(0L, nas.bytesWritten)
+    }
+
     private val nas = FakeNas()
     private val index = InMemoryUploadIndex()
     private val engine = UploadEngine(index)

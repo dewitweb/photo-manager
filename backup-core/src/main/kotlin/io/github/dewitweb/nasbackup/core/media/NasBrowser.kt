@@ -49,14 +49,14 @@ class NasBrowser {
         return NasFolder(path, folders, media)
     }
 
-    private fun isHidden(name: String) = name.startsWith('.') || name.startsWith('@') || name.startsWith('#') ||
-        name.endsWith(".part")
+    companion object {
+        fun isHidden(name: String) = name.startsWith('.') || name.startsWith('@') || name.startsWith('#') ||
+            name.endsWith(".part")
 
-    private companion object {
         private fun isNumber(name: String) = name.isNotEmpty() && name.all(Char::isDigit)
 
         /** Number folders (years, months) first and newest first; then named folders alphabetically. */
-        val FOLDER_ORDER: Comparator<RemoteEntry> = Comparator { a, b ->
+        private val FOLDER_ORDER: Comparator<RemoteEntry> = Comparator { a, b ->
             val an = isNumber(a.name)
             val bn = isNumber(b.name)
             when {

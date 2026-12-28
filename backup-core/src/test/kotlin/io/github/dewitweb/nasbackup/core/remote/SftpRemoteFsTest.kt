@@ -4,12 +4,15 @@
 package io.github.dewitweb.nasbackup.core.remote
 
 import io.github.dewitweb.nasbackup.core.testing.TestSftpServer
+import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.sftp.SFTPClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.io.IOException
 import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -95,6 +99,22 @@ class SftpRemoteFsTest {
     }
 
     @Test
+    fun `lstat identifies links without following them`() {
+        val dir = root.resolve("photos").createDirectories()
+        Files.write(dir.resolve("a.jpg"), byteArrayOf(1, 2, 3))
+        Files.createSymbolicLink(root.resolve("link"), dir)
+        Files.createSymbolicLink(root.resolve("broken"), root.resolve("missing"))
+
+        assertEquals(RemoteNodeType.DIRECTORY, fs.lstat("/photos")!!.type)
+        assertEquals(RemoteNodeType.FILE, fs.lstat("/photos/a.jpg")!!.type)
+        assertEquals(3L, fs.lstat("/photos/a.jpg")!!.size)
+        assertNotNull(fs.lstat("/photos/a.jpg")!!.modifiedAt)
+        assertEquals(RemoteNodeType.SYMLINK, fs.lstat("/link")!!.type)
+        assertEquals(RemoteNodeType.SYMLINK, fs.lstat("/broken")!!.type)
+        assertNull(fs.lstat("/missing"))
+    }
+
+    @Test
     fun `mkdirs creates nested directories and is idempotent`() {
         fs.mkdirs("/photo/2026/03")
         fs.mkdirs("/photo/2026/03")
@@ -108,6 +128,29 @@ class SftpRemoteFsTest {
         val names = fs.list("/d").map { it.name }.sorted()
         assertEquals(listOf("sub", "x.jpg"), names)
         assertTrue(fs.list("/d").first { it.name == "sub" }.isDirectory)
+    }
+
+    @Test
+    fun `list translates SSHJ self suppression of an IO abort and leaves other errors alone`() {
+        val field = SftpRemoteFs::class.java.getDeclaredField("sftp").apply { isAccessible = true }
+        val connected = field.get(fs) as SFTPClient
+        fun listing(error: Exception): SftpRemoteFs {
+            val client = object : SFTPClient(connected.sftpEngine) {
+                override fun ls(path: String): List<net.schmizz.sshj.sftp.RemoteResourceInfo> = throw error
+            }
+            return SftpRemoteFs(SSHClient(), client)
+        }
+        val abort = IOException("SSH connection aborted")
+        val wrapper = IllegalArgumentException("Self-suppression not permitted", abort)
+        val translated = assertThrows<RemoteFsException> { listing(wrapper).list("/") }
+        assertSame(wrapper, translated.cause)
+        assertSame(abort, translated.cause!!.cause)
+        val unrelated = IllegalArgumentException("bad path", abort)
+        assertSame(unrelated, assertThrows<IllegalArgumentException> { listing(unrelated).list("/") })
+        val unrelatedCause = IllegalArgumentException("Self-suppression not permitted", IllegalStateException())
+        assertSame(unrelatedCause, assertThrows<IllegalArgumentException> { listing(unrelatedCause).list("/") })
+        val plainIo = IOException("connection lost")
+        assertSame(plainIo, assertThrows<RemoteFsException> { listing(plainIo).list("/") }.cause)
     }
 
     @Test

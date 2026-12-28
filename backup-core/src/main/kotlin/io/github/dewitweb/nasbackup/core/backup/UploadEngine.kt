@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.core.backup
 
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import java.io.IOException
 import java.io.InputStream
 
@@ -35,11 +36,15 @@ class UploadEngine(
         val local = hashLocal(file)
 
         if (plan.dedupeByContent) {
-            index.findPath(local.hex)?.let { known ->
-                // The indexed copy may have been changed or replaced on the NAS since, so verify its content.
-                val entry = remote.stat(known)
-                if (entry != null && isSameContent(remote, known, entry.isDirectory, entry.size, local)) {
-                    return alreadyPresent(plan, file, known, local)
+            for (known in index.candidates(local.hex).distinct()) {
+                try {
+                    if (!index.verifyCandidate(remote, known, local.hex, local.bytes)) continue
+                    val entry = remote.stat(known)
+                    if (entry != null && isSameContent(remote, known, entry.isDirectory, entry.size, local)) {
+                        return alreadyPresent(plan, file, known, local)
+                    }
+                } catch (_: IOException) {
+                    // A stale or unreadable candidate must not hide another matching physical path.
                 }
             }
         }
@@ -74,7 +79,7 @@ class UploadEngine(
         val (part, offset, sent) = uploadPart(remote, file, dir, local, progress)
         remote.rename(part, target)
         recordIfDeduplicated(plan, file, local, target)
-        return UploadResult.Uploaded(target, local.hex, sent, offset)
+        return UploadResult.Uploaded(target, local.hex, sent, offset, managedModifiedAt = managedModifiedAt(remote, target, local.bytes))
     }
 
     private fun uploadReplacing(
@@ -109,7 +114,18 @@ class UploadEngine(
             remote.delete(previous)
         }
         recordIfDeduplicated(plan, file, local, target)
-        return UploadResult.Uploaded(target, local.hex, sent, offset, replacedPrevious = existing != null)
+        return UploadResult.Uploaded(
+            target, local.hex, sent, offset, replacedPrevious = existing != null,
+            managedModifiedAt = managedModifiedAt(remote, target, local.bytes),
+        )
+    }
+
+    private fun managedModifiedAt(remote: RemoteFs, path: String, size: Long): Long? = try {
+        remote.lstat(path)?.takeIf { it.type == RemoteNodeType.FILE && it.size == size }?.modifiedAt?.toEpochMilli()
+    } catch (_: IOException) {
+        null
+    } catch (_: UnsupportedOperationException) {
+        null
     }
 
     /** Restores or cleans up the temporary copy left behind when a previous replace was interrupted. */

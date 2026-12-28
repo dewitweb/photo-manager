@@ -17,6 +17,11 @@ data class RemoteEntry(
     val modifiedAt: Instant?,
 )
 
+enum class RemoteNodeType { FILE, DIRECTORY, SYMLINK, OTHER, UNKNOWN }
+
+/** Attributes of the path itself, without following its final component. Missing attributes stay null. */
+data class RemoteNode(val type: RemoteNodeType, val size: Long?, val modifiedAt: Instant?)
+
 /**
  * Minimal remote file system used by the sync engine. Implementations are blocking;
  * callers run them on an I/O dispatcher. Paths are absolute, '/'-separated.
@@ -24,6 +29,12 @@ data class RemoteEntry(
 interface RemoteFs : AutoCloseable {
     /** Returns the entry at [path], or null if it does not exist. */
     fun stat(path: String): RemoteEntry?
+
+    /**
+     * Inspects the final component without following it. Unsupported implementations must throw rather than use stat.
+     * This does not prevent another party changing components between inspection and a later operation.
+     */
+    fun lstat(path: String): RemoteNode? = throw UnsupportedOperationException("No no-follow inspection")
 
     /** Lists the direct children of directory [path] (without `.` and `..`). */
     fun list(path: String): List<RemoteEntry>

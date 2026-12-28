@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.core.backup
 
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
@@ -31,6 +32,10 @@ interface LocalFile {
 /** Remembers which content (by SHA-256) is already on the NAS, so moved/renamed files are not uploaded twice. */
 interface UploadIndex {
     fun findPath(sha256: String): String?
+
+    fun candidates(sha256: String): List<String> = listOfNotNull(findPath(sha256))
+
+    fun verifyCandidate(remote: RemoteFs, path: String, sha256: String, size: Long): Boolean = true
 
     /** [capturedAt] (epoch millis) is only used when no capture date is known yet for the same content; a known one is kept. */
     fun record(sha256: String, remotePath: String, size: Long, capturedAt: Long?)
@@ -65,6 +70,7 @@ sealed interface UploadResult {
         val bytesSent: Long,
         val resumedFrom: Long,
         val replacedPrevious: Boolean = false,
+        val managedModifiedAt: Long? = null,
     ) : UploadResult
 
     /** Identical content already exists on the NAS; nothing was transferred. */

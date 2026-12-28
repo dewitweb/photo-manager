@@ -9,6 +9,7 @@ import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.RemoteFile
+import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -23,7 +24,7 @@ import java.time.Instant
 import java.util.EnumSet
 
 /** [RemoteFs] over SFTP (DSM File Services → SFTP). Not thread-safe; use one instance per worker. */
-class SftpRemoteFs private constructor(
+class SftpRemoteFs internal constructor(
     private val ssh: SSHClient,
     private val sftp: SFTPClient,
 ) : RemoteFs {
@@ -32,8 +33,25 @@ class SftpRemoteFs private constructor(
         sftp.statExistence(path)?.toEntry(path)
     }
 
+    override fun lstat(path: String): RemoteNode? = io("lstat $path") {
+        val attrs = try {
+            sftp.lstat(path)
+        } catch (e: SFTPException) {
+            if (e.statusCode == Response.StatusCode.NO_SUCH_FILE) return@io null
+            throw e
+        }
+        attrs.toNode()
+    }
+
     override fun list(path: String): List<RemoteEntry> = io("list $path") {
-        sftp.ls(path)
+        val entries = try {
+            sftp.ls(path)
+        } catch (e: IllegalArgumentException) {
+            val cause = e.cause
+            if (e.message != "Self-suppression not permitted" || cause !is IOException) throw e
+            throw RemoteFsException("SFTP list $path failed: ${cause.message}", e)
+        }
+        entries
             .filter { it.name != "." && it.name != ".." }
             .map { it.attributes.toEntry(it.path) }
     }
@@ -188,6 +206,21 @@ class SftpRemoteFs private constructor(
                 closeQuietly { ssh.close() }
                 throw RemoteFsException("Could not connect to ${config.host}:${config.port}: ${e.message}", e)
             }
+        }
+
+        private fun FileAttributes.toNode(): RemoteNode {
+            val kind = when (if (has(FileAttributes.Flag.MODE)) type else FileMode.Type.UNKNOWN) {
+                FileMode.Type.REGULAR -> RemoteNodeType.FILE
+                FileMode.Type.DIRECTORY -> RemoteNodeType.DIRECTORY
+                FileMode.Type.SYMLINK -> RemoteNodeType.SYMLINK
+                FileMode.Type.UNKNOWN -> RemoteNodeType.UNKNOWN
+                else -> RemoteNodeType.OTHER
+            }
+            return RemoteNode(
+                kind,
+                if (has(FileAttributes.Flag.SIZE)) size else null,
+                if (has(FileAttributes.Flag.ACMODTIME)) Instant.ofEpochSecond(mtime) else null,
+            )
         }
 
         private fun FileAttributes.toEntry(path: String) = RemoteEntry(
