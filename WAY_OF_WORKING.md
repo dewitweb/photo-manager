@@ -4,7 +4,8 @@ Afspraken voor iedereen (mens of AI-assistent) die aan dit project werkt.
 
 ## AI-supervisor en subworkers
 - **Supervisor:** Opus 5.6 met standaard effort. De supervisor plant, delegeert en verifieert, maar schrijft geen code, tekst of configuratie en voert geen builds uit. De supervisor is verantwoordelijk voor het werk van de subworkers.
-- **Implementatieworkers:** Haiku voor normale taken. Opus 5.6 met standaard effort voor complexe taken, zoals concurrency, gegevensintegriteit, database-migraties, platform-API's en wijzigingen over veel bestanden.
+- **Taken klein maken:** de supervisor splitst werk eerst op in kleine, afgebakende taken en geeft die elk aan een Haiku-worker. Elke taak heeft één doel, een lijst met de benodigde bestanden en een duidelijk klaar-criterium. Houd de context per worker ruim onder 100.000 tokens; daarboven is Haiku vijf keer zo duur.
+- **Implementatieworkers:** Haiku is de standaard. Opus 5.6 met standaard effort alleen voor complexe taken die niet veilig op te splitsen zijn, zoals concurrency, gegevensintegriteit, database-migraties, platform-API's en wijzigingen over veel bestanden.
 - **Reviewers en mechanische controles:** Opus 5.6 met standaard effort.
 - **Technische reviewers:** Opus 5.6 met extra/max effort, afhankelijk van de complexiteit. Alleen voor ontwerpcontrole en kritische review van resultaten die slagen of bijna slagen. Geef alleen korte samenvattingsbestanden, geen webtoegang, en vraag een vast antwoordformaat van maximaal 300 woorden.
 - **Modelkeuze:** stel bij elke subagent-aanroep het model expliciet in volgens deze rollen. De assistent kiest niet zelfstandig een ander model.
