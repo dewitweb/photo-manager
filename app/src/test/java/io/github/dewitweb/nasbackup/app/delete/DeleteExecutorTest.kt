@@ -23,6 +23,7 @@ import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -366,5 +367,256 @@ class DeleteExecutorTest {
         assertTrue(db.files().byRemotePath(path).isEmpty())
         assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
         assertNull(db.contentIndex().find("sha1"))
+    }
+
+    private val phone = mutableMapOf<String, PhoneItemState>()
+    private val scanLock = Mutex()
+    private var gateOpen = true
+    private var gateActive = 0
+    private val gate = DeleteGate {
+        if (gateOpen) {
+            gateActive++
+            AutoCloseable { gateActive-- }
+        } else {
+            null
+        }
+    }
+
+    /** Android's answer per request; by default it confirms and MediaStore moves the items to the trash. */
+    private var answer: suspend (List<String>) -> Boolean = { uris -> trashOnPhone(uris); true }
+
+    private fun trashOnPhone(uris: List<String>) = uris.forEach { phone[it] = phone.getValue(it).copy(trashed = true) }
+
+    private fun batchExecutor(max: Int = PhoneTrash.MAX_URIS_PER_REQUEST) = DeleteExecutor(
+        db,
+        deleteOnNas = { p ->
+            nas.connect().use { NasDeleter().delete(it, p) }
+            afterNasDelete()
+        },
+        existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
+        trashPhone = { uris ->
+            // Neither the operation gate nor the scan lock is held while Android's confirmation is on screen.
+            assertEquals(0, gateActive)
+            assertFalse(scanLock.isLocked)
+            trashed += uris
+            answer(uris)
+        },
+        settings = { settings.copy(phoneSwipeDelete = mode) },
+        mediaScanLock = scanLock,
+        phoneState = { uris -> uris.mapNotNull { u -> phone[u]?.let { u to it } }.toMap() },
+        statOnNas = { p -> nas.connect().use { it.stat(p) } },
+        maxUrisPerRequest = max,
+    )
+
+    private suspend fun onPhone(vararg rows: BackupFileEntity) {
+        db.files().upsert(rows.toList())
+        rows.forEach { phone[it.uri] = PhoneItemState(trashed = false, size = it.size, modifiedAt = it.modifiedAt) }
+        rows.mapNotNull { it.remotePath }.filter { it !in nas.files }.forEach { nas.put(it, byteArrayOf(1)) }
+    }
+
+    private suspend fun runBatch(vararg ids: Int, max: Int = PhoneTrash.MAX_URIS_PER_REQUEST): BatchReport {
+        val plan = (batchExecutor(max).decide(ids.map(::target)) as BatchDecision.Delete).plan
+        return batchExecutor(max).executeBatch(plan, gate).also { assertEquals(0, gateActive) }
+    }
+
+    private fun failLockQueries() = db.openHelper.writableDatabase.execSQL("DROP TABLE locks")
+
+    private fun failRowUpdates() = db.openHelper.writableDatabase.execSQL(
+        "CREATE TRIGGER fail_updates BEFORE UPDATE ON backup_files BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+
+    private fun BatchReport.fates() = this.phone.associate { it.key to (it.fate to it.note) }
+
+    @Test
+    fun `a mixed grouped delete trashes what is safe and deletes only NAS files no other phone file still uses`() = runTest {
+        onPhone(row(1), row(2, remotePath = null, status = BackupStatus.PENDING), row(3, "/photo/b.jpg"), row(4, "/photo/b.jpg"), row(5, "/photo/c.jpg"), row(6, "/photo/d.jpg"))
+        db.files().upsert(listOf(row(9, "/photo/c.jpg")))
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+
+        val report = runBatch(1, 2, 3, 4, 5, 6)
+
+        assertEquals(
+            mapOf(
+                "media:1" to (PhoneFate.SKIPPED to BatchNote.LOCKED),
+                "media:2" to (PhoneFate.TRASHED to null), "media:3" to (PhoneFate.TRASHED to null), "media:4" to (PhoneFate.TRASHED to null),
+                "media:5" to (PhoneFate.TRASHED to null), "media:6" to (PhoneFate.TRASHED to null),
+            ),
+            report.fates(),
+        )
+        assertEquals(listOf(NasFileReport("/photo/b.jpg", true), NasFileReport("/photo/d.jpg", true)), report.nas)
+        assertEquals(setOf(path, "/photo/c.jpg"), nas.files.keys.filterNot { "@eaDir" in it }.toSet())
+        assertEquals(1, trashed.size)
+        assertEquals(BackupStatus.DONE, db.files().get("media:9")!!.status)
+    }
+
+    @Test
+    fun `a NAS file shared by three phone files stays when one of them is locked`() = runTest {
+        onPhone(row(1), row(2), row(3))
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+
+        val report = runBatch(1, 2, 3)
+
+        assertEquals(listOf(listOf("content://media/2", "content://media/3")), trashed)
+        assertEquals(PhoneFate.TRASHED, report.fates()["media:3"]!!.first)
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a declined later request leaves an honest partial result and keeps the NAS file the declined item still uses`() = runTest {
+        onPhone(row(1), row(2), row(3, "/photo/b.jpg"))
+        var requests = 0
+        answer = { uris -> if (++requests == 1) { trashOnPhone(uris); true } else false }
+
+        val report = runBatch(1, 2, 3, max = 1)
+
+        assertEquals(
+            mapOf("media:1" to (PhoneFate.TRASHED to null), "media:2" to (PhoneFate.DECLINED to null), "media:3" to (PhoneFate.NOT_RUN to null)),
+            report.fates(),
+        )
+        assertEquals(listOf(NasFileReport(path, false, BatchNote.PHONE_NOT_TRASHED), NasFileReport("/photo/b.jpg", false, BatchNote.PHONE_NOT_TRASHED)), report.nas)
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `a confirmed request is no proof - items not actually in the trash keep their NAS file`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"))
+        answer = { uris -> phone.remove(uris.last()); true }
+
+        val report = runBatch(1, 2)
+
+        assertEquals(mapOf("media:1" to (PhoneFate.UNCONFIRMED to null), "media:2" to (PhoneFate.UNCONFIRMED to BatchNote.GONE)), report.fates())
+        assertTrue(report.nas.none { it.deleted })
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertTrue(report.results.isEmpty())
+    }
+
+    @Test
+    fun `a phone file that changed before it reached the trash keeps its NAS file`() = runTest {
+        onPhone(row(1))
+        answer = { uris -> phone[uris.single()] = PhoneItemState(trashed = true, size = 2, modifiedAt = 1); true }
+
+        val report = runBatch(1)
+
+        assertEquals(PhoneFate.TRASHED to BatchNote.CHANGED, report.fates()["media:1"])
+        assertEquals(listOf(NasFileReport(path, false, BatchNote.CHANGED)), report.nas)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a grouped delete in phone-if-on-NAS mode keeps every NAS file`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2, "/photo/b.jpg"), row(3, "/photo/b.jpg"))
+
+        val report = runBatch(1, 2, 3)
+
+        assertEquals(3, report.count(PhoneFate.TRASHED))
+        assertTrue(report.nas.isEmpty())
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+    }
+
+    @Test
+    fun `an abandoned confirmation frees the gate, and a closed gate deletes nothing`() = runTest {
+        onPhone(row(1))
+        answer = { false }
+        assertEquals(PhoneFate.DECLINED, runBatch(1).fates()["media:1"]!!.first)
+        assertEquals(0, gateActive)
+
+        gateOpen = false
+        trashed.clear()
+        assertEquals(PhoneFate.NOT_RUN to BatchNote.UPDATE_PENDING, runBatch(1).fates()["media:1"])
+        assertTrue(trashed.isEmpty())
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a database error after NAS files were deleted still reports what was actually deleted`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"), row(3, "/photo/c.jpg"))
+        var deletes = 0
+        // A real SQLite error (not a cancellation) from now on: every lock query and lock update fails.
+        afterNasDelete = { if (++deletes == 2) failLockQueries() }
+
+        val report = runBatch(1, 2, 3)
+
+        assertEquals(3, report.count(PhoneFate.TRASHED))
+        assertEquals(
+            listOf(NasFileReport(path, true), NasFileReport("/photo/b.jpg", true, BatchNote.RECORD_FAILED), NasFileReport("/photo/c.jpg", false, BatchNote.FAILED)),
+            report.nas,
+        )
+        assertEquals(listOf(path, "/photo/b.jpg"), report.results.mapNotNull { it.plan.nasPath })
+        assertEquals(3, report.results.count { it.phoneTrashed })
+        assertTrue("/photo/c.jpg" in nas.files)
+        assertEquals(2, report.causes.size)
+    }
+
+    @Test
+    fun `a database error after a trash request keeps the confirmed trash, asks no more and deletes no NAS file`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg"), row(3, "/photo/c.jpg"))
+        var requests = 0
+        answer = { uris ->
+            trashOnPhone(uris)
+            if (++requests == 2) {
+                failRowUpdates()
+                failLockQueries()
+            }
+            true
+        }
+
+        val report = runBatch(1, 2, 3, max = 1)
+
+        assertEquals(
+            mapOf(
+                "media:1" to (PhoneFate.TRASHED to null), "media:2" to (PhoneFate.TRASHED to BatchNote.RECORD_FAILED),
+                "media:3" to (PhoneFate.NOT_RUN to BatchNote.RECORD_FAILED),
+            ),
+            report.fates(),
+        )
+        assertEquals(2, trashed.size)
+        assertTrue(report.nas.none { it.deleted })
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files && "/photo/c.jpg" in nas.files)
+        assertEquals(listOf("media:1", "media:2"), report.results.flatMap { r -> r.plan.phone.map { it.key } })
+    }
+
+    @Test
+    fun `a NAS file that changed while Android asked is kept`() = runTest {
+        onPhone(row(1))
+        answer = { uris ->
+            trashOnPhone(uris)
+            nas.put(path, byteArrayOf(1, 2))
+            true
+        }
+
+        assertEquals(listOf(NasFileReport(path, false, BatchNote.NAS_CHANGED)), runBatch(1).nas)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a NAS group larger than one trash request is split and its NAS file deleted only once all parts are in the trash`() = runTest {
+        onPhone(row(1), row(2), row(3))
+
+        val report = runBatch(1, 2, 3, max = 2)
+
+        assertEquals(listOf(2, 1), trashed.map { it.size })
+        assertEquals(listOf(NasFileReport(path, true)), report.nas)
+        assertFalse(path in nas.files)
+    }
+
+    @Test
+    fun `a file a scan marked as removed while Android asked still counts as deleted in the app`() = runTest {
+        onPhone(row(1))
+        answer = { uris ->
+            trashOnPhone(uris)
+            db.files().upsert(listOf(row(1).copy(status = BackupStatus.PHONE_GONE)))
+            true
+        }
+
+        val report = runBatch(1)
+
+        assertEquals(listOf(NasFileReport(path, true)), report.nas)
+        assertTrue(report.complete)
     }
 }

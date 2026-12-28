@@ -8,18 +8,31 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * What MediaStore says about one phone item right now, trashed items included. [modifiedAt] is in millis like the
+ * backup rows. Trashing renames the file and changes its row, so only [size] and [modifiedAt] (the file's own time)
+ * identify the same content before and after the trash.
+ */
+data class PhoneItemState(val trashed: Boolean, val size: Long, val modifiedAt: Long) {
+    fun sameContent(other: PhoneItemState): Boolean = size == other.size && modifiedAt == other.modifiedAt
+}
 
 /** One Android trash confirmation for the activity to launch; [id] ties the dialog result to this request. */
 class TrashRequest(val id: Long, val sender: IntentSender) {
@@ -43,6 +56,7 @@ class TrashRequest(val id: Long, val sender: IntentSender) {
 class PhoneTrash(
     private val context: Context,
     private val timeoutMillis: Long = TIMEOUT_MILLIS,
+    private val queryState: (String) -> PhoneItemState? = { uri -> phoneItemState(context.contentResolver, uri) },
     private val createRequest: (List<String>) -> IntentSender = { uris ->
         val resolver = context.contentResolver
         MediaStore.createTrashRequest(resolver, uris.map { TrashUris.forTrash(it, mediaType(resolver, it)).toUri() }, true).intentSender
@@ -75,6 +89,23 @@ class PhoneTrash(
                 if (launched === request) launched = null
             }
         }
+    }
+
+    /**
+     * The actual MediaStore state of each uri; a uri that cannot be found or read is missing from the result. A
+     * confirmed dialog is no proof: only an item reported [PhoneItemState.trashed] here is in the trash.
+     */
+    suspend fun state(uris: List<String>): Map<String, PhoneItemState> = withContext(Dispatchers.IO) {
+        uris.distinct().mapNotNull { uri ->
+            try {
+                queryState(uri)?.let { uri to it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot read the trash state of a phone item", e)
+                null
+            }
+        }.toMap()
     }
 
     /** True when the timed-out request was not shown yet and is now given up. */
@@ -127,6 +158,9 @@ class PhoneTrash(
     companion object {
         const val TIMEOUT_MILLIS = 120_000L
         const val TAG = "NasBackupDelete"
+
+        /** Android (target SDK 37) accepts at most this many items in one trash request. */
+        const val MAX_URIS_PER_REQUEST = 2_000
     }
 }
 
@@ -134,6 +168,16 @@ private fun mediaType(resolver: ContentResolver, uri: String): Int? {
     if (!TrashUris.isFilesItem(uri)) return null
     return resolver.query(uri.toUri(), arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE), null, null, null)
         ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getInt(0) else null }
+}
+
+/** Reads [uri] with trashed items included; null when MediaStore does not know it. */
+private fun phoneItemState(resolver: ContentResolver, uri: String): PhoneItemState? {
+    val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+    val columns = arrayOf(MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+    return resolver.query(uri.toUri(), columns, args, null)?.use { cursor ->
+        if (!cursor.moveToFirst() || cursor.isNull(1) || cursor.isNull(2)) return@use null
+        PhoneItemState(trashed = cursor.getInt(0) == 1, size = cursor.getLong(1), modifiedAt = cursor.getLong(2) * 1000)
+    }
 }
 
 /**

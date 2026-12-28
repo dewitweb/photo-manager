@@ -117,4 +117,32 @@ class DeletionControllerTest {
         assertEquals(R.string.update_pending_blocked, finishedMessage(refused))
         assertEquals(R.string.delete_failed_nas, finishedMessage(DeleteResult(plan, DeleteOutcome.Failed(phoneTrashed = false))))
     }
+
+    @Test
+    fun `a grouped delete hides all its items with one notice and one undo cancels all of them`() = runTest {
+        val other = DeletePlan(phone = listOf(PhoneTarget("media:2", "content://media/2")))
+        val batch = BatchPlan(listOf(plan, other))
+        var runs = 0
+        val controller = DeletionController(backgroundScope, { ran += it; outcome }, undoMillis = 5_000, executeBatch = {
+            runs++
+            BatchReport(emptyList(), emptyList())
+        })
+        val notices = mutableListOf<BatchNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.batchNotices.toList(notices) }
+
+        val ticket = controller.scheduleBatch(batch)
+        assertEquals(setOf("media:1", "/photo/a.jpg", "media:2"), controller.hidden.value)
+        assertEquals(listOf<BatchNotice>(BatchNotice.Scheduled(ticket, batch)), notices)
+        advanceTimeBy(4_000)
+        assertTrue(controller.undo(ticket))
+        assertEquals(emptySet<String>(), controller.hidden.value)
+        advanceTimeBy(10_000)
+        assertEquals(0, runs)
+        assertTrue(ran.isEmpty())
+
+        controller.scheduleBatch(batch)
+        advanceTimeBy(5_001)
+        assertEquals(1, runs)
+        assertEquals(emptySet<String>(), controller.hidden.value)
+    }
 }

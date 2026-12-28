@@ -158,4 +158,62 @@ class DeletePolicyTest {
         assertEquals(DeleteDecision.Locked, DeletePolicy.nas(lockedCopy, PhoneCopyChoice.DELETE_FROM_PHONE))
         assertEquals(DeleteDecision.Locked, DeletePolicy.nas(facts.copy(locked = true), PhoneCopyChoice.KEEP_EXCLUDED))
     }
+
+    private fun batchItem(id: Int, remote: String? = "/photo/$id.jpg", locked: Boolean = false, refs: Set<Int> = setOf(id)) = BatchPhoneFacts(
+        PhoneFacts(
+            PhoneTarget("media:$id", "content://media/$id"), locked,
+            status = if (remote == null) BackupStatus.PENDING else BackupStatus.DONE, remotePath = remote, nasSharedWithOthers = refs.size > 1,
+        ),
+        refs.mapTo(HashSet()) { "media:$it" },
+    )
+
+    private fun phoneOnly(id: Int, kept: NasKeepReason? = null) = DeletePlan(phone = listOf(PhoneTarget("media:$id", "content://media/$id")), nasKept = kept)
+
+    @Test
+    fun `a grouped delete decides each item like one swipe and deletes a shared NAS file only with all its users`() {
+        val items = listOf(
+            batchItem(1, locked = true),
+            batchItem(2, remote = null),
+            batchItem(3, remote = "/photo/b.jpg", refs = setOf(3, 4)),
+            batchItem(5, remote = "/photo/c.jpg", refs = setOf(5, 9)),
+            batchItem(4, remote = "/photo/b.jpg", refs = setOf(3, 4)),
+            batchItem(6),
+        )
+        val plan = (DeletePolicy.phones(items, PhoneDeleteMode.PHONE_AND_NAS) as BatchDecision.Delete).plan
+
+        val group = DeletePlan(phone = listOf(PhoneTarget("media:3", "content://media/3"), PhoneTarget("media:4", "content://media/4")), nasPath = "/photo/b.jpg")
+        val alone = phoneOnly(6).copy(nasPath = "/photo/6.jpg")
+        assertEquals(listOf(phoneOnly(2, NasKeepReason.NOT_BACKED_UP), group, phoneOnly(5, NasKeepReason.SHARED), alone), plan.plans)
+        assertEquals(mapOf("media:1" to BatchSkip.LOCKED), plan.skipped)
+    }
+
+    @Test
+    fun `a shared NAS file stays when one of its three phone files is locked`() {
+        val refs = setOf(1, 2, 3)
+        val items = listOf(batchItem(1, "/photo/a.jpg", locked = true, refs = refs), batchItem(2, "/photo/a.jpg", refs = refs), batchItem(3, "/photo/a.jpg", refs = refs))
+        val plan = (DeletePolicy.phones(items, PhoneDeleteMode.PHONE_AND_NAS) as BatchDecision.Delete).plan
+        assertEquals(listOf(phoneOnly(2, NasKeepReason.SHARED), phoneOnly(3, NasKeepReason.SHARED)), plan.plans)
+        assertEquals(mapOf("media:1" to BatchSkip.LOCKED), plan.skipped)
+    }
+
+    @Test
+    fun `a grouped delete in phone-if-on-NAS mode never deletes a NAS file, even one only the group uses`() {
+        val items = listOf(batchItem(1), batchItem(2, remote = null), batchItem(3, "/photo/b.jpg", refs = setOf(3, 4)), batchItem(4, "/photo/b.jpg", refs = setOf(3, 4)))
+        val plan = (DeletePolicy.phones(items, PhoneDeleteMode.PHONE_IF_ON_NAS) as BatchDecision.Delete).plan
+        assertEquals(listOf(phoneOnly(1), phoneOnly(3), phoneOnly(4)), plan.plans)
+        assertEquals(mapOf("media:2" to BatchSkip.NOT_ON_NAS), plan.skipped)
+    }
+
+    @Test
+    fun `ask mode asks once for the group with the counts of each answer`() {
+        val items = listOf(batchItem(1, locked = true), batchItem(2, remote = null), batchItem(3), batchItem(4, "/photo/b.jpg", refs = setOf(4, 9)))
+        val question = DeletePolicy.phones(items, PhoneDeleteMode.ASK) as BatchDecision.NeedsChoice
+        assertEquals(BatchSummary(3, 0, emptyMap(), mapOf(BatchSkip.LOCKED to 1)), question.ifPhoneOnly)
+        assertEquals(
+            BatchSummary(3, 1, mapOf(NasKeepReason.NOT_BACKED_UP to 1, NasKeepReason.SHARED to 1), mapOf(BatchSkip.LOCKED to 1)),
+            question.ifPhoneAndNas,
+        )
+        val answered = DeletePolicy.phones(items, PhoneDeleteMode.ASK, PhoneChoice.PHONE_ONLY) as BatchDecision.Delete
+        assertEquals(listOf(phoneOnly(2), phoneOnly(3), phoneOnly(4)), answered.plan.plans)
+    }
 }

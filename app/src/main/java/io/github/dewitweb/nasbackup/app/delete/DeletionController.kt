@@ -43,6 +43,86 @@ data class DeleteResult(val plan: DeletePlan, val outcome: DeleteOutcome) {
     val nasDeleted: Boolean get() = outcome is DeleteOutcome.Done && outcome.nasDeleted
 }
 
+/** What happened to one phone item of a grouped delete. */
+enum class PhoneFate {
+    /** MediaStore reports it in the trash. */
+    TRASHED,
+
+    /** Left out before Android was asked; see the note. */
+    SKIPPED,
+
+    /** Android's confirmation was declined, given up or failed; the item is not in the trash. */
+    DECLINED,
+
+    /** Android answered, but MediaStore does not report the item in the trash (or could not be read). */
+    UNCONFIRMED,
+
+    /** Not asked: an earlier request of the group was declined, or the deletion could not start. */
+    NOT_RUN,
+}
+
+/**
+ * Why a phone item or a NAS file of a grouped delete did not go as planned. RECORD_FAILED: the item was deleted, but the
+ * database could not record it. UNKNOWN: the delete stopped unexpectedly, so what it did is not known.
+ */
+enum class BatchNote {
+    LOCKED, NOT_ON_NAS, GONE, CHANGED, SHARED, NOT_BACKED_UP, NOT_CONFIGURED, PHONE_NOT_TRASHED, NAS_CHANGED,
+    REQUEST_FAILED, QUERY_FAILED, UPDATE_PENDING, UNAVAILABLE, FAILED, RECORD_FAILED, UNKNOWN,
+}
+
+data class PhoneItemReport(val key: String, val fate: PhoneFate, val note: BatchNote? = null)
+
+/**
+ * A NAS file a grouped delete planned to delete; [note] tells why it was kept, or with [deleted] what went wrong after.
+ * With [BatchNote.UNKNOWN], [deleted] is not known.
+ */
+data class NasFileReport(val path: String, val deleted: Boolean, val note: BatchNote? = null)
+
+/**
+ * The honest result of a grouped delete, per phone item and per planned NAS file. [results] are the parts that ran, as
+ * single deletion results for the galleries; [causes] are the errors met on the way.
+ */
+data class BatchReport(
+    val phone: List<PhoneItemReport>,
+    val nas: List<NasFileReport>,
+    val results: List<DeleteResult> = emptyList(),
+    val causes: List<Throwable> = emptyList(),
+) {
+    fun count(fate: PhoneFate): Int = phone.count { it.fate == fate }
+
+    /** Every phone item that was not skipped is in the trash and every planned NAS file is deleted. */
+    val complete: Boolean
+        get() = phone.all { it.fate == PhoneFate.SKIPPED || (it.fate == PhoneFate.TRASHED && it.note == null) } && nas.all { it.deleted }
+
+    companion object {
+        /** Nothing is known to have run: every item of [plan] is reported with [fate] and [note]. */
+        fun none(plan: BatchPlan, fate: PhoneFate, note: BatchNote, cause: Throwable? = null) = BatchReport(
+            phone = plan.skipped.map { (key, why) -> PhoneItemReport(key, PhoneFate.SKIPPED, why.note) } +
+                plan.plans.flatMap { p -> p.phone.map { PhoneItemReport(it.key, fate, note) } },
+            nas = plan.plans.mapNotNull { p -> p.nasPath?.let { NasFileReport(it, deleted = false, note = note) } },
+            causes = listOfNotNull(cause),
+        )
+
+        /** The delete stopped unexpectedly: items may or may not be deleted, so none is reported as untouched or done. */
+        fun unknown(plan: BatchPlan, cause: Throwable) = none(plan, PhoneFate.UNCONFIRMED, BatchNote.UNKNOWN, cause)
+    }
+}
+
+internal val BatchSkip.note: BatchNote
+    get() = when (this) {
+        BatchSkip.LOCKED -> BatchNote.LOCKED
+        BatchSkip.NOT_ON_NAS -> BatchNote.NOT_ON_NAS
+    }
+
+/** Notices of grouped deletes: one per group, never one per item. */
+sealed interface BatchNotice {
+    /** Shown with one undo action for the whole group until it runs. */
+    data class Scheduled(val ticket: Long, val plan: BatchPlan) : BatchNotice
+
+    /** Shown when the group did not go as announced. */
+    data class Finished(val plan: BatchPlan, val report: BatchReport) : BatchNotice
+}
+
 sealed interface DeletionNotice {
     /** Shown with an undo action until the deletion runs. */
     data class Scheduled(val ticket: Long, val plan: DeletePlan) : DeletionNotice
@@ -61,9 +141,12 @@ class DeletionController(
     private val undoMillis: Long = UNDO_MILLIS,
     /** Called for every failed deletion, e.g. to log its cause. */
     private val onFailed: (Throwable?) -> Unit = {},
+    /** Runs a grouped delete ([scheduleBatch]); null when grouped deletes are not wired. */
+    private val executeBatch: (suspend (BatchPlan) -> BatchReport)? = null,
 ) {
     private val lock = Any()
     private val plans = mutableMapOf<Long, DeletePlan>()
+    private val batches = mutableMapOf<Long, BatchPlan>()
     private val undoable = mutableMapOf<Long, Job>()
     private var lastTicket = 0L
 
@@ -72,6 +155,9 @@ class DeletionController(
 
     private val _notices = Channel<DeletionNotice>(Channel.UNLIMITED)
     val notices: Flow<DeletionNotice> = _notices.receiveAsFlow()
+
+    private val _batchNotices = Channel<BatchNotice>(Channel.UNLIMITED)
+    val batchNotices: Flow<BatchNotice> = _batchNotices.receiveAsFlow()
 
     private val _executed = MutableSharedFlow<DeleteResult>(extraBufferCapacity = 64)
     /** Every deletion that ran, so the galleries can drop what was deleted. */
@@ -104,17 +190,52 @@ class DeletionController(
         ticket
     }
 
+    /**
+     * Schedules a grouped delete with one undo window and one notice for all its items; [undo] of the ticket cancels all
+     * of them. Fails when grouped deletes are not wired.
+     */
+    fun scheduleBatch(plan: BatchPlan): Long {
+        val run = checkNotNull(executeBatch) { "Grouped deletes are not wired" }
+        return synchronized(lock) {
+            val ticket = ++lastTicket
+            batches[ticket] = plan
+            updateHidden()
+            _batchNotices.trySend(BatchNotice.Scheduled(ticket, plan))
+            undoable[ticket] = scope.launch {
+                delay(undoMillis)
+                if (synchronized(lock) { undoable.remove(ticket) } == null) return@launch
+                val report = try {
+                    run(plan)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The executor reports its own partial results; this is only for an error it did not expect.
+                    BatchReport.unknown(plan, e)
+                }
+                report.causes.forEach(onFailed)
+                report.results.forEach { _executed.emit(it) }
+                if (!report.complete) _batchNotices.trySend(BatchNotice.Finished(plan, report))
+                synchronized(lock) {
+                    batches.remove(ticket)
+                    updateHidden()
+                }
+            }
+            ticket
+        }
+    }
+
     /** Returns false when the deletion already ran (or is running). */
     fun undo(ticket: Long): Boolean = synchronized(lock) {
         val job = undoable.remove(ticket) ?: return false
         job.cancel()
         plans.remove(ticket)
+        batches.remove(ticket)
         updateHidden()
         true
     }
 
     private fun updateHidden() {
-        _hidden.value = plans.values.flatMapTo(HashSet()) { it.ids }
+        _hidden.value = plans.values.flatMapTo(HashSet()) { it.ids } + batches.values.flatMap { it.ids }
     }
 
     companion object {

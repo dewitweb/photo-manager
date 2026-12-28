@@ -60,6 +60,45 @@ data class PhoneCopy(val target: PhoneTarget, val locked: Boolean, val inMediaSt
 
 data class NasFacts(val path: String, val locked: Boolean, val phoneCopies: List<PhoneCopy>)
 
+/** A phone item of a grouped delete; [nasRefs] are the keys of every live backup row (its own included) that uses its NAS file. */
+data class BatchPhoneFacts(val facts: PhoneFacts, val nasRefs: Set<String> = emptySet())
+
+/** Why an item of a grouped phone delete is left out before anything is deleted. */
+enum class BatchSkip { LOCKED, NOT_ON_NAS }
+
+/** Counts of a grouped phone delete, for the one question and the one notice of the whole group. */
+data class BatchSummary(
+    val phoneItems: Int,
+    val nasFiles: Int,
+    /** Phone items whose NAS copy is kept on purpose, by reason. */
+    val nasKept: Map<NasKeepReason, Int>,
+    val skipped: Map<BatchSkip, Int>,
+)
+
+/**
+ * A grouped phone delete made of the single swipe plans. A NAS file used by more than one selected item is one plan with
+ * all of them, so it is only deleted when every phone file that uses it is gone. [skipped] items are not deleted at all.
+ */
+data class BatchPlan(val plans: List<DeletePlan>, val skipped: Map<String, BatchSkip> = emptyMap()) {
+    /** Phone keys and NAS paths hidden from the gallery while the deletion can be undone. */
+    val ids: Set<String> get() = plans.flatMapTo(LinkedHashSet()) { it.ids }
+
+    val summary: BatchSummary
+        get() = BatchSummary(
+            phoneItems = plans.sumOf { it.phone.size },
+            nasFiles = plans.count { it.nasPath != null },
+            nasKept = plans.mapNotNull { plan -> plan.nasKept?.let { it to plan.phone.size } }
+                .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() },
+            skipped = skipped.values.groupingBy { it }.eachCount(),
+        )
+}
+
+sealed interface BatchDecision {
+    /** Ask once for the whole group; the counts tell what each answer would do. */
+    data class NeedsChoice(val ifPhoneOnly: BatchSummary, val ifPhoneAndNas: BatchSummary) : BatchDecision
+    data class Delete(val plan: BatchPlan) : BatchDecision
+}
+
 /** Without a backup target a swipe only deletes from the phone; the stored mode is kept for when a NAS is set up again. */
 fun effectiveDeleteMode(settings: NasSettings): PhoneDeleteMode =
     if (settings.targetState == BackupTargetState.NONE) PhoneDeleteMode.PHONE_ONLY else settings.phoneSwipeDelete
@@ -106,6 +145,54 @@ object DeletePolicy {
             PhoneCopyChoice.KEEP_EXCLUDED -> DeleteDecision.Delete(plan.copy(afterNas = AfterNasDelete.EXCLUDE))
             PhoneCopyChoice.KEEP_BACK_UP_AGAIN -> DeleteDecision.Delete(plan.copy(afterNas = AfterNasDelete.BACK_UP_AGAIN))
         }
+    }
+
+    /**
+     * A grouped Phone-tab delete: [phone] decides each item. A NAS file that other rows also use is deleted only when all
+     * those rows are in this group and each of them alone would delete it; otherwise it is kept, as for one swipe.
+     */
+    fun phones(items: List<BatchPhoneFacts>, mode: PhoneDeleteMode, choice: PhoneChoice? = null): BatchDecision {
+        val unique = items.distinctBy { it.facts.target.key }
+        if (choice == null && unique.any { phone(it.facts, mode) is DeleteDecision.NeedsChoice }) {
+            return BatchDecision.NeedsChoice(
+                ifPhoneOnly = group(unique, mode, PhoneChoice.PHONE_ONLY).summary,
+                ifPhoneAndNas = group(unique, mode, PhoneChoice.PHONE_AND_NAS).summary,
+            )
+        }
+        return BatchDecision.Delete(group(unique, mode, choice))
+    }
+
+    private fun group(items: List<BatchPhoneFacts>, mode: PhoneDeleteMode, choice: PhoneChoice?): BatchPlan {
+        val skipped = LinkedHashMap<String, BatchSkip>()
+        val single = ArrayList<Pair<BatchPhoneFacts, DeletePlan>>()
+        for (item in items) {
+            val key = item.facts.target.key
+            when (val decision = phone(item.facts, mode, choice)) {
+                DeleteDecision.Locked -> skipped[key] = BatchSkip.LOCKED
+                DeleteDecision.NotOnNas -> skipped[key] = BatchSkip.NOT_ON_NAS
+                is DeleteDecision.Delete -> single += item to decision.plan
+                is DeleteDecision.NeedsChoice, is DeleteDecision.AskPhoneCopies -> error("Asked once for the whole group: $decision")
+            }
+        }
+        val shared = single.filter { it.second.nasKept == NasKeepReason.SHARED }.groupBy { it.first.facts.remotePath }
+        val deletable = shared.filter { (path, members) ->
+            val keys = members.mapTo(HashSet()) { it.first.facts.target.key }
+            path != null && members.all { (item, _) ->
+                item.nasRefs.isNotEmpty() && keys.containsAll(item.nasRefs) &&
+                    (phone(item.facts.copy(nasSharedWithOthers = false), mode, choice) as? DeleteDecision.Delete)?.plan?.nasPath == path
+            }
+        }
+        val plans = ArrayList<DeletePlan>()
+        val grouped = HashSet<String>()
+        for ((item, plan) in single) {
+            val path = item.facts.remotePath
+            val members = deletable[path]
+            when {
+                members == null || plan.nasKept != NasKeepReason.SHARED -> plans += plan
+                grouped.add(path!!) -> plans += DeletePlan(phone = members.flatMap { it.second.phone }, nasPath = path)
+            }
+        }
+        return BatchPlan(plans, skipped)
     }
 
     private fun canDeleteFromPhone(facts: NasFacts) = facts.phoneCopies.none { it.locked } && facts.phoneCopies.all { it.inMediaStore }
