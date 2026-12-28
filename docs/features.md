@@ -66,6 +66,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.
+- **On NAS (last verification)**: tracked backup records found in reachable configured base folders at the last successful NAS check, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
 - **Notifications**: when backup needs attention (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable), a notification shows "Backup needs attention".
 - **Offline waits**: if wifi or charging conditions are not met, backup status shows "Waiting for wifi or charging...".
 - **Failed files list**: appears automatically in Status when any files fail to back up.

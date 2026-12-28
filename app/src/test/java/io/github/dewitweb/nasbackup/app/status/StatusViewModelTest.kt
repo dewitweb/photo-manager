@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,5 +125,67 @@ class StatusViewModelTest {
         assertEquals(verifyResult, vm.state.value.verifyResult)
         assertFalse(vm.state.value.verifying)
         assertTrue(started.isEmpty())
+    }
+
+    @Test
+    fun `verified count includes phone gone records and excludes missing records`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(StatusCount(BackupStatus.DONE, 3), StatusCount(BackupStatus.PHONE_GONE, 4))
+        assertNull(vm.state.value.onNasAtVerification)
+
+        verifyResult = VerifyResult.Checked(checked = 9, missing = 2)
+        vm.verifyNas()
+        assertEquals(3, vm.state.value.done)
+        assertEquals(7, vm.state.value.onNasAtVerification)
+
+        verifyResult = VerifyResult.Unreachable
+        vm.verifyNas()
+        assertNull(vm.state.value.onNasAtVerification)
+        assertEquals(VerifyResult.Unreachable, vm.state.value.verifyResult)
+    }
+
+    @Test
+    fun `verified count is invalidated when the NAS scope changes`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        val changes = listOf(
+            complete.copy(addresses = listOf(NasAddress("other", 2222))),
+            complete.copy(username = "other"),
+            complete.copy(hostKeyFingerprint = "different"),
+            complete.copy(photoBaseDir = "/other"),
+            complete.copy(folderBaseDir = "/other"),
+            NasSettings(),
+        )
+        for (changed in changes) {
+            settings.value = complete
+            vm.verifyNas()
+            assertEquals(5, vm.state.value.onNasAtVerification)
+            settings.value = changed
+            assertNull(vm.state.value.onNasAtVerification)
+            settings.value = complete
+            assertNull(vm.state.value.onNasAtVerification)
+        }
+    }
+
+    @Test
+    fun `in flight verification is not attributed after scope changes back`() = runTest {
+        val answer = CompletableDeferred<VerifyResult>()
+        val checkedSettings = mutableListOf<NasSettings>()
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, {
+            checkedSettings += it
+            answer.await()
+        })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        assertTrue(vm.state.value.verifying)
+        settings.value = complete.copy(addresses = listOf(NasAddress("other")))
+        settings.value = complete
+        answer.complete(VerifyResult.Checked(checked = 7, missing = 1))
+
+        assertEquals(listOf(complete), checkedSettings)
+        assertNull(vm.state.value.onNasAtVerification)
+        assertEquals(VerifyResult.Checked(checked = 7, missing = 1), vm.state.value.verifyResult)
+        assertFalse(vm.state.value.verifying)
     }
 }

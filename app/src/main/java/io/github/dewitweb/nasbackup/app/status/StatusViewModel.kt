@@ -12,6 +12,7 @@ import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,8 @@ import kotlinx.coroutines.launch
 data class StatusUiState(
     val configured: Boolean = false,
     val done: Int = 0,
+    /** Tracked backup records found on the NAS at the last successful verification. */
+    val onNasAtVerification: Int? = null,
     val pending: Int = 0,
     val failed: Int = 0,
     /** Files removed by another app from the phone, the NAS or both; see [BackupStatus.isGone]. */
@@ -49,16 +52,37 @@ class StatusViewModel(
     private val retryFailed: suspend () -> Unit,
     private val verifyNas: suspend (NasSettings) -> VerifyResult,
 ) : ViewModel() {
-    private var latestSettings: NasSettings? = null
     private val verification = MutableStateFlow(Verification())
+    private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
 
-    val state: StateFlow<StatusUiState> = combine(settings, counts, failedFiles, workInfos, verification) { s, c, failed, works, v ->
-        latestSettings = s
+    init {
+        viewModelScope.launch {
+            settings.collect { settings ->
+                val scope = if (settings.problems().isEmpty()) {
+                    try {
+                        settings.deleteScope()
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                val previous = currentSettings.value
+                val changed = previous != null && previous.scope != scope
+                if (changed) verification.value = verification.value.copy(onNasAtVerification = null)
+                currentSettings.value = SettingsSnapshot(settings, scope, (previous?.generation ?: 0L) + if (changed) 1L else 0L)
+            }
+        }
+    }
+
+    val state: StateFlow<StatusUiState> = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
+        val s = snapshot?.settings
         val byStatus = c.associate { it.status to it.count }
         val running = works.firstOrNull { it.state == WorkInfo.State.RUNNING }
         StatusUiState(
-            configured = s.problems().isEmpty(),
+            configured = s?.problems()?.isEmpty() == true,
             done = byStatus[BackupStatus.DONE] ?: 0,
+            onNasAtVerification = if (snapshot?.scope != null && snapshot.generation == v.generation) v.onNasAtVerification else null,
             pending = byStatus[BackupStatus.PENDING] ?: 0,
             failed = byStatus[BackupStatus.FAILED] ?: 0,
             missing = byStatus.filterKeys { it.isGone }.values.sum(),
@@ -68,10 +92,10 @@ class StatusViewModel(
             verifying = v.running,
             verifyResult = v.result,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), StatusUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
 
     fun backupNow() {
-        latestSettings?.takeIf { it.problems().isEmpty() }?.let(startBackup)
+        currentSettings.value?.settings?.takeIf { it.problems().isEmpty() }?.let(startBackup)
     }
 
     fun retryFailedFiles() {
@@ -83,16 +107,29 @@ class StatusViewModel(
 
     /** Checks that backed-up files are still on the NAS; missing ones are only backed up again when the user agrees. */
     fun verifyNas() {
-        val settings = latestSettings?.takeIf { it.problems().isEmpty() } ?: return
+        val snapshot = currentSettings.value?.takeIf { it.scope != null } ?: return
         if (verification.value.running) return
-        verification.value = Verification(running = true)
+        verification.value = verification.value.copy(running = true, result = null)
         viewModelScope.launch {
-            val result = verifyNas(settings)
-            verification.value = Verification(result = result)
+            val result = verifyNas(snapshot.settings)
+            val current = currentSettings.value
+            val count = if (result is VerifyResult.Checked && current != null && current.scope == snapshot.scope && current.generation == snapshot.generation) {
+                result.checked - result.missing
+            } else {
+                null
+            }
+            verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation)
         }
     }
 
-    private data class Verification(val running: Boolean = false, val result: VerifyResult? = null)
+    private data class SettingsSnapshot(val settings: NasSettings, val scope: String?, val generation: Long)
+
+    private data class Verification(
+        val running: Boolean = false,
+        val result: VerifyResult? = null,
+        val onNasAtVerification: Int? = null,
+        val generation: Long? = null,
+    )
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L

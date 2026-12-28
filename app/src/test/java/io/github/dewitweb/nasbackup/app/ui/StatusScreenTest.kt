@@ -7,10 +7,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -41,6 +44,7 @@ class StatusScreenTest {
             onBackupNow = { clicks += "backup" },
             onRetryFailed = { clicks += "retry" },
             onVerifyNas = { clicks += "verify" },
+            onShowMissing = { clicks += "missing" },
             onShowDifferences = { clicks += "differences" },
             target = target,
         )
@@ -74,19 +78,52 @@ class StatusScreenTest {
         compose.onNodeWithTag("countDone").assertTextEquals("10")
         compose.onNodeWithTag("countPending").assertTextEquals("2")
         compose.onNodeWithTag("countFailed").assertTextEquals("1")
+        compose.onNodeWithTag("statusList").performScrollToNode(hasText("timeout"))
         compose.onNodeWithText("DCIM/a.jpg").assertIsDisplayed()
         compose.onNodeWithText("timeout").assertIsDisplayed()
 
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("retryFailed"))
         compose.onNodeWithTag("retryFailed").performClick()
         compose.onNodeWithTag("backupNow").performClick()
         assertEquals(listOf("retry", "backup"), clicks)
     }
 
     @Test
+    fun last_verification_count_is_separate_from_safely_on_nas() {
+        show(StatusUiState(configured = true, done = 3, onNasAtVerification = 7))
+        compose.onNodeWithTag("countDone").assertTextEquals("3")
+        compose.onNodeWithTag("countOnNasAtVerification").assertTextEquals("7")
+        compose.onNodeWithText("Op NAS (laatste controle)").assertIsDisplayed()
+    }
+
+    @Test
+    fun last_verification_count_is_unknown_before_a_check() {
+        show(StatusUiState(configured = true))
+        compose.onNodeWithTag("countOnNasAtVerification").assertTextEquals("Onbekend")
+    }
+
+    @Test
+    fun status_actions_remain_reachable_with_the_verification_count() {
+        show(StatusUiState(configured = true, done = 3, onNasAtVerification = 7, failed = 1, missing = 2))
+        val list = compose.onNodeWithTag("statusList")
+        for ((tag, action) in listOf(
+            "showMissing" to "missing", "backupNow" to "backup", "retryFailed" to "retry",
+            "verifyNas" to "verify", "showDifferences" to "differences",
+        )) {
+            list.performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performClick()
+            assertEquals(action, clicks.last())
+        }
+    }
+
+    @Test
     fun backup_is_disabled_without_configuration_or_permission() {
         show(StatusUiState(configured = false), permission = false)
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("backupNow"))
         compose.onNodeWithTag("backupNow").assertIsNotEnabled()
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("grantPermission"))
         compose.onNodeWithTag("grantPermission").performClick()
+        compose.onNodeWithTag("statusList").performScrollToNode(hasText("Naar instellingen"))
         compose.onNodeWithText("Naar instellingen").performClick()
         assertEquals(listOf("permission", "settings"), clicks)
     }

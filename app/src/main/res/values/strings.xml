@@ -156,6 +156,8 @@
     <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>
+    <string name="status_on_nas_at_verification">Op NAS (laatste controle)</string>
+    <string name="status_count_unknown">Onbekend</string>
     <string name="status_pending">Nog te back-uppen</string>
     <string name="status_failed">Mislukt</string>
     <string name="status_excluded">Niet meer back-uppen</string>

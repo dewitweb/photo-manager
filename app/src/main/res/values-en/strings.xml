@@ -156,6 +156,8 @@
     <string name="status_not_configured">First configure the connection to your NAS.</string>
     <string name="status_go_to_settings">Go to settings</string>
     <string name="status_done">Safely on NAS</string>
+    <string name="status_on_nas_at_verification">On NAS (last verification)</string>
+    <string name="status_count_unknown">Unknown</string>
     <string name="status_pending">Still to be backed up</string>
     <string name="status_failed">Failed</string>
     <string name="status_excluded">Not backing up anymore</string>

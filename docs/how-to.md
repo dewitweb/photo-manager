@@ -63,6 +63,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 
 ### Verify files on NAS
 1. Tap **Verify NAS** to check that backed up files are still there.
+   **On NAS (last verification)** counts tracked backup records found in reachable configured base folders, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.

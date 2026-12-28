@@ -43,7 +43,7 @@ fun StatusScreen(
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
 ) {
-    LazyColumn(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.padding(16.dp).testTag("statusList"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
             item {
                 Card(Modifier.fillMaxWidth()) {
@@ -82,6 +82,7 @@ fun StatusScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Count(stringResource(R.string.status_done), state.done, "countDone")
+                    Count(stringResource(R.string.status_on_nas_at_verification), state.onNasAtVerification, "countOnNasAtVerification")
                     Count(stringResource(R.string.status_pending), state.pending, "countPending")
                     Count(stringResource(R.string.status_failed), state.failed, "countFailed")
                     if (state.missing > 0) {
@@ -157,9 +158,9 @@ internal fun verifyText(result: VerifyResult): String = when (result) {
 }
 
 @Composable
-private fun Count(label: String, value: Int, tag: String) {
+private fun Count(label: String, value: Int?, tag: String) {
     Row(Modifier.fillMaxWidth()) {
         Text(label, Modifier.weight(1f))
-        Text(value.toString(), Modifier.testTag(tag), style = MaterialTheme.typography.titleMedium)
+        Text(value?.toString() ?: stringResource(R.string.status_count_unknown), Modifier.testTag(tag), style = MaterialTheme.typography.titleMedium)
     }
 }
