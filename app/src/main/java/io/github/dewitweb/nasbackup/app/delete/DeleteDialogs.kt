@@ -69,6 +69,7 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
         }
         outcome.cause is TrashUnknown -> R.string.delete_trash_unknown
         outcome.cause is NasDeleteRefused -> if (outcome.cause.phoneCopyGone) R.string.delete_phone_copies_gone else R.string.delete_nas_in_use
+        outcome.cause is NasDeleteBusy -> R.string.delete_nas_busy
         // Only reported when the NAS still has the file after all.
         outcome.cause is RemoveResultUnknown -> R.string.delete_nas_still_there
         outcome.cause is NasDeleteUnknown -> R.string.delete_nas_unknown
@@ -131,6 +132,27 @@ fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -
             DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) },
         ),
         onDismiss = onDismiss,
+    )
+}
+
+/** NAS-tab delete of a file without a known phone copy; only [onConfirm] deletes. */
+@Composable
+fun ConfirmNasDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_confirm_nas_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(path.substringAfterLast('/'))
+                Text(stringResource(R.string.delete_confirm_nas))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirmNasDelete")) { Text(stringResource(R.string.delete_confirm_nas_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("confirmNasCancel")) { Text(stringResource(R.string.cancel)) }
+        },
     )
 }
 

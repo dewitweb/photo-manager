@@ -131,12 +131,12 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. Open the **NAS** tab and tap a photo or video to view it full-screen.
 2. **Swipe left** to delete it from the NAS (or tap the red delete button at the bottom).
 3. If the item is locked, the app shows "Locked" and prevents deletion. To unlock, go back to the gallery and long-press the item, then choose unlock from the menu.
-4. The app asks what to do with any copy on the phone:
+4. The app always asks before it deletes. If it knows no copy on the phone, tap **Delete from NAS** to confirm or **Cancel** to keep the file. A protected original has its own confirmation. If there is a copy on the phone, the app asks what to do with it; every choice deletes the NAS file:
    - **Also delete from phone**: remove from phone.
    - **Keep on phone, don't back up anymore**: keep on phone but exclude from future backups.
    - **Keep on phone, back up again next time**: keep on phone and allow re-backing-up later.
 5. If the phone copy is locked or is a non-MediaStore file (not managed by Photos app), the **Also delete from phone** option is greyed out. You can still delete the NAS copy by choosing either "Keep on phone…" option.
-6. After you choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent. With **Also delete from phone**, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
+6. After you confirm or choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent. With **Also delete from phone**, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
 
 **Important**: NAS deletions are permanent. Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
 

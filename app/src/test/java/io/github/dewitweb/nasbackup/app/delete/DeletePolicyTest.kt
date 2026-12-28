@@ -120,9 +120,28 @@ class DeletePolicyTest {
     }
 
     @Test
-    fun `NAS tab blocks locked files and deletes files no longer on the phone`() {
+    fun `NAS tab blocks locked files and deletes files no longer on the phone only once confirmed`() {
         assertEquals(DeleteDecision.Locked, DeletePolicy.nas(NasFacts(path, locked = true, phoneCopies = emptyList())))
-        assertEquals(DeleteDecision.Delete(DeletePlan(nasPath = path)), DeletePolicy.nas(NasFacts(path, locked = false, phoneCopies = emptyList())))
+        val nasOnly = NasFacts(path, locked = false, phoneCopies = emptyList())
+        assertEquals(DeleteDecision.ConfirmNas(path), DeletePolicy.nas(nasOnly))
+        assertEquals(DeleteDecision.Delete(DeletePlan(nasPath = path)), DeletePolicy.nas(nasOnly, confirmed = true))
+    }
+
+    @Test
+    fun `a confirmed NAS delete is decided again when the file is locked or a phone copy is known by then`() {
+        assertEquals(DeleteDecision.Locked, DeletePolicy.nas(NasFacts(path, locked = true, phoneCopies = emptyList()), confirmed = true))
+        assertEquals(
+            DeleteDecision.AskPhoneCopies(canDeleteFromPhone = true),
+            DeletePolicy.nas(NasFacts(path, locked = false, phoneCopies = listOf(PhoneCopy(target, locked = false))), confirmed = true),
+        )
+    }
+
+    @Test
+    fun `regression - deleting the phone copies too asks again when they are gone by then`() {
+        val gone = NasFacts(path, locked = false, phoneCopies = emptyList())
+        assertEquals(DeleteDecision.ConfirmNas(path), DeletePolicy.nas(gone, PhoneCopyChoice.DELETE_FROM_PHONE))
+        assertEquals(DeleteDecision.PhoneCopiesGone, DeletePolicy.nas(gone, PhoneCopyChoice.KEEP_EXCLUDED))
+        assertEquals(DeleteDecision.PhoneCopiesGone, DeletePolicy.nas(gone, PhoneCopyChoice.KEEP_BACK_UP_AGAIN))
     }
 
     @Test

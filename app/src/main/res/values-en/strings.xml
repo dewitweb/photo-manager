@@ -54,6 +54,7 @@
     <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
     <string name="delete_trash_unknown">It is not known whether the photo is in the phone\'s trash. Check Android\'s trash.</string>
     <string name="delete_nas_in_use">Not deleted from the NAS. This photo is being deleted from the phone now and that needs the NAS copy.</string>
+    <string name="delete_nas_busy">Not deleted from the NAS. A backup, check or other task with the NAS is running now. Try again when it is done.</string>
     <string name="delete_phone_copies_gone">Not deleted from the NAS. The photo is no longer on the phone, so the NAS copy may be the last one.</string>
     <string name="delete_nas_still_there">The photo is still on the NAS.</string>
     <string name="delete_nas_unknown">It is not known whether the photo was deleted from the NAS. Tap Verify NAS under Status to see the answer.</string>
@@ -63,10 +64,13 @@
     <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Also on the phone</string>
-    <string name="delete_phone_copies">This photo is also still on the phone. What do you want to do with the photo on the phone?</string>
+    <string name="delete_phone_copies">This photo is also still on the phone. Every choice below deletes the file on the NAS. Cancel deletes nothing. What do you want to do with the photo on the phone?</string>
     <string name="delete_phone_copies_delete">Also delete from phone</string>
     <string name="delete_phone_copies_exclude">Keep on phone, don\'t back up anymore</string>
     <string name="delete_phone_copies_back_up">Keep on phone, back up again next time</string>
+    <string name="delete_confirm_nas_title">Delete from the NAS?</string>
+    <string name="delete_confirm_nas">This file will be deleted from the NAS. The app knows no copy of this file on the phone.</string>
+    <string name="delete_confirm_nas_confirm">Delete from NAS</string>
     <string name="delete_ask_title">Delete photo</string>
     <string name="delete_ask">Where do you want to delete this photo?</string>
     <string name="delete_ask_phone_only">Only from phone</string>

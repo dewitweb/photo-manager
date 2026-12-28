@@ -30,7 +30,9 @@ import java.util.UUID
 sealed interface DeleteTarget {
     /** [shownOnNas]: the question that [choice] answers told the user that the file is on the NAS. */
     data class Phone(val target: PhoneTarget, val choice: PhoneChoice? = null, val shownOnNas: Boolean = false) : DeleteTarget
-    data class Nas(val path: String, val choice: PhoneCopyChoice? = null) : DeleteTarget
+
+    /** [confirmed]: the user confirmed the delete of this NAS file in a dialog; [choice] is the answer about its phone copies. */
+    data class Nas(val path: String, val choice: PhoneCopyChoice? = null, val confirmed: Boolean = false) : DeleteTarget
 }
 
 /**
@@ -133,7 +135,7 @@ class DeleteExecutor(
     suspend fun decide(target: DeleteTarget): DeleteDecision = when (target) {
         is DeleteTarget.Phone -> DeletePolicy.phone(phoneFacts(target.target), effectiveDeleteMode(settings()), target.choice, target.shownOnNas)
         is DeleteTarget.Nas -> nasFacts(target.path).let { facts ->
-            target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts)
+            target.choice?.let { DeletePolicy.nas(facts, it) } ?: DeletePolicy.nas(facts, target.confirmed)
         }
     }.let { decision ->
         if (decision is DeleteDecision.Delete && decision.plan.needsApproval) {
@@ -336,14 +338,15 @@ class DeleteExecutor(
      */
     private suspend fun deleteSoleCopy(plan: DeletePlan, ref: String, path: String): DeleteOutcome {
         fun kept(why: String) = DeleteOutcome.Failed(phoneTrashed = false, cause = IllegalStateException(why))
+        fun busy(why: String) = DeleteOutcome.Failed(phoneTrashed = false, cause = NasDeleteBusy(why))
         val pin = plan.nasPin ?: return kept("The NAS copy was not read when it was shown")
         val stat = statOnNas ?: return kept("NAS checks are not set up")
         val run = runLock
-        if (run != null && !run.tryLock()) return kept("A backup runs")
+        if (run != null && !run.tryLock()) return busy("A backup runs")
         try {
-            if (!mediaScanLock.tryLock()) return kept("A scan runs")
+            if (!mediaScanLock.tryLock()) return busy("A scan runs")
             try {
-                if (!nasLock.tryLock()) return kept("A NAS check runs")
+                if (!nasLock.tryLock()) return busy("A NAS check runs")
                 try {
                     soleCopyProblem(ref, path, pin, stat)?.let { return kept(it) }
                     if (!originalStillApproved(plan, path)) return kept("The original was not confirmed or changed")
@@ -1080,6 +1083,9 @@ class TrashUnknown(cause: Throwable?) : IllegalStateException("It is not known w
  * copy is under way.
  */
 class NasDeleteRefused(val phoneCopyGone: Boolean) : IllegalStateException("The NAS file is kept (kept phone copy gone: $phoneCopyGone)")
+
+/** The NAS file stays: a backup, a scan or other work with the NAS runs. Nothing was sent. */
+class NasDeleteBusy(why: String) : IllegalStateException("The NAS file is kept: $why")
 
 /** A remove was sent, but the NAS does not tell whether the file is gone; only a NAS check can. Reported, never hidden. */
 class NasDeleteUnknown(cause: Throwable) : IllegalStateException("It is not known whether the NAS file was deleted", cause)

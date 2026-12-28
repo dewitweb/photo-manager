@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.delete.ConfirmNasDialog
 import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
@@ -41,7 +42,10 @@ private sealed interface DeleteDialog {
     data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean) : DeleteDialog
     data class AskPhone(val target: PhoneTarget, val question: DeleteDecision.NeedsChoice) : DeleteDialog
     data class ManageMedia(val plan: DeletePlan) : DeleteDialog
-    data class Original(val plan: DeletePlan) : DeleteDialog
+    data class ConfirmNas(val target: DeleteTarget.Nas) : DeleteDialog
+
+    /** The protected original at [path] that [target] would delete. */
+    data class Original(val target: DeleteTarget, val path: String) : DeleteDialog
 }
 
 /** Full-screen viewer for a phone or NAS item, wired to the locks and deletions of the tab it was opened from. */
@@ -68,6 +72,7 @@ fun ViewerHost(
     val scope = rememberCoroutineScope()
     val lockedText = stringResource(R.string.gallery_locked)
     val copiesGoneText = stringResource(R.string.delete_phone_copies_gone)
+    val originalChangedText = stringResource(R.string.nas_original_changed)
     var dialog by remember { mutableStateOf<DeleteDialog?>(null) }
     val locked = when (request.lockScope) {
         LockScope.PHONE -> phoneState.lockedKeys
@@ -85,23 +90,38 @@ fun ViewerHost(
         }
     }
 
-    fun schedule(plan: DeletePlan) {
-        scope.launch {
-            val path = plan.nasPath
-            if (path != null && deleter.isOriginal(path)) dialog = DeleteDialog.Original(plan)
-            else scheduleConfirmed(plan)
-        }
-    }
-
-    fun decide(target: DeleteTarget) = scope.launch {
+    /** [confirmedOriginal]: the NAS path of the protected original that the user just confirmed in its own dialog. */
+    fun decide(target: DeleteTarget, confirmedOriginal: String? = null) = scope.launch {
         when (val decision = deleter.decide(target)) {
             DeleteDecision.Locked -> snackbar.showSnackbar(lockedText)
             DeleteDecision.PhoneCopiesGone -> snackbar.showSnackbar(copiesGoneText)
             DeleteDecision.NotOnNas -> dialog = DeleteDialog.NotOnNas
             is DeleteDecision.AskPhoneCopies -> dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone)
             is DeleteDecision.NeedsChoice -> dialog = DeleteDialog.AskPhone((target as DeleteTarget.Phone).target, decision)
-            is DeleteDecision.Delete -> schedule(decision.plan)
+            is DeleteDecision.ConfirmNas -> {
+                // One dialog: a protected original is confirmed in its own dialog only.
+                val confirmed = DeleteTarget.Nas(decision.path, confirmed = true)
+                dialog = if (deleter.isOriginal(decision.path)) DeleteDialog.Original(confirmed, decision.path) else DeleteDialog.ConfirmNas(confirmed)
+            }
+            is DeleteDecision.Delete -> {
+                val path = decision.plan.nasPath
+                if (path != null && path == confirmedOriginal) {
+                    val approved = deleter.approveOriginal(decision.plan)
+                    if (approved == null) snackbar.showSnackbar(originalChangedText) else scheduleConfirmed(approved)
+                } else if (path != null && deleter.isOriginal(path)) {
+                    dialog = DeleteDialog.Original(target, path)
+                } else {
+                    scheduleConfirmed(decision.plan)
+                }
+            }
         }
+    }
+
+    /** Closes [shown] and decides again on fresh facts; a second tap on its button does nothing. */
+    fun confirm(shown: DeleteDialog, target: DeleteTarget, original: String? = null) {
+        if (dialog !== shown) return
+        dialog = null
+        decide(target, original)
     }
 
     MediaViewer(
@@ -160,10 +180,7 @@ fun ViewerHost(
         DeleteDialog.NotOnNas -> NotOnNasDialog(onDismiss = { dialog = null })
         is DeleteDialog.PhoneCopies -> PhoneCopiesDialog(
             canDeleteFromPhone = d.canDeleteFromPhone,
-            onChoose = { choice ->
-                dialog = null
-                decide(DeleteTarget.Nas(d.path, choice))
-            },
+            onChoose = { choice -> confirm(d, DeleteTarget.Nas(d.path, choice)) },
             onDismiss = { dialog = null },
         )
         is DeleteDialog.AskPhone -> PhoneChoiceDialog(
@@ -186,19 +203,13 @@ fun ViewerHost(
             },
             onDismiss = { dialog = null },
         )
+        is DeleteDialog.ConfirmNas -> ConfirmNasDialog(d.target.path, onConfirm = { confirm(d, d.target) }, onDismiss = { dialog = null })
         is DeleteDialog.Original -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text(stringResource(R.string.nas_original_delete_title)) },
             text = { Text(stringResource(R.string.nas_original_delete_message)) },
             confirmButton = {
-                TextButton(onClick = {
-                    dialog = null
-                    scope.launch {
-                        val approved = deleter.approveOriginal(d.plan)
-                        if (approved == null) snackbar.showSnackbar(context.getString(R.string.nas_original_changed))
-                        else scheduleConfirmed(approved)
-                    }
-                }) { Text(stringResource(R.string.nas_original_delete_confirm)) }
+                TextButton(onClick = { confirm(d, d.target, original = d.path) }) { Text(stringResource(R.string.nas_original_delete_confirm)) }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.cancel)) } },
         )

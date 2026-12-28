@@ -35,7 +35,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **Phone viewer NAS status**: the full-screen phone viewer shows whether the item is on the NAS, not on the NAS, or unknown. This is the last known backup or verification status, not a new network check.
 - **Locking**: mark photos as locked to prevent accidental deletion.
 - **Sharing**: share one or more photos from the NAS via Android apps (temporarily fetched to phone, cached copy cleaned up at next app start if older than 1 day).
-- **Deletion**: explicitly delete photos from NAS using full-screen swipe left or red delete button (phone-copy choice offered first, then undo ~5s; locked NAS items block deletion; locked or non-MediaStore phone copies block the phone-delete option only). See [Important scope note](#important-scope-note) below.
+- **Deletion**: explicitly delete photos from NAS using full-screen swipe left or red delete button (the app always asks first: a confirmation, or a choice for the phone copy; then undo ~5s; locked NAS items block deletion; locked or non-MediaStore phone copies block the phone-delete option only). See [Important scope note](#important-scope-note) below.
 - **Restore**: retrieve photos and videos from NAS back to phone (see also [Restore to phone](#restore-to-phone)).
 
 ### Restore to phone
@@ -136,7 +136,7 @@ Photo Manager is a management app for a **one-way backup workflow**, not a guara
 **Deletion is explicit, not automatic**: The app does NOT automatically delete NAS copies when you delete photos from your phone. Swipe left in the Phone viewer moves the photo to Android trash (undoable via Undo button for ~5 seconds). However, the app CAN explicitly delete NAS copies when you:
 - **Swipe left with "delete both" setting**: deletes from both phone and NAS (phone goes to trash; the NAS file is deleted permanently when the NAS can be reached).
 - **Swipe left with "always ask" setting**: prompts you to choose delete phone only, or phone and NAS.
-- **NAS gallery delete**: swipe left or tap the red delete button in the full-screen viewer; first choose what to do with the phone copy (delete, keep without backing up, or keep and back up again). After you choose, Undo is available for ~5 seconds to cancel the NAS deletion. When you also delete the phone copy, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
+- **NAS gallery delete**: swipe left or tap the red delete button in the full-screen viewer; the app always asks first. Without a known phone copy you confirm the delete; otherwise you choose what to do with the phone copy (delete, keep without backing up, or keep and back up again). Every choice deletes the NAS file; Cancel deletes nothing. After you confirm or choose, Undo is available for ~5 seconds to cancel the NAS deletion. When you also delete the phone copy, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
 - **For locked NAS copies**: locked photos cannot be deleted from the NAS tab. When swiping in the Phone viewer, the NAS copy is kept (not deleted) and the app shows why.
 
 **No guarantee**: files are not automatically protected from deletion, corruption, or failure. There is no version history. Unknown or unreachable NAS state is not treated as "missing" (the app does not assume worst case).

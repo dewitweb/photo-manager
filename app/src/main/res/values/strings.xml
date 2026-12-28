@@ -54,6 +54,7 @@
     <string name="delete_nas_delete_open">Niet verwijderd. Een eerdere opdracht om de NAS-kopie van deze foto te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
     <string name="delete_trash_unknown">Het is niet bekend of de foto in de prullenbak van de telefoon staat. Kijk in de prullenbak van Android.</string>
     <string name="delete_nas_in_use">Niet van de NAS verwijderd. Deze foto wordt nu van de telefoon verwijderd en de NAS-kopie is daarvoor nodig.</string>
+    <string name="delete_nas_busy">Niet van de NAS verwijderd. Er loopt nu een back-up, controle of andere taak met de NAS. Probeer het daarna opnieuw.</string>
     <string name="delete_phone_copies_gone">Niet van de NAS verwijderd. De foto staat niet meer op de telefoon, dus de NAS-kopie is mogelijk de laatste.</string>
     <string name="delete_nas_still_there">De foto staat nog op de NAS.</string>
     <string name="delete_nas_unknown">Het is niet bekend of de foto van de NAS is verwijderd. Tik bij Status op NAS controleren om dit te zien.</string>
@@ -63,10 +64,13 @@
     <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Staat ook op de telefoon</string>
-    <string name="delete_phone_copies">Deze foto staat ook nog op de telefoon. Wat wil je met de foto op de telefoon doen?</string>
+    <string name="delete_phone_copies">Deze foto staat ook nog op de telefoon. Bij elke keuze hieronder wordt het bestand op de NAS verwijderd. Met Annuleren verwijder je niets. Wat wil je met de foto op de telefoon doen?</string>
     <string name="delete_phone_copies_delete">Ook van de telefoon verwijderen</string>
     <string name="delete_phone_copies_exclude">Op telefoon houden, niet meer back-uppen</string>
     <string name="delete_phone_copies_back_up">Op telefoon houden, volgende keer weer back-uppen</string>
+    <string name="delete_confirm_nas_title">Van de NAS verwijderen?</string>
+    <string name="delete_confirm_nas">Dit bestand wordt van de NAS verwijderd. De app kent geen kopie van dit bestand op de telefoon.</string>
+    <string name="delete_confirm_nas_confirm">Van NAS verwijderen</string>
     <string name="delete_ask_title">Foto verwijderen</string>
     <string name="delete_ask">Waar wil je deze foto verwijderen?</string>
     <string name="delete_ask_phone_only">Alleen van de telefoon</string>

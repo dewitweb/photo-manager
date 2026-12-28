@@ -77,6 +77,9 @@ sealed interface DeleteDecision {
     data object NotOnNas : DeleteDecision
     data class AskPhoneCopies(val canDeleteFromPhone: Boolean) : DeleteDecision
 
+    /** Ask the user to confirm the delete of the NAS file at [path]; the app knows no phone copy of it. */
+    data class ConfirmNas(val path: String) : DeleteDecision
+
     /** The user chose to keep the phone copies, but no backed-up copy is on the phone any more. */
     data object PhoneCopiesGone : DeleteDecision
 
@@ -193,16 +196,23 @@ object DeletePolicy {
         }
     }
 
-    fun nas(facts: NasFacts): DeleteDecision = when {
+    /** A NAS-tab delete; [confirmed]: the user confirmed it in a dialog, on facts that may have changed since. */
+    fun nas(facts: NasFacts, confirmed: Boolean = false): DeleteDecision = when {
         facts.locked -> DeleteDecision.Locked
         facts.phoneCopies.isNotEmpty() -> DeleteDecision.AskPhoneCopies(canDeleteFromPhone(facts))
-        else -> DeleteDecision.Delete(DeletePlan(nasPath = facts.path))
+        confirmed -> DeleteDecision.Delete(DeletePlan(nasPath = facts.path))
+        else -> DeleteDecision.ConfirmNas(facts.path)
     }
 
-    /** The NAS-tab delete after the user answered [DeleteDecision.AskPhoneCopies]. */
+    /**
+     * The NAS-tab delete after the user answered [DeleteDecision.AskPhoneCopies]. That answer confirms the NAS delete too,
+     * but only while there is a phone copy: without one the NAS file may be the last copy, so the user is asked again.
+     */
     fun nas(facts: NasFacts, choice: PhoneCopyChoice): DeleteDecision {
         if (facts.locked) return DeleteDecision.Locked
-        if (choice != PhoneCopyChoice.DELETE_FROM_PHONE && facts.phoneCopies.isEmpty()) return DeleteDecision.PhoneCopiesGone
+        if (facts.phoneCopies.isEmpty()) {
+            return if (choice == PhoneCopyChoice.DELETE_FROM_PHONE) DeleteDecision.ConfirmNas(facts.path) else DeleteDecision.PhoneCopiesGone
+        }
         val plan = DeletePlan(nasPath = facts.path)
         val keepPhone = plan.copy(keptOnPhone = facts.phoneCopies.mapTo(HashSet()) { it.target.key })
         return when (choice) {
@@ -245,7 +255,8 @@ object DeletePolicy {
                 DeleteDecision.Locked -> skipped[key] = BatchSkip.LOCKED
                 DeleteDecision.NotOnNas -> skipped[key] = BatchSkip.NOT_ON_NAS
                 is DeleteDecision.Delete -> single += item to decision.plan
-                is DeleteDecision.NeedsChoice, is DeleteDecision.AskPhoneCopies, DeleteDecision.PhoneCopiesGone -> error("Asked once for the whole group: $decision")
+                is DeleteDecision.NeedsChoice, is DeleteDecision.AskPhoneCopies, is DeleteDecision.ConfirmNas,
+                DeleteDecision.PhoneCopiesGone -> error("Asked once for the whole group: $decision")
             }
         }
         val shared = single.filter { it.second.nasKept == NasKeepReason.SHARED }.groupBy { it.first.facts.remotePath }

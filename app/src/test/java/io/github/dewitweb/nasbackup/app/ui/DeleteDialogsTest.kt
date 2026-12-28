@@ -24,6 +24,7 @@ import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.BatchReport
 import io.github.dewitweb.nasbackup.app.delete.BatchSkip
 import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.ConfirmNasDialog
 import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
@@ -33,6 +34,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneFate
 import io.github.dewitweb.nasbackup.app.delete.PhoneItemReport
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteBusy
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteRefused
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteUnknown
 import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
@@ -95,9 +97,22 @@ class DeleteDialogsTest {
     @Test
     fun phone_copies_dialog_disables_deleting_from_the_phone_when_not_allowed() {
         compose.setContent { PhoneCopiesDialog(canDeleteFromPhone = false, onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
+        // Every choice deletes the NAS file, and the dialog says so.
+        compose.onNodeWithText("Bij elke keuze hieronder wordt het bestand op de NAS verwijderd.", substring = true).assertExists()
         compose.onNodeWithTag("choiceDeleteFromPhone").assertIsNotEnabled()
         compose.onNodeWithTag("choiceExclude").performClick()
         assertEquals(listOf<Any>(PhoneCopyChoice.KEEP_EXCLUDED), chosen)
+    }
+
+    @Test
+    fun NAS_confirmation_names_the_file_and_only_its_button_confirms() {
+        compose.setContent { ConfirmNasDialog("/photo/2026/a.jpg", onConfirm = { chosen += "nas" }, onDismiss = { dismissed++ }) }
+        compose.onNodeWithText("a.jpg").assertExists()
+        compose.onNodeWithText("Annuleren").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(emptyList<Any>(), chosen)
+        compose.onNodeWithText("Van NAS verwijderen").performClick()
+        assertEquals(listOf<Any>("nas"), chosen)
     }
 
     @Test
@@ -177,6 +192,7 @@ class DeleteDialogsTest {
         assertEquals(R.string.delete_nas_unknown, message(NasDeleteUnknown(IllegalStateException())))
         assertEquals(R.string.delete_nas_unrecorded, message(NasCopyUnrecorded(IllegalStateException())))
         assertEquals(R.string.delete_nas_still_there, message(RemoveResultUnknown(IllegalStateException("refused"))))
+        assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
         assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }
 }

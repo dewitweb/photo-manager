@@ -66,6 +66,7 @@ import io.github.dewitweb.nasbackup.app.delete.NasDeleteRunner
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker
 import io.github.dewitweb.nasbackup.app.delete.WaitReason
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
+import io.github.dewitweb.nasbackup.app.delete.removeSoleCopy
 import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.ApkDownloader
 import io.github.dewitweb.nasbackup.app.update.HttpsTransport
@@ -463,7 +464,9 @@ class AppContainer(private val context: Context) {
             requestTrash = phoneTrash::request,
             runLock = dbBackup.runLock,
             restoring = { restoreQueue.allPaths() },
-            deleteSoleOnNas = ::removeSoleCopy,
+            deleteSoleOnNas = { path ->
+                removeSoleCopy(nasSessions, path) { e -> Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}") }
+            },
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
         )
@@ -934,24 +937,6 @@ class AppContainer(private val context: Context) {
         val current = settings.current()
         if (!current.canConnect) throw NasNotConfiguredException()
         return withContext(Dispatchers.IO) { nasConnector(current.sftpConfigs())() }
-    }
-
-    /** Own connection, never retried: a remove sent once is not sent again to a file that may be new by then. */
-    private suspend fun removeSoleCopy(path: String): Boolean {
-        val remote = connectNas()
-        return withContext(Dispatchers.IO) {
-            try {
-                NasDeleter().deleteSoleCopy(remote, path) { e ->
-                    Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}")
-                }
-            } finally {
-                try {
-                    remote.close()
-                } catch (e: Exception) {
-                    Log.w(MISSING_TAG, "NAS connection not closed: ${e.javaClass.simpleName}")
-                }
-            }
-        }
     }
 
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
