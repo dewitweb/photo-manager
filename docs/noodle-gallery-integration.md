@@ -20,8 +20,8 @@ De gewenste eindtoestand is:
 - Photo Manager behoudt zijn veilige back-up- en verwijderregels;
 - serverproblemen blokkeren geen bestaande NAS-back-up.
 
-Gallery moet op een geschikt apparaat of server draaien. Een beperkte NAS uit
-dit project is geen vereiste host: de NAS kan als extern back-updoel dienen terwijl
+Gallery moet op een geschikt apparaat of server draaien. Een eenvoudige NAS is geen vereiste host
+voor dit project: de NAS kan als extern back-updoel dienen terwijl
 Gallery elders draait.
 
 ## Architectuur
