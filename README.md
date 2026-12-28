@@ -35,11 +35,27 @@ export JAVA_HOME=/snap/android-studio/current/jbr   # of een andere JDK
 
 ### Release ondertekenen en publiceren (nog niet gedaan)
 
-Er is nog geen ondertekeningssleutel en geen release. `./gradlew test` en debug-builds hebben de sleutel niet nodig; `:app:assembleRelease` stopt met een duidelijke fout zolang die ontbreekt. De sleutel komt nooit in git (`.gitignore` sluit `keystore.properties`, `*.jks` en `*.keystore` uit). Geef de sleutel op via de omgevingsvariabelen `NAS_BACKUP_KEYSTORE_FILE`, `NAS_BACKUP_KEYSTORE_PASSWORD`, `NAS_BACKUP_KEY_ALIAS` en `NAS_BACKUP_KEY_PASSWORD`, of via een eigen `keystore.properties` in de projectmap met `storeFile`, `storePassword`, `keyAlias` en `keyPassword`.
+De ondertekeningssleutel is gemaakt, maar er is nog geen release. `./gradlew test` en debug-builds hebben de sleutel niet nodig; `:app:assembleRelease` stopt met een duidelijke fout zolang die ontbreekt. De sleutel komt nooit in git (`.gitignore` sluit `keystore.properties`, `*.jks` en `*.keystore` uit). Geef de sleutel op via de omgevingsvariabelen `NAS_BACKUP_KEYSTORE_FILE`, `NAS_BACKUP_KEYSTORE_PASSWORD`, `NAS_BACKUP_KEY_ALIAS` en `NAS_BACKUP_KEY_PASSWORD`, of via een eigen `keystore.properties` in de projectmap met `storeFile`, `storePassword`, `keyAlias` en `keyPassword`.
 
 - **Sleutel bewaren:** alle updates moeten met dezelfde sleutel ondertekend zijn; zonder die sleutel kan geen enkele geïnstalleerde app nog worden bijgewerkt. Bewaar het sleutelbestand en de wachtwoorden versleuteld op minstens twee plekken buiten deze computer (bijv. een wachtwoordmanager en een offline kopie), en nooit in de repository of op GitHub.
 - **Release:** verhoog `versionCode` en `versionName`, bouw `:app:assembleRelease` en publiceer op GitHub een gewone release (geen concept, geen pre-release) met precies één bestand `nas-backup-<versionName>-<versionCode>.apk`. De app leest de versiecode uit die bestandsnaam en controleert die met de APK zelf.
 - **Van debug naar release:** een geïnstalleerde debug-versie is met een andere sleutel ondertekend. Maak eerst een databasebackup, verwijder de debug-versie zelf en installeer daarna de release.
+
+### Een gedownloade APK controleren
+
+Officiële releases zijn ondertekend met het certificaat met deze SHA-256-vingerafdruk:
+
+```text
+6B:0C:AD:1C:91:39:FD:35:4D:C5:73:65:46:3C:13:80:C9:3E:A6:A0:FA:84:BF:5E:F7:B5:7B:94:8A:2C:3C:7B
+```
+
+Controleer een APK met `apksigner` uit de Android SDK (build-tools):
+
+```sh
+apksigner verify --print-certs nas-backup-<versionName>-<versionCode>.apk
+```
+
+De SHA-256 van het certificaat moet gelijk zijn aan de vingerafdruk hierboven; `apksigner` toont die in kleine letters en zonder dubbele punten. Is die anders, installeer de APK dan niet.
 
 ## Handmatig testen zonder echte NAS
 
