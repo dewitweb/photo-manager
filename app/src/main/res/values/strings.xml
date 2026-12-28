@@ -202,4 +202,55 @@
     <string name="test_host_key_changed">%1$s meldt zich met een andere sleutel dan eerder.\n\nEerder: %2$s\nNu: %3$s\n\nDit gebeurt na het opnieuw installeren van DSM, maar kan ook betekenen dat iemand het verkeer onderschept. Accepteer alleen als je zeker weet dat dit je eigen NAS is.</string>
     <string name="test_accept_key">Dit is mijn NAS</string>
     <string name="cancel">Annuleren</string>
+    <string name="settings_db_backup">Database-back-up</string>
+    <string name="settings_db_backup_enabled">Dagelijks de app-database op de NAS bewaren (map \"photomanager backup\")</string>
+    <string name="db_backup_never">Nog geen database-back-up gemaakt.</string>
+    <string name="db_backup_last_success">Laatste database-back-up: %1$s</string>
+    <string name="db_backup_last_failure">Database-back-up mislukt op %1$s: %2$s</string>
+    <string name="db_backup_now">Database nu back-uppen</string>
+    <string name="db_backup_done">Database-back-up op de NAS bewaard.</string>
+    <string name="db_backup_failed">Database-back-up mislukt: %1$s</string>
+    <string name="db_backup_not_decided">Kies eerst of je een database-back-up van deze NAS wilt terugzetten.</string>
+    <string name="db_backup_failed_notification">De database-back-up op de NAS is mislukt. Open de instellingen voor details.</string>
+    <string name="db_restore">Database terugzetten…</string>
+    <string name="db_restore_offer_notification">Er staan database-back-ups op de NAS. Open de app om te kiezen; tot dan wordt er niets geüpload.</string>
+    <string name="db_restore_offer_title">Database-back-up gevonden</string>
+    <string name="db_restore_offer">Op deze NAS staan database-back-ups van de app. Terugzetten bewaart welke foto\'s al op de NAS staan en welke je hebt uitgesloten. Er wordt niets geüpload tot je kiest.</string>
+    <string name="db_restore_choose_title">Kies een database-back-up</string>
+    <string name="db_restore_decline">Niet terugzetten</string>
+    <string name="db_restore_skip">Overslaan</string>
+    <string name="db_restore_open_settings">Instellingen</string>
+    <string name="db_restore_list_failed">Kan de database-back-ups op de NAS niet bekijken: %1$s</string>
+    <string name="db_restore_none">Geen database-back-ups gevonden op de NAS.</string>
+    <string name="db_restore_confirm_title">Database terugzetten?</string>
+    <string name="db_restore_confirm">De back-up van %1$s wordt toegevoegd aan de huidige gegevens. Niets wordt overschreven of overgezet; terugzetten of opnieuw back-uppen wordt daarna aangeboden.</string>
+    <string name="db_restore_done">Database teruggezet: %1$d op de NAS, %2$d verdwenen van de NAS, %3$d uitgesloten. Nog te vergelijken met deze telefoon: %4$d.</string>
+    <string name="db_restore_failed">Terugzetten mislukt, er is niets gewijzigd: %1$s</string>
+    <string name="db_snapshot_newer">Gemaakt door een nieuwere app-versie</string>
+    <string name="db_snapshot_unusable">Beschadigd of onvolledig</string>
+    <plurals name="db_snapshot_files">
+        <item quantity="one">%d bestand</item>
+        <item quantity="other">%d bestanden</item>
+    </plurals>
+    <string name="db_restore_unmatched_title">Uitgesloten bestanden?</string>
+    <plurals name="db_restore_unmatched">
+        <item quantity="one">%d bestand heeft dezelfde naam en grootte als een uitgesloten bestand uit de back-up. Het wordt niet geüpload tot je kiest.</item>
+        <item quantity="other">%d bestanden hebben dezelfde naam en grootte als uitgesloten bestanden uit de back-up. Ze worden niet geüpload tot je kiest.</item>
+    </plurals>
+    <string name="db_restore_keep_excluded">Uitgesloten houden</string>
+    <string name="db_restore_back_up_anyway">Toch back-uppen</string>
+    <string name="db_restore_unmatched_notification">Sommige bestanden zijn misschien uitgesloten in de teruggezette database. Open de app om te kiezen; tot dan worden ze niet geüpload.</string>
+    <plurals name="db_restore_unmatched_waiting">
+        <item quantity="one">%d bestand wacht op je keuze: misschien uitgesloten in de teruggezette database.</item>
+        <item quantity="other">%d bestanden wachten op je keuze: misschien uitgesloten in de teruggezette database.</item>
+    </plurals>
+    <string name="db_restore_undecided">Kies eerst of je een database-back-up van deze NAS wilt terugzetten. Tot dan wordt er niets geüpload.</string>
+    <string name="db_restore_offer_needs_user">Kan de database-back-ups op de NAS niet bekijken: controleer het wachtwoord of de sleutel van de NAS in de instellingen. Tot dan wordt er niets geüpload.</string>
+    <plurals name="db_restore_unsettled">
+        <item quantity="one">%d bestand uit de teruggezette database is nog niet vergeleken met deze telefoon, bijvoorbeeld omdat een geheugenkaart niet zichtbaar is. Uploads van mogelijk hetzelfde bestand wachten.</item>
+        <item quantity="other">%d bestanden uit de teruggezette database zijn nog niet vergeleken met deze telefoon, bijvoorbeeld omdat een geheugenkaart niet zichtbaar is. Uploads van mogelijk dezelfde bestanden wachten.</item>
+    </plurals>
+    <string name="db_restore_compare_any_storage">Nu vergelijken, ook zonder geheugenkaart</string>
+    <string name="db_snapshot_this_phone">Van deze telefoon</string>
+    <string name="db_snapshot_other_phone">Van een andere telefoon of installatie</string>
 </resources>

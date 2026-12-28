@@ -1,0 +1,613 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app.dbbackup
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.SecretCipher
+import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.core.media.DB_BACKUP_DIR
+import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
+import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+import javax.crypto.KeyGenerator
+
+@RunWith(AndroidJUnit4::class)
+class DbBackupServiceTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @get:Rule
+    val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), BackupDatabase::class.java)
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val scope = TestScope(UnconfinedTestDispatcher())
+    private val nas = FakeNas()
+    private lateinit var old: BackupDatabase
+    private lateinit var live: BackupDatabase
+    private lateinit var repo: SettingsRepository
+
+    /** The old phone's settings, so the new phone starts without a restore choice. */
+    private lateinit var oldRepo: SettingsRepository
+    private var now = Instant.parse("2026-05-01T10:00:00Z").toEpochMilli()
+    private var random = 0
+
+    private val settings = NasSettings(
+        addresses = listOf(NasAddress("nas")), username = "u", password = "p", hostKeyFingerprint = "SHA256:x", photoBaseDir = "/photo",
+    )
+
+    /** The new phone: what the media scan finds and the content of each file. */
+    private val phone = mutableListOf<ScannedFile>()
+    private val content = mutableMapOf<String, String>()
+    private var mediaAccess = true
+    private var mounted = setOf("external_primary")
+
+    /** Thrown when connecting, as a NAS with a wrong password or unknown host key would. */
+    private var connectError: IOException? = null
+
+    @Before
+    fun setUp() {
+        old = Room.databaseBuilder(context, BackupDatabase::class.java, "old-${System.nanoTime()}.db").allowMainThreadQueries().build()
+        live = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        fun repository(): SettingsRepository {
+            val file = tmp.newFolder().resolve("settings.preferences_pb")
+            return SettingsRepository(PreferenceDataStoreFactory.create(scope = scope.backgroundScope) { file }, SecretCipher { key })
+        }
+        repo = repository()
+        oldRepo = repository()
+        Dispatchers.setMain(UnconfinedTestDispatcher(scope.testScheduler))
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        old.close()
+        live.close()
+    }
+
+    private fun sha(c: Char) = c.toString().repeat(64)
+
+    private fun row(
+        key: String,
+        size: Long,
+        status: BackupStatus,
+        sha: String?,
+        remotePath: String? = null,
+        name: String = "$key.jpg",
+        volume: String = "external_primary",
+    ) = BackupFileEntity(key, "media", "content://media/$volume/images/media/$key", name, "DCIM/$name", size, 1, 1, status, sha, remotePath)
+
+    private fun onPhone(key: String, size: Long, content: String?, name: String = "$key.jpg") {
+        phone += ScannedFile(key, "media", "content://media/external_primary/images/media/$key", name, "DCIM/$name", size, 7, 7)
+        if (content != null) this.content[key] = content
+    }
+
+    private fun service(db: BackupDatabase = live, settings: SettingsRepository = repo) = DbBackupService(
+        database = db,
+        settings = settings,
+        connector = { { connectError?.let { throw it } ?: nas.connect() } },
+        creator = SnapshotCreator(db, tmp.root.resolve("create"), clock = { Instant.ofEpochMilli(now) }, random = { "%08x".format(++random) }),
+        importDir = tmp.root.resolve("import"),
+        openCopy = { BackupDatabase.openCopy(context, it) },
+        reconciler = ImportReconciler(
+            db,
+            scan = { if (mediaAccess) phone.toList() else throw SecurityException("no access") },
+            covers = { { true } },
+            readable = { { true } },
+            hash = { e -> content[e.key] ?: throw IOException("unreadable") },
+            mountedVolumes = { mounted },
+            onSettled = { s -> s.moved.forEach { (from, to) -> db.locks().move(LockScope.PHONE, from, to) } },
+        ),
+        clock = { now },
+    )
+
+    /** The old phone's database, published on the NAS like a daily backup. */
+    private suspend fun publishOld(): SnapshotEntry {
+        oldRepo.addRestoreDecided(NasIdentity.of(settings))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupNow(settings))
+        return service().list(settings).single()
+    }
+
+    private suspend fun oldPhone() {
+        old.files().upsert(
+            listOf(
+                row("media:1", 10, BackupStatus.DONE, sha('a'), "/photo/2026/03/a.jpg"),
+                row("media:2", 20, BackupStatus.DONE, sha('b'), "/photo/2026/03/b.jpg"),
+                row("media:3", 30, BackupStatus.DONE, sha('d'), "/photo/2026/03/d.jpg"),
+                row("media:4", 40, BackupStatus.EXCLUDED, sha('c')),
+                row("media:5", 50, BackupStatus.DONE, sha('e'), "/photo/../etc/e.jpg"),
+                row("folder:x:1", 60, BackupStatus.DONE, sha('f'), "/photo/2026/03/f.jpg").copy(source = "folder:x"),
+            ),
+        )
+        old.contentIndex().put(ContentIndexEntity(sha('a'), "/photo/2026/03/a.jpg", 10, 5))
+        old.contentIndex().put(ContentIndexEntity(sha('b'), "/photo/2026/03/b.jpg", 20, 5))
+        old.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+        old.locks().lock(LockEntity(LockScope.NAS, "/photo/2026/03/d.jpg"))
+        old.locks().lock(LockEntity(LockScope.NAS, "/etc/passwd"))
+        nas.put("/photo/2026/03/a.jpg", ByteArray(10))
+        nas.put("/photo/2026/03/d.jpg", ByteArray(30))
+    }
+
+    @Test
+    fun `a restore maps rows by content only, keeps exclusions and offers only what the NAS proves`() = scope.runTest {
+        oldPhone()
+        val entry = publishOld()
+        val published = nas.files.toMap()
+        onPhone("media:100", 10, "a".repeat(64), name = "IMG_new.jpg")
+        onPhone("media:101", 40, sha('c'))
+        onPhone("media:102", 20, sha('9'))
+        onPhone("media:103", 20, sha('b'))
+
+        assertFalse(service().isDecided(settings))
+        val (result, reconciled) = service().restore(settings, entry)
+
+        assertEquals(ImportResult(onNas = 2, goneFromNas = 1, exclusions = 1, index = 1, locks = 2, skipped = 2), result)
+        assertEquals(0, reconciled.waiting)
+        assertTrue(reconciled.unmatchedExclusions.isEmpty())
+        val files = live.files()
+        // Same content under a new ID: takes over the backup and its lock, nothing is uploaded again.
+        files.get("media:100")!!.let {
+            assertEquals(BackupStatus.DONE, it.status)
+            assertEquals("/photo/2026/03/a.jpg", it.remotePath)
+        }
+        assertEquals(listOf("media:100"), live.locks().locked(LockScope.PHONE).first())
+        assertEquals(BackupStatus.EXCLUDED, files.get("media:101")!!.status)
+        assertEquals(BackupStatus.PENDING, files.get("media:102")!!.status)
+        // On the phone, proven gone from the NAS: backing up again is offered, not done.
+        assertEquals(BackupStatus.NAS_GONE, files.get("media:103")!!.status)
+        // Not on this phone, on the NAS: restoring is offered.
+        files.get("imported:media:3")!!.let {
+            assertEquals(BackupStatus.PHONE_GONE, it.status)
+            assertNull(it.lastError)
+            assertEquals(ImportedStorage.PRIMARY, it.uri)
+        }
+        assertNull(files.get("imported:media:5"))
+        assertNull(files.get("imported:folder:x:1"))
+        // Only index entries the NAS has; locks only under the photo folder.
+        assertEquals("/photo/2026/03/a.jpg", live.contentIndex().find(sha('a'))!!.remotePath)
+        assertNull(live.contentIndex().find(sha('b')))
+        assertEquals(listOf("/photo/2026/03/d.jpg"), live.locks().locked(LockScope.NAS).first())
+        assertFalse(service().held(reconciled.compared)(files.get("media:102")!!))
+        // The NAS backups are untouched and the choice is remembered.
+        assertEquals(published, nas.files.toMap().filterKeys { it in published })
+        assertTrue(service().isDecided(settings))
+    }
+
+    @Test
+    fun `without media access imported rows wait hidden and hold uploads of the same size`() = scope.runTest {
+        oldPhone()
+        val entry = publishOld()
+        mediaAccess = false
+
+        val (_, reconciled) = service().restore(settings, entry)
+
+        assertEquals(3, reconciled.waiting)
+        assertEquals(IMPORT_UNSETTLED, live.files().get("imported:media:3")!!.lastError)
+        val held = service().held(reconciled.compared)
+        assertTrue(held(row("media:200", 30, BackupStatus.PENDING, null)))
+        assertTrue(held(row("media:201", 40, BackupStatus.PENDING, null)))
+        assertFalse(held(row("media:202", 99, BackupStatus.PENDING, null)))
+
+        // Access granted later: the next run compares them.
+        mediaAccess = true
+        onPhone("media:200", 30, sha('d'))
+        assertEquals(0, service().reconcile(settings).waiting)
+        assertEquals(BackupStatus.DONE, live.files().get("media:200")!!.status)
+        assertNull(live.files().get("imported:media:3"))
+    }
+
+    @Test
+    fun `an exclusion without content hash holds files with its name and size until the user chooses`() = scope.runTest {
+        old.files().upsert(listOf(row("media:4", 40, BackupStatus.EXCLUDED, null, name = "IMG_4.jpg")))
+        val entry = publishOld()
+        onPhone("media:300", 40, sha('c'), name = "IMG_4.jpg")
+        onPhone("media:301", 40, sha('d'), name = "IMG_5.jpg")
+
+        val (_, reconciled) = service().restore(settings, entry)
+
+        assertEquals(listOf("media:300"), reconciled.unmatchedExclusions.map { it.phone.key })
+        val held = service().held(reconciled.compared)
+        assertTrue(held(live.files().get("media:300")!!))
+        assertFalse(held(live.files().get("media:301")!!))
+
+        // The choice comes from the database: after a restart, and for a matching file found by a later scan.
+        live.files().upsert(listOf(row("media:302", 40, BackupStatus.PENDING, null, name = "IMG_4.jpg")))
+        val pending = service().unmatchedFlow().first()
+        assertEquals(listOf("media:300", "media:302"), pending.map { it.phone.key }.sorted())
+        assertTrue(service().held(emptySet())(live.files().get("media:302")!!))
+
+        service().reconciler.resolve(pending, exclude = true)
+
+        assertEquals(BackupStatus.EXCLUDED, live.files().get("media:300")!!.status)
+        assertEquals(BackupStatus.EXCLUDED, live.files().get("media:302")!!.status)
+        assertTrue(live.imports().importedExclusions().isEmpty())
+        assertTrue(service().unmatchedFlow().first().isEmpty())
+        assertFalse(service().held(emptySet())(live.files().get("media:301")!!))
+    }
+
+    @Test
+    fun `a damaged backup is rejected and changes nothing`() = scope.runTest {
+        oldPhone()
+        val entry = publishOld()
+        val db = nas.files.keys.single { it.endsWith(".db") }
+        nas.files[db] = nas.files.getValue(db).copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+
+        val error = try {
+            service().restore(settings, entry)
+            null
+        } catch (e: InvalidSnapshotException) {
+            e
+        }
+
+        assertTrue(error != null)
+        assertTrue(live.imports().allFiles().isEmpty())
+        assertFalse(service().isDecided(settings))
+    }
+
+    @Test
+    fun `a backup from an older database version is migrated on import`() = scope.runTest {
+        val name = "v2-${System.nanoTime()}.db"
+        helper.createDatabase(name, 2).use {
+            it.execSQL(
+                "INSERT INTO backup_files (`key`, source, uri, name, relative_path, size, modified_at, captured_at, status, sha256, remote_path, attempts) " +
+                    "VALUES ('media:1', 'media', 'content://1', 'a.jpg', 'DCIM/a.jpg', 10, 1, 1234, 'DONE', '${sha('a')}', '/photo/a.jpg', 0)",
+            )
+            it.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('${sha('a')}', '/photo/a.jpg', 10)")
+        }
+        val copy = tmp.newFile("photomanager-20260101T000000Z-00000001.db")
+        context.getDatabasePath(name).copyTo(copy, overwrite = true)
+
+        assertEquals(SnapshotInfo(2, 1, 1, 0), SnapshotValidator.validate(copy))
+        val importer = DbImporter(live)
+        val rows = BackupDatabase.openCopy(context, copy).let { db -> try { importer.read(db) } finally { db.close() } }
+        assertEquals(1234L, rows.index.single().capturedAt)
+        val result = importer.merge(rows, "/photo", mapOf("/photo/a.jpg" to true))
+        assertEquals(1, result.onNas)
+        assertEquals(BackupStatus.PHONE_GONE, live.files().get("imported:media:1")!!.status)
+    }
+
+    @Test
+    fun `connecting offers found backups once and declining keeps them`() = scope.runTest {
+        assertEquals(RestoreGate.Decided, service().gate(settings))
+        assertTrue(service().isDecided(settings))
+
+        val other = settings.copy(photoBaseDir = "/photo2")
+        oldRepo.addRestoreDecided(NasIdentity.of(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupNow(other))
+        val elsewhere = settings.copy(photoBaseDir = "/photo2/", hostKeyFingerprint = "SHA256:y")
+        val found = service().gate(elsewhere)
+        assertTrue(found is RestoreGate.Found)
+        assertFalse(service().isDecided(elsewhere))
+        val before = nas.files.toMap()
+
+        service().decide(elsewhere)
+
+        assertEquals(RestoreGate.Decided, service().gate(elsewhere))
+        assertEquals(before, nas.files.toMap())
+
+        nas.failConnects = 1
+        val failed = service().gate(settings.copy(hostKeyFingerprint = "SHA256:z"))
+        assertTrue(failed is RestoreGate.Failed && !failed.needsUser)
+        assertFalse(service().isDecided(settings.copy(hostKeyFingerprint = "SHA256:z")))
+    }
+
+    @Test
+    fun `daily backups keep every version and wait for the restore choice`() = scope.runTest {
+        val service = service()
+        assertEquals(DbBackupResult.NotDecided, service.backupNow(settings))
+        assertNull(service.backupIfDueLocked(settings))
+        service.decide(settings)
+
+        assertEquals(DbBackupResult.Published, service.backupIfDueLocked(settings))
+        now += DbBackupService.INTERVAL_MS - 1
+        assertNull(service.backupIfDueLocked(settings))
+        assertNull(service.backupIfDueLocked(settings.copy(dbBackupEnabled = false)))
+        now += 1
+        assertEquals(DbBackupResult.Published, service.backupIfDueLocked(settings))
+        assertEquals(DbBackupResult.Published, service.backupNow(settings))
+
+        val dir = "/photo/$DB_BACKUP_DIR"
+        assertEquals(6, nas.files.keys.count { it.startsWith("$dir/") })
+        assertEquals(3, service.list(settings).size)
+        assertEquals(now, repo.dbBackupStatus.first().lastSuccessAt)
+        assertTrue(tmp.root.resolve("create").list()!!.isEmpty())
+    }
+
+    @Test
+    fun `a failed database backup is recorded and leaves no files`() = scope.runTest {
+        service().decide(settings)
+        nas.failConnects = 1
+
+        val result = service().backupNow(settings)
+
+        assertTrue(result is DbBackupResult.Failed)
+        assertEquals("NAS unreachable", repo.dbBackupStatus.first().lastError)
+        assertTrue(nas.files.isEmpty())
+        assertTrue(tmp.root.resolve("create").list()!!.isEmpty())
+    }
+
+    @Test
+    fun `the NAS folder lists only complete backups and never overwrites one`() = scope.runTest {
+        service().decide(settings)
+        service().backupNow(settings)
+        val store = SnapshotStore("/photo")
+        val good = service().list(settings).single()
+        val dir = "/photo/$DB_BACKUP_DIR"
+        // An orphan database (no manifest yet), a manifest without database, a newer and a damaged manifest.
+        nas.put("$dir/photomanager-20260102T000000Z-0000000a.db", ByteArray(4096))
+        nas.put("$dir/photomanager-20260103T000000Z-0000000b.json", good.manifest!!.copy(createdAt = Instant.parse("2026-01-03T00:00:00Z")).toJson().toByteArray())
+        nas.put("$dir/photomanager-20260104T000000Z-0000000c.json", good.manifest.copy(createdAt = Instant.parse("2026-01-04T00:00:00Z"), schemaVersion = 4).toJson().toByteArray())
+        nas.put("$dir/photomanager-20260104T000000Z-0000000c.db", ByteArray(good.manifest.size.toInt()))
+        nas.put("$dir/photomanager-20260105T000000Z-0000000d.json", "{".toByteArray())
+
+        val listed = nas.connect().use { store.list(it) }.associate { it.base to it.compatibility }
+
+        assertEquals(
+            mapOf(
+                good.base to SnapshotEntry.Compatibility.COMPATIBLE,
+                "photomanager-20260103T000000Z-0000000b" to SnapshotEntry.Compatibility.UNUSABLE,
+                "photomanager-20260104T000000Z-0000000c" to SnapshotEntry.Compatibility.NEWER,
+                "photomanager-20260105T000000Z-0000000d" to SnapshotEntry.Compatibility.UNUSABLE,
+            ),
+            listed,
+        )
+
+        // A name already taken on the NAS is never replaced.
+        val local = SnapshotCreator(old, tmp.newFolder(), clock = { Instant.parse("2026-01-02T00:00:00Z") }, random = { "0000000a" }).create(ORIGIN)
+        assertThrows(IOException::class.java) { nas.connect().use { store.publish(it, local) } }
+        assertEquals(4096, nas.files.getValue("$dir/photomanager-20260102T000000Z-0000000a.db").size)
+        assertFalse(nas.files.containsKey("$dir/photomanager-20260102T000000Z-0000000a.json"))
+    }
+
+    @Test
+    fun `a file from an SD card that is not inserted is never reported missing`() = scope.runTest {
+        old.files().upsert(
+            listOf(
+                row("media:1", 10, BackupStatus.DONE, sha('a'), "/photo/2026/03/a.jpg", volume = "1234-abcd"),
+                row("media:2", 20, BackupStatus.DONE, sha('b'), "/photo/2026/03/b.jpg"),
+            ),
+        )
+        nas.put("/photo/2026/03/a.jpg", ByteArray(10))
+        nas.put("/photo/2026/03/b.jpg", ByteArray(20))
+        val entry = publishOld()
+
+        val (_, reconciled) = service().restore(settings, entry)
+
+        // The phone file is not on the phone's own storage: missing. The SD card file waits, hidden.
+        assertNull(live.files().get("imported:media:2")!!.lastError)
+        assertEquals(1, reconciled.waiting)
+        live.files().get("imported:media:1")!!.let {
+            assertEquals(ImportedStorage.REMOVABLE, it.uri)
+            assertEquals(IMPORT_UNSETTLED, it.lastError)
+        }
+        // A volume this phone knows that is not mounted also keeps files of unknown storage waiting.
+        live.files().upsert(listOf(row("media:9", 1, BackupStatus.DONE, sha('9'), "/photo/x.jpg", volume = "5678-ef01")))
+        mounted = setOf("external_primary", "9999-0000")
+        assertEquals(1, service().reconcile(settings).waiting)
+
+        // The card is inserted: compared, and found missing.
+        mounted = setOf("external_primary", "5678-ef01")
+        assertEquals(0, service().reconcile(settings).waiting)
+        assertNull(live.files().get("imported:media:1")!!.lastError)
+    }
+
+    @Test
+    fun `the user can compare without the SD card`() = scope.runTest {
+        old.files().upsert(listOf(row("media:1", 10, BackupStatus.DONE, sha('a'), "/photo/2026/03/a.jpg", volume = "1234-abcd")))
+        nas.put("/photo/2026/03/a.jpg", ByteArray(10))
+        val entry = publishOld()
+        service().restore(settings, entry)
+        assertEquals(1, service().unsettledCount().first())
+
+        assertEquals(0, service().compareAnyStorage(settings).waiting)
+
+        assertEquals(BackupStatus.PHONE_GONE, live.files().get("imported:media:1")!!.status)
+        assertNull(live.files().get("imported:media:1")!!.lastError)
+    }
+
+    @Test
+    fun `a new phone that restored a photo is still asked, only its own backup on the NAS proves the folder is its own`() = scope.runTest {
+        repo.save(settings)
+        old.files().upsert(listOf(row("media:4", 40, BackupStatus.EXCLUDED, null, name = "IMG_4.jpg")))
+        publishOld()
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        vm.closeOffer()
+        vm.until { it.choice == null }
+
+        // A photo restored from the NAS is recorded as backed up, like PhoneRestorer does: no proof of an upload.
+        live.files().recordRestored(row("media:9", 10, BackupStatus.DONE, sha('9'), "/photo/2026/03/i.jpg"))
+
+        assertTrue(service().gate(settings) is RestoreGate.Found)
+        assertFalse(service().isDecided(settings))
+        assertEquals(DbBackupResult.NotDecided, service().backupNow(settings))
+        assertTrue(decided.isEmpty())
+
+        // After a choice this installation publishes its own backup; with the host key confirmed again it is not asked.
+        service().decide(settings)
+        now += 1000
+        assertEquals(DbBackupResult.Published, service().backupNow(settings))
+        val repinned = settings.copy(hostKeyFingerprint = "SHA256:new")
+        assertFalse(service().isDecided(repinned))
+        assertEquals(RestoreGate.Decided, service().gate(repinned))
+        assertTrue(NasIdentity.of(repinned) in repo.restoreDecided.first())
+    }
+
+    @Test
+    fun `backups show which installation made them`() = scope.runTest {
+        publishOld()
+        service().decide(settings)
+        now += 1000
+        service().backupNow(settings)
+
+        val origins = service().list(settings).map { it.manifest!!.origin }
+
+        assertEquals(listOf(repo.installId(), oldRepo.installId()), origins)
+        assertTrue(repo.installId() != oldRepo.installId())
+        assertEquals(repo.installId(), repo.installId())
+    }
+
+    @Test
+    fun `a wrong password or host key while looking for backups asks the user and is no choice`() = scope.runTest {
+        connectError = AuthenticationFailedException("wrong")
+        val auth = service().gate(settings)
+        assertEquals(BackupOutcome.NeedsUser.WrongPassword, (auth as RestoreGate.Failed).outcome)
+        connectError = UnknownHostKeyException("SHA256:k")
+        assertEquals(BackupOutcome.NeedsUser.UnknownHostKey("SHA256:k"), (service().gate(settings) as RestoreGate.Failed).outcome)
+        assertFalse(service().isDecided(settings))
+    }
+
+    private fun vm() = DbBackupViewModel(service(), repo, onDecided = { decided += it })
+
+    private val decided = mutableListOf<NasSettings>()
+
+    /** Waits until the state of [this] shows [done]; its work runs partly on database threads. */
+    private suspend fun DbBackupViewModel.until(done: (DbBackupUiState) -> Boolean) = withContext(Dispatchers.Default) {
+        withTimeout(10_000) {
+            while (!state.value.let { it.configured && !it.busy && done(it) }) delay(10)
+        }
+    }
+
+    private fun TestScope.started(vm: DbBackupViewModel) = vm.also { backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { it.state.collect {} } }
+
+    @Test
+    fun `closing a failed search chooses nothing and the offer comes back`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        nas.failConnects = 1
+        val vm = started(vm())
+
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.offerFailed != null }
+        assertTrue(vm.state.value.undecided)
+
+        vm.closeOffer()
+        vm.until { it.offerFailed == null }
+        assertTrue(vm.state.value.undecided)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+
+        // A wrong password: no dialog with choices, a message pointing to the settings.
+        connectError = AuthenticationFailedException("wrong")
+        vm.checkOffer()
+        vm.until { it.message != null }
+        assertNull(vm.state.value.offerFailed)
+        assertEquals(DbBackupMessage.OfferNeedsUser, vm.state.value.message)
+        assertFalse(service().isDecided(settings))
+
+        // After a restart the offer is shown again; only declining it is a choice.
+        connectError = null
+        val restarted = started(vm())
+        restarted.until { true }
+        restarted.checkOffer()
+        restarted.until { it.choice != null }
+        assertTrue(restarted.state.value.choice!!.offer)
+        restarted.decline()
+        restarted.until { it.choice == null }
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+        assertNull(restarted.state.value.choice)
+    }
+
+    @Test
+    fun `a failed restore keeps the offer so the user can retry or decline`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        val choice = vm.state.value.choice!!
+        val db = nas.files.keys.single { it.endsWith(".db") }
+        val good = nas.files.getValue(db)
+        nas.files[db] = good.copyOf().also { it[0] = (it[0] + 1).toByte() }
+
+        vm.restore(choice.snapshots.single())
+        vm.until { it.message != null }
+
+        assertTrue(vm.state.value.message is DbBackupMessage.RestoreFailed)
+        assertEquals(choice, vm.state.value.choice)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+
+        vm.dismissMessage()
+        vm.until { it.message == null }
+        nas.files[db] = good
+        vm.restore(choice.snapshots.single())
+        vm.until { it.message != null }
+        assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+        assertNull(vm.state.value.choice)
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+    }
+
+    @Test
+    fun `files that may be excluded are asked about again after a restart`() = scope.runTest {
+        repo.save(settings)
+        old.files().upsert(listOf(row("media:4", 40, BackupStatus.EXCLUDED, null, name = "IMG_4.jpg")))
+        val entry = publishOld()
+        onPhone("media:300", 40, sha('c'), name = "IMG_4.jpg")
+        service().restore(settings, entry)
+
+        val vm = started(vm())
+        vm.until { it.unmatched.isNotEmpty() }
+        assertEquals(listOf("media:300"), vm.state.value.unmatched.map { it.phone.key })
+
+        vm.resolveUnmatched(vm.state.value.unmatched, exclude = false)
+        vm.until { it.unmatched.isEmpty() }
+        assertEquals(BackupStatus.PENDING, live.files().get("media:300")!!.status)
+        assertFalse(service().held(emptySet())(live.files().get("media:300")!!))
+    }
+
+    private companion object {
+        val ORIGIN = "0123456789abcdef".repeat(2)
+    }
+}

@@ -48,6 +48,7 @@ class SettingsRepositoryTest {
         phoneByFolder = true,
         folderSortDescending = true,
         phoneSwipeDelete = PhoneDeleteMode.PHONE_AND_NAS,
+        dbBackupEnabled = false,
         folders = listOf(
             BackupFolder("content://com.android.externalstorage.documents/tree/primary%3ADownload", "Download"),
             BackupFolder("content://com.android.externalstorage.documents/tree/primary%3AWhatsApp", "Whats\tApp"),
@@ -57,6 +58,18 @@ class SettingsRepositoryTest {
     @Test
     fun `defaults when nothing is stored`() = scope.runTest {
         assertEquals(NasSettings(), repo().current())
+    }
+
+    @Test
+    fun `database backup is on by default and its status and restore choices are kept`() = scope.runTest {
+        assertTrue(repo().current().dbBackupEnabled)
+        repo().recordDbBackupFailure(5, "timeout")
+        assertEquals(DbBackupStatus(null, 5, "timeout"), repo().dbBackupStatus.first())
+        repo().recordDbBackupSuccess(9)
+        assertEquals(DbBackupStatus(9, null, null), repo().dbBackupStatus.first())
+        repo().addRestoreDecided("a")
+        repo().addRestoreDecided("b")
+        assertEquals(setOf("a", "b"), repo().restoreDecided.first())
     }
 
     @Test

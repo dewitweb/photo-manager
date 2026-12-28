@@ -74,6 +74,8 @@ import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -149,13 +151,18 @@ class MainActivity : ComponentActivity() {
         val restoreBrowseVm = viewModel(key = "restoreBrowse") { container.nasGalleryViewModel(browseOnly = true) }
         val restoreVm = viewModel { container.restoreViewModel() }
         val statusVm = viewModel { container.statusViewModel(scheduler) }
+        val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
         val settingsVm = viewModel {
             container.settingsViewModel(onSaved = { saved ->
                 scheduler.schedulePeriodic(saved)
                 nasVm.reload()
                 restoreBrowseVm.reload()
+                dbVm.checkOffer()
             })
         }
+        val dbState by dbVm.state.collectAsStateWithLifecycle()
+        // Before the first upload to a NAS, its database backups are offered for restore (the backup waits for this).
+        LaunchedEffect(target) { if (target == BackupTargetState.READY) dbVm.checkOffer() }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             hasMediaPermission = hasMediaPermission()
             if (hasMediaPermission) phoneVm.refresh()
@@ -293,6 +300,9 @@ class MainActivity : ComponentActivity() {
                         onDismissTestResult = settingsVm::dismissTestResult,
                         modifier = modifier,
                         localOnly = localOnly,
+                        dbBackup = {
+                            DbBackupSection(dbState, onBackupNow = dbVm::backupNow, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
+                        },
                     )
                 }
             }
@@ -312,6 +322,16 @@ class MainActivity : ComponentActivity() {
             )
         }
         ShareProgressDialog(share)
+        DbBackupDialogs(
+            dbState,
+            onRestore = dbVm::restore,
+            onDecline = dbVm::decline,
+            onRetryOffer = dbVm::checkOffer,
+            onCloseOffer = dbVm::closeOffer,
+            onOpenSettings = { tab = Tab.SETTINGS },
+            onResolveUnmatched = dbVm::resolveUnmatched,
+            onDismissMessage = dbVm::dismissMessage,
+        )
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
         val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
         if (!missing.isEmpty) {

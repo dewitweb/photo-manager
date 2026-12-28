@@ -100,6 +100,8 @@ class MediaStoreScannerTest {
         assertEquals(true, full(file("a.mp4")))
         assertEquals(false, full(file("a.jpg", volume = "1234-abcd")))
         assertEquals(false, full(file("a.jpg", volume = "external")))
+        // Rows from a restored database backup have no URI: never counted as removed by a scan.
+        assertEquals(false, full(file("a.jpg").copy(uri = "")))
 
         val noVideos = MediaStoreScanner.scope(canReadImages = true, canReadVideos = true, includeVideos = false, mountedVolumes = setOf("external_primary"))
         assertEquals(true, noVideos(file("a.jpg")))

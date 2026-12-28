@@ -22,6 +22,9 @@ object BackupNotifications {
     const val ID_RESTORE_DONE = 4
     const val ID_RESTORE_WAITING = 5
 
+    /** Database backup failed, or a database backup on the NAS waits for the user's restore choice. */
+    const val ID_DB_BACKUP = 6
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(

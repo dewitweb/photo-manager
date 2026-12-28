@@ -132,6 +132,18 @@ class BackupCoordinatorTest {
     }
 
     @Test
+    fun `held files are not uploaded and stay waiting`() = runTest {
+        photo(1)
+        photo(2)
+
+        coordinator().run(settings.copy(folders = emptyList()), held = { it.key == "media:2" })
+
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+        assertEquals(1, nas.files.size)
+    }
+
+    @Test
     fun `second run with nothing new transfers nothing`() = runTest {
         photo(1)
         coordinator().run(settings)

@@ -28,10 +28,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import java.time.YearMonth
 import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "nl")
 class PhoneGalleryScreenTest {
     @get:Rule
     val compose = createComposeRule()

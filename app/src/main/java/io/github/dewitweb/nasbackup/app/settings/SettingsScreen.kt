@@ -78,6 +78,8 @@ fun SettingsScreen(
     initialPage: SettingsPage = SettingsPage.MAIN,
     /** No NAS is set up (stored settings): the gallery page shows no NAS delete options. */
     localOnly: Boolean = false,
+    /** Status and actions of the database backup, shown on the backup page under its switch. */
+    dbBackup: @Composable () -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
@@ -98,7 +100,7 @@ fun SettingsScreen(
         }
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
-            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder)
+            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup)
             SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
             SettingsPage.MAIN -> Unit
         }
@@ -220,6 +222,7 @@ private fun BackupFields(
     onEdit: ((SettingsForm) -> SettingsForm) -> Unit,
     onAddFolder: () -> Unit,
     onRemoveFolder: (BackupFolder) -> Unit,
+    dbBackup: @Composable () -> Unit,
 ) {
     val form = state.form
     Section(stringResource(R.string.settings_targets))
@@ -257,6 +260,10 @@ private fun BackupFields(
     Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
     Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
     Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
+
+    Section(stringResource(R.string.settings_db_backup))
+    Toggle(stringResource(R.string.settings_db_backup_enabled), form.dbBackupEnabled) { v -> onEdit { it.copy(dbBackupEnabled = v) } }
+    dbBackup()
 }
 
 @Composable

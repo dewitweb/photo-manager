@@ -73,6 +73,8 @@ data class NasSettings(
     val phoneSwipeDelete: PhoneDeleteMode = PhoneDeleteMode.PHONE_IF_ON_NAS,
     /** Extra folders (SAF trees) backed up to [folderBaseDir]/<name>. */
     val folders: List<BackupFolder> = emptyList(),
+    /** Once a day after a backup, saves a copy of the app's database on the NAS (see the `dbbackup` package). */
+    val dbBackupEnabled: Boolean = true,
 ) {
     enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME }
 
@@ -112,7 +114,8 @@ data class NasSettings(
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
-            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders)"
+            "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders, " +
+            "dbBackupEnabled=$dbBackupEnabled)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

@@ -1,0 +1,165 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app.dbbackup
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.core.backup.Sha256
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.Instant
+
+@RunWith(AndroidJUnit4::class)
+class SnapshotTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var db: BackupDatabase
+    private lateinit var dir: File
+    private val now = Instant.parse("2026-05-01T12:34:56.789Z")
+
+    @Before
+    fun setUp() {
+        // A file database in WAL mode, like the app's: the snapshot must include changes not yet in the main file.
+        db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, "live-${System.nanoTime()}.db")
+            .allowMainThreadQueries()
+            .build()
+        dir = tmp.newFolder("dbbackup")
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private suspend fun fill() {
+        db.files().upsert(
+            listOf(
+                BackupFileEntity("media:1", "media", "content://media/external_primary/images/media/1", "a.jpg", "DCIM/a.jpg", 3, 1, 1, BackupStatus.DONE, "a".repeat(64), "/p/a.jpg"),
+                BackupFileEntity("media:2", "media", "content://media/1234-abcd/images/media/2", "b.jpg", "DCIM/b.jpg", 4, 1, 1),
+            ),
+        )
+        db.contentIndex().put(ContentIndexEntity("a".repeat(64), "/p/a.jpg", 3, 1))
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+    }
+
+    private fun creator(random: String = "0123abcd") = SnapshotCreator(db, dir, clock = { now }, random = { random })
+
+    @Test
+    fun `a snapshot is a consistent checked copy without phone URIs or volume names`() = runTest {
+        fill()
+        val snapshot = creator().create(ORIGIN)
+
+        assertEquals("photomanager-20260501T123456Z-0123abcd", snapshot.base)
+        val m = snapshot.manifest
+        assertEquals(Instant.parse("2026-05-01T12:34:56Z"), m.createdAt)
+        assertEquals(SnapshotSchema.VERSION, m.schemaVersion)
+        assertEquals(SnapshotSchema.IDENTITY.getValue(3), m.identityHash)
+        assertEquals(listOf(2, 1, 1), listOf(m.files, m.contentIndex, m.locks))
+        assertEquals(snapshot.file.length(), m.size)
+        assertEquals(snapshot.file.inputStream().use { Sha256.of(it).hex }, m.sha256)
+        openReadOnly(snapshot.file).use { copy ->
+            val uris = copy.rawQuery("SELECT uri FROM backup_files ORDER BY `key`", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            // Only the kind of storage is kept, so a file on an SD card is not reported missing while the card is out.
+            assertEquals(listOf(ImportedStorage.PRIMARY, ImportedStorage.REMOVABLE), uris)
+            copy.rawQuery("PRAGMA journal_mode", null).use { c -> c.moveToFirst(); assertEquals("delete", c.getString(0)) }
+        }
+        val bytes = String(snapshot.file.readBytes(), Charsets.ISO_8859_1)
+        assertFalse(bytes.contains("content://"))
+        assertFalse(bytes.contains("1234-abcd"))
+        assertEquals(ORIGIN, m.origin)
+        // The live database is unchanged.
+        assertEquals("content://media/external_primary/images/media/1", db.files().get("media:1")!!.uri)
+        assertEquals(SnapshotManifest.parse(m.toJson()), m)
+    }
+
+    @Test
+    fun `local working files are removed, other files are kept`() = runTest {
+        fill()
+        val other = File(dir, "notes.txt").apply { writeText("x") }
+        val stale = File(dir, "photomanager-20260101T000000Z-00000000.db.part").apply { writeText("x") }
+        creator().create(ORIGIN)
+        creator().cleanupFiles()
+
+        assertTrue(other.exists())
+        assertFalse(stale.exists())
+        assertEquals(listOf("notes.txt"), dir.list()!!.toList())
+    }
+
+    private suspend fun snapshotFile(): File {
+        fill()
+        return creator().create(ORIGIN).file
+    }
+
+    private fun change(file: File, sql: String) {
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { it.execSQL(sql) }
+    }
+
+    @Test
+    fun `the validator rejects triggers, views, unknown tables and newer versions`() = runTest {
+        val file = snapshotFile()
+        assertEquals(SnapshotInfo(3, 2, 1, 1), SnapshotValidator.validate(file))
+
+        for (sql in listOf(
+            "CREATE TRIGGER t AFTER INSERT ON locks BEGIN DELETE FROM backup_files; END",
+            "CREATE VIEW v AS SELECT * FROM locks",
+            "CREATE TABLE extra (x INTEGER)",
+            "ALTER TABLE locks ADD COLUMN extra TEXT",
+            "UPDATE room_master_table SET identity_hash = '00000000000000000000000000000000'",
+        )) {
+            val copy = File(tmp.newFolder(), "c.db").also { file.copyTo(it) }
+            change(copy, sql)
+            assertThrows(sql, InvalidSnapshotException::class.java) { SnapshotValidator.validate(copy) }
+        }
+
+        val newer = File(tmp.newFolder(), "n.db").also { file.copyTo(it) }
+        change(newer, "PRAGMA user_version = 4")
+        assertEquals(4, assertThrows(NewerSnapshotException::class.java) { SnapshotValidator.validate(newer) }.version)
+    }
+
+    @Test
+    fun `the validator rejects files that are not SQLite databases`() {
+        val text = tmp.newFile("t.db").apply { writeBytes(ByteArray(4096) { 'x'.code.toByte() }) }
+        assertThrows(InvalidSnapshotException::class.java) { SnapshotValidator.validate(text) }
+        val empty = tmp.newFile("e.db")
+        assertThrows(InvalidSnapshotException::class.java) { SnapshotValidator.validate(empty) }
+    }
+
+    @Test
+    fun `the manifest is parsed strictly`() {
+        val good = SnapshotManifest(Instant.parse("2026-05-01T12:34:56Z"), 3, "efa660749475ef24b1f0fbfa7df85b3b", 4096, "b".repeat(64), 1, 2, 3, "c".repeat(32))
+        assertEquals(good, SnapshotManifest.parse(good.toJson()))
+        for (bad in listOf(
+            "not json",
+            good.toJson().replace("\"format\": 1", "\"format\": 2"),
+            good.toJson().replace("\"size\": 4096", "\"size\": 0"),
+            good.toJson().replace("b".repeat(64), "../x"),
+            good.toJson().replace("2026-05-01T12:34:56Z", "yesterday"),
+            good.toJson().replace("\"files\": 1", "\"files\": -1"),
+            good.toJson().replace("c".repeat(32), "phone-serial"),
+        )) {
+            assertThrows(bad, InvalidSnapshotException::class.java) { SnapshotManifest.parse(bad) }
+        }
+    }
+
+    private companion object {
+        val ORIGIN = "0123456789abcdef".repeat(2)
+    }
+}

@@ -82,9 +82,14 @@ interface BackupFileDao {
 
     /**
      * Compare-and-set for the NAS check: changes [key] from [from] to [to] only when its status and NAS path are still
-     * the ones that were checked. A new gone status starts a new warning. Returns whether the row changed.
+     * the ones that were checked. A new gone status starts a new warning, except for an imported row not compared with
+     * the phone yet ([IMPORT_UNSETTLED]). Returns whether the row changed.
      */
-    @Query("UPDATE backup_files SET status = :to, last_error = NULL WHERE `key` = :key AND status = :from AND remote_path = :remotePath")
+    @Query(
+        "UPDATE backup_files SET status = :to, " +
+            "last_error = CASE WHEN last_error = '$IMPORT_UNSETTLED' THEN last_error ELSE NULL END " +
+            "WHERE `key` = :key AND status = :from AND remote_path = :remotePath",
+    )
     suspend fun transition(key: String, from: BackupStatus, to: BackupStatus, remotePath: String): Int
 
     /** All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. */

@@ -30,15 +30,18 @@ data class NasMedia(val entry: RemoteEntry, val kind: MediaKind) {
 
 data class NasFolder(val path: String, val folders: List<RemoteEntry>, val media: List<NasMedia>)
 
+/** NAS folder (under the photo folder) that holds the app's database backups; never shown as a photo folder. */
+const val DB_BACKUP_DIR = "photomanager backup"
+
 /**
  * Lists a NAS folder for the gallery: subfolders and photos/videos only. Synology system folders (`@eaDir`,
- * `#recycle`), hidden entries and unfinished uploads (`.part`) are left out.
+ * `#recycle`), hidden entries, unfinished uploads (`.part`) and the database backup folder ([DB_BACKUP_DIR]) are left out.
  * Year/month folders are listed newest first, other folders alphabetically; media newest first.
  * Blocking; run on an I/O thread.
  */
 class NasBrowser {
     fun list(remote: RemoteFs, path: String): NasFolder {
-        val entries = remote.list(path).filterNot { isHidden(it.name) }
+        val entries = remote.list(path).filterNot { isHidden(it.name) || it.isDirectory && it.name == DB_BACKUP_DIR }
         val folders = entries.filter { it.isDirectory }.sortedWith(FOLDER_ORDER)
         val media = entries.filter { !it.isDirectory }
             .mapNotNull { e -> MediaTypes.kindOf(e.name)?.let { NasMedia(e, it) } }

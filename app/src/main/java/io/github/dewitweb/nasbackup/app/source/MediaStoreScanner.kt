@@ -103,12 +103,21 @@ class MediaStoreScanner(private val resolver: ContentResolver) {
             mountedVolumes: Set<String>,
         ): (BackupFileEntity) -> Boolean = { file ->
             val volume = VOLUME.find(file.uri)?.groupValues?.get(1)
-            val readable = when (MediaTypes.kindOf(file.name)) {
+            readable(canReadImages, canReadVideos, includeVideos)(file) &&
+                volume != null && volume != MediaStore.VOLUME_EXTERNAL && volume in mountedVolumes
+        }
+
+        /** Whether a successful [scan] sees all files of this kind: full access to the kind and the kind is scanned. */
+        fun readable(
+            canReadImages: Boolean,
+            canReadVideos: Boolean,
+            includeVideos: Boolean,
+        ): (BackupFileEntity) -> Boolean = { file ->
+            when (MediaTypes.kindOf(file.name)) {
                 MediaKind.IMAGE -> canReadImages
                 MediaKind.VIDEO -> canReadVideos && includeVideos
                 null -> canReadImages && canReadVideos && includeVideos
             }
-            readable && volume != null && volume != MediaStore.VOLUME_EXTERNAL && volume in mountedVolumes
         }
     }
 }

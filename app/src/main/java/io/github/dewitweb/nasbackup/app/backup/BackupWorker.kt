@@ -12,18 +12,52 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.dewitweb.nasbackup.app.NasBackupApp
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupResult
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
+import io.github.dewitweb.nasbackup.app.dbbackup.RestoreGate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Runs one backup as a foreground (data sync) job and maps the outcome to a WorkManager result. */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val container get() = (applicationContext as NasBackupApp).container
 
+    /**
+     * Holds the database backup lock for the whole run, so a database restore never runs during a backup. Before the
+     * first upload to a NAS the user chooses whether to restore a database backup found there; until then nothing is
+     * uploaded. After a finished backup the database itself is backed up, at most once a day.
+     */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         setForeground(foregroundInfo(0, 0, null))
+        val dbBackup = container.dbBackup
+        dbBackup.runLock.withLock { backUp(dbBackup) }
+    }
+
+    private suspend fun backUp(dbBackup: DbBackupService): Result {
         val settings = container.settings.current()
+        if (settings.problems().isEmpty()) {
+            when (val gate = dbBackup.gate(settings)) {
+                RestoreGate.Decided -> Unit
+                is RestoreGate.Found -> {
+                    notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_restore_offer_notification))
+                    return Result.success(workDataOf(KEY_OUTCOME to OUTCOME_RESTORE_CHOICE))
+                }
+                // Unknown whether backups are there: nothing is uploaded. Wrong password or host key: asks the user, as a backup does.
+                is RestoreGate.Failed -> {
+                    val outcome = gate.outcome ?: return Result.retry()
+                    attentionText(applicationContext, outcome)?.let { notify(BackupNotifications.ID_ATTENTION, it) }
+                    return toResult(outcome)
+                }
+            }
+        }
+        val reconciled = dbBackup.reconcileLocked(settings)
+        if (reconciled.unmatchedExclusions.isNotEmpty()) {
+            notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_restore_unmatched_notification))
+        }
+        val held = dbBackup.held(reconciled.compared)
         var lastUpdate = 0L
-        val outcome = container.backupCoordinator().run(settings) { done, total, name, _, _ ->
+        val outcome = container.backupCoordinator().run(settings, held) { done, total, name, _, _ ->
             val now = System.currentTimeMillis()
             if (now - lastUpdate >= PROGRESS_INTERVAL_MS || done == total) {
                 lastUpdate = now
@@ -36,9 +70,13 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
-        if (outcome is BackupOutcome.Finished) container.nasVerifier().verify(settings)
-        attentionText(applicationContext, outcome)?.let(::notifyAttention)
-        toResult(outcome)
+        if (outcome is BackupOutcome.Finished) {
+            container.nasVerifier().verify(settings)
+            val db = dbBackup.backupIfDueLocked(settings)
+            if (db is DbBackupResult.Failed) notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_backup_failed_notification))
+        }
+        attentionText(applicationContext, outcome)?.let { notify(BackupNotifications.ID_ATTENTION, it) }
+        return toResult(outcome)
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0, null)
@@ -50,10 +88,10 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     )
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun notifyAttention(text: String) {
+    private fun notify(id: Int, text: String) {
         val manager = NotificationManagerCompat.from(applicationContext)
         if (manager.areNotificationsEnabled()) {
-            manager.notify(BackupNotifications.ID_ATTENTION, BackupNotifications.attention(applicationContext, text))
+            manager.notify(id, BackupNotifications.attention(applicationContext, text))
         }
     }
 
@@ -61,6 +99,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_OUTCOME = "outcome"
+        const val OUTCOME_RESTORE_CHOICE = "RestoreChoice"
         private const val PROGRESS_INTERVAL_MS = 1_000L
 
         /** Unreachable NAS → retry later with backoff; problems needing the user → failure; otherwise success. */

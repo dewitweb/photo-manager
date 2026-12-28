@@ -42,10 +42,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "nl")
 class RestoreWorkerTest {
     @get:Rule
     val tmp = TemporaryFolder()

@@ -54,6 +54,11 @@ import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.NasVideoConnection
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupViewModel
+import io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler
+import io.github.dewitweb.nasbackup.app.dbbackup.SnapshotCreator
 import io.github.dewitweb.nasbackup.app.settings.AndroidKeystoreKeyProvider
 import io.github.dewitweb.nasbackup.app.restore.AndroidPhoneMediaStore
 import io.github.dewitweb.nasbackup.app.restore.PhoneRestorer
@@ -103,13 +108,42 @@ class AppContainer(private val context: Context) {
 
     private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun canReadImages() = granted(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE,
+    )
+
+    private fun canReadVideos() = granted(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE,
+    )
+
     /** Which known photos/videos a media scan can see right now; see [MediaStoreScanner.scope]. */
-    private fun mediaScope(includeVideos: Boolean): (BackupFileEntity) -> Boolean {
-        val newPermissions = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        val images = granted(if (newPermissions) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
-        val videos = granted(if (newPermissions) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE)
-        return MediaStoreScanner.scope(images, videos, includeVideos, MediaStore.getExternalVolumeNames(context))
+    private fun mediaScope(includeVideos: Boolean): (BackupFileEntity) -> Boolean =
+        MediaStoreScanner.scope(canReadImages(), canReadVideos(), includeVideos, MediaStore.getExternalVolumeNames(context))
+
+    /** Database backups on the NAS and restoring one; see [DbBackupService]. */
+    val dbBackup: DbBackupService by lazy {
+        val open = { e: BackupFileEntity -> openLocal()(e).open().use { Sha256.of(it).hex } }
+        DbBackupService(
+            database = database,
+            settings = settings,
+            connector = { configs -> FallbackConnector(configs)::connect },
+            creator = SnapshotCreator(database, File(context.filesDir, "dbbackup")),
+            importDir = File(context.filesDir, "dbimport"),
+            openCopy = { file -> BackupDatabase.openCopy(context, file) },
+            reconciler = ImportReconciler(
+                database,
+                scan = { includeVideos -> MediaStoreScanner(context.contentResolver).scan(includeVideos) },
+                covers = ::mediaScope,
+                readable = { includeVideos -> MediaStoreScanner.readable(canReadImages(), canReadVideos(), includeVideos) },
+                hash = open,
+                mountedVolumes = { MediaStore.getExternalVolumeNames(context) },
+                onSettled = ::onSettled,
+                mediaScanLock = mediaScanLock,
+            ),
+        )
     }
+
+    fun dbBackupViewModel(onDecided: (NasSettings) -> Unit) = DbBackupViewModel(dbBackup, settings, onDecided)
 
     fun backupCoordinator(): BackupCoordinator {
         val resolver = context.contentResolver
@@ -211,7 +245,7 @@ class AppContainer(private val context: Context) {
     fun nasVerifier() = NasVerifier(database.files(), connector = { configs -> FallbackConnector(configs)::connect }, nasLock = nasLock)
 
     /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. */
-    val goneFiles: Flow<List<BackupFileEntity>> get() = database.files().gone()
+    val goneFiles: Flow<List<BackupFileEntity>> get() = database.files().gone().map { rows -> rows.filter { it.lastError != IMPORT_UNSETTLED } }
 
     /**
      * Looks for photos/videos that another app removed from the phone and, with [nas] or when the phone misses files
@@ -235,6 +269,8 @@ class AppContainer(private val context: Context) {
         } catch (e: IOException) {
             Log.w(MISSING_TAG, "Phone check failed: ${e.javaClass.simpleName}")
         }
+        // Rows from a restored database backup: compared again now that access or storage may have changed.
+        dbBackup.reconcileIfIdle(current)
         if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
             val result = nasVerifier().verify(current)
             if (result !is VerifyResult.Checked) Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
@@ -310,7 +346,8 @@ class AppContainer(private val context: Context) {
         val restorer = PhoneRestorer(
             phone = AndroidPhoneMediaStore(context.contentResolver),
             baseDir = settings.photoBaseDir,
-            backedUpUris = database.files()::urisFor,
+            // Rows from a restored database backup have no phone URI.
+            backedUpUris = { path -> database.files().urisFor(path).filter { it.startsWith("content://") } },
             index = RoomUploadIndex(database.contentIndex()),
             knownCapturedAt = database.contentIndex()::knownCapturedAt,
             recordBackedUp = { entity ->

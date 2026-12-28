@@ -96,7 +96,12 @@ class BackupCoordinator(
     /** Called after a scan found backed-up files under a new key (see [settleMoves]), so data tied to the key can follow. */
     private val onSettled: suspend (Settled) -> Unit = {},
 ) {
-    suspend fun run(settings: NasSettings, progress: BackupProgress = BackupProgress { _, _, _, _, _ -> }): BackupOutcome {
+    /** [held]: waiting files not to upload in this run (see [io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler.held]). */
+    suspend fun run(
+        settings: NasSettings,
+        held: (BackupFileEntity) -> Boolean = { false },
+        progress: BackupProgress = BackupProgress { _, _, _, _, _ -> },
+    ): BackupOutcome {
         settings.problems().takeIf { it.isNotEmpty() }?.let { return BackupOutcome.NotConfigured(it) }
 
         // Only files this run found and may read are backed up: waiting rows outside the scan stay untouched.
@@ -131,7 +136,7 @@ class BackupCoordinator(
             put(MediaStoreScanner.SOURCE, mediaStrategy)
             settings.folders.forEach { put(it.source, MirrorTargetStrategy(settings.folderBaseDir, it.name)) }
         }
-        val pending = dao.pending().filter { it.key in seen && it.source in strategies }
+        val pending = dao.pending().filter { it.key in seen && it.source in strategies && !held(it) }
         val items = pending.map { entity ->
             val file = openFile(entity)
             BackupItem(file, strategies.getValue(entity.source).plan(file))

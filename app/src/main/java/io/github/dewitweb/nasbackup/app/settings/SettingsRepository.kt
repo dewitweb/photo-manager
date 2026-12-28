@@ -9,10 +9,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
 
 /**
  * Persists [NasSettings] in DataStore. The password is encrypted with [SecretCipher];
@@ -38,6 +40,7 @@ class SettingsRepository(
             p[WIFI_ONLY] = settings.wifiOnly
             p[CHARGING_ONLY] = settings.chargingOnly
             p[INCLUDE_VIDEOS] = settings.includeVideos
+            p[DB_BACKUP_ENABLED] = settings.dbBackupEnabled
             p[NAS_CONTINUOUS] = settings.nasContinuous
             p[PHONE_BY_FOLDER] = settings.phoneByFolder
             p[FOLDER_SORT_DESCENDING] = settings.folderSortDescending
@@ -62,6 +65,48 @@ class SettingsRepository(
         store.edit { it[RESTORE_RESULT_DISMISSED_AT] = finishedAt }
     }
 
+    /** Result of the last database backups; see [io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService]. */
+    val dbBackupStatus: Flow<DbBackupStatus> = store.data.map {
+        DbBackupStatus(it[DB_BACKUP_LAST_SUCCESS], it[DB_BACKUP_LAST_FAILURE], it[DB_BACKUP_LAST_ERROR])
+    }
+
+    suspend fun recordDbBackupSuccess(at: Long) {
+        store.edit {
+            it[DB_BACKUP_LAST_SUCCESS] = at
+            it.remove(DB_BACKUP_LAST_FAILURE)
+            it.remove(DB_BACKUP_LAST_ERROR)
+        }
+    }
+
+    suspend fun recordDbBackupFailure(at: Long, error: String) {
+        store.edit {
+            it[DB_BACKUP_LAST_FAILURE] = at
+            it[DB_BACKUP_LAST_ERROR] = error
+        }
+    }
+
+    /**
+     * NASes (see [io.github.dewitweb.nasbackup.app.dbbackup.NasIdentity]) for which the user chose whether to restore a
+     * database backup, or that had none. Kept here, not in the database, so an imported database cannot change it.
+     */
+    val restoreDecided: Flow<Set<String>> = store.data.map { it[RESTORE_DECIDED].orEmpty() }
+
+    suspend fun addRestoreDecided(nas: String) {
+        store.edit { it[RESTORE_DECIDED] = it[RESTORE_DECIDED].orEmpty() + nas }
+    }
+
+    /**
+     * Random ID of this app installation (32 hex characters), made on first use. Marks the database backups this
+     * installation made. App data is never backed up or transferred (see the manifest), so a new phone gets a new one.
+     */
+    suspend fun installId(): String {
+        store.data.first()[INSTALL_ID]?.let { return it }
+        val fresh = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        var id = fresh
+        store.edit { id = it[INSTALL_ID] ?: fresh.also { new -> it[INSTALL_ID] = new } }
+        return id
+    }
+
     private fun toSettings(p: Preferences): NasSettings {
         val defaults = NasSettings()
         return NasSettings(
@@ -75,6 +120,7 @@ class SettingsRepository(
             wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
             includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
+            dbBackupEnabled = p[DB_BACKUP_ENABLED] ?: defaults.dbBackupEnabled,
             nasContinuous = p[NAS_CONTINUOUS] ?: defaults.nasContinuous,
             phoneByFolder = p[PHONE_BY_FOLDER] ?: defaults.phoneByFolder,
             folderSortDescending = p[FOLDER_SORT_DESCENDING] ?: defaults.folderSortDescending,
@@ -104,5 +150,14 @@ class SettingsRepository(
         val FOLDERS = stringPreferencesKey("folders")
         val MANAGE_MEDIA_DECLINED = booleanPreferencesKey("manage_media_declined")
         val RESTORE_RESULT_DISMISSED_AT = longPreferencesKey("restore_result_dismissed_at")
+        val DB_BACKUP_ENABLED = booleanPreferencesKey("db_backup_enabled")
+        val DB_BACKUP_LAST_SUCCESS = longPreferencesKey("db_backup_last_success")
+        val DB_BACKUP_LAST_FAILURE = longPreferencesKey("db_backup_last_failure")
+        val DB_BACKUP_LAST_ERROR = stringPreferencesKey("db_backup_last_error")
+        val RESTORE_DECIDED = stringSetPreferencesKey("db_restore_decided")
+        val INSTALL_ID = stringPreferencesKey("install_id")
     }
 }
+
+/** Times are epoch millis; [lastFailureAt] and [lastError] are cleared by the next successful database backup. */
+data class DbBackupStatus(val lastSuccessAt: Long? = null, val lastFailureAt: Long? = null, val lastError: String? = null)

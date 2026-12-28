@@ -19,7 +19,7 @@ class NasBrowserTest {
     }
 
     @Test
-    fun `lists only photos and videos and skips Synology folders, hidden files and unfinished uploads`() {
+    fun `lists only photos and videos and skips Synology folders, hidden files, unfinished uploads and database backups`() {
         nas.put("/p/a.jpg", byteArrayOf(1))
         nas.put("/p/b.MP4", byteArrayOf(1))
         nas.put("/p/notes.txt", byteArrayOf(1))
@@ -27,6 +27,7 @@ class NasBrowserTest {
         nas.put("/p/.c.jpg.part", byteArrayOf(1))
         nas.put("/p/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(1))
         nas.put("/p/#recycle/old.jpg", byteArrayOf(1))
+        nas.put("/p/photomanager backup/photomanager-20260101T000000Z-0123abcd.db", byteArrayOf(1))
 
         val folder = nas.connect().use { NasBrowser().list(it, "/p") }
 

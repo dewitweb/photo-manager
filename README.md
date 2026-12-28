@@ -5,6 +5,7 @@ Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DS
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
 - **Buiten huis:** via een eigen VPN (OpenVPN op DSM, WireGuard) of directe SFTP-poort; geen cloud nodig.
 - **Geen cloud:** alles gaat rechtstreeks tussen telefoon en NAS; herkenning en labels gebeuren op de telefoon.
+- **Database-back-up:** de app bewaart dagelijks een kopie van haar eigen database in `photomanager backup` onder de fotomap op de NAS (uit te zetten in de instellingen). Op een nieuwe telefoon kun je die terugzetten; bestaande back-ups worden nooit overschreven of verwijderd.
 - **Modules:**
   - `backup-core` – platformonafhankelijke Kotlin/JVM-kern (SFTP, upload met hervatten en controle, indeling op de NAS, terugzetten). Herbruikbaar voor een latere desktopversie.
   - `app` – Android-app (Jetpack Compose): backup op de achtergrond, galerij, ruimte vrijmaken, terugzetten.

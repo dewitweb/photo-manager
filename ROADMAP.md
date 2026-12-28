@@ -41,6 +41,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
 - [x] "NAS controleren": bestanden die van de NAS verwijderd zijn vinden (opnieuw back-uppen na keuze van de gebruiker)
 - [x] Bestanden die een andere app van de telefoon of de NAS verwijdert: direct één melding met OK; terugzetten of opnieuw back-uppen alleen na keuze van de gebruiker. Een onvolledige scan of een onbereikbare NAS telt nooit als verwijderd
+- [x] Database-back-up (standaard aan): na een geslaagde back-up hooguit eens per dag en met "Database nu back-uppen" een gecontroleerde kopie (`VACUUM INTO`, zonder telefoon-URI's, wachtwoorden of sleutels) in `<fotomap>/photomanager backup` op de NAS; oude versies blijven altijd staan. Bij de eerste verbinding met een NAS met back-ups wacht de upload op de keuze terugzetten of niet; terugzetten voegt toe aan de huidige database en koppelt alleen op inhoud (SHA-256), uitsluitingen blijven gelden en terugzetten of opnieuw back-uppen wordt alleen aangeboden
 - [x] Test op echte telefoon met een Synology NAS (Fairphone 5: eerste back-up, geen dubbele upload, map per app, NAS controleren, wifi-onderbreking)
 
 ## Fase 3 – Galerij

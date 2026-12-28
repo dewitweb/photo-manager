@@ -22,6 +22,7 @@ abstract class BackupDatabase : RoomDatabase() {
     abstract fun files(): BackupFileDao
     abstract fun contentIndex(): ContentIndexDao
     abstract fun locks(): LockDao
+    abstract fun imports(): ImportDao
 
     /** Fills the new capture dates of the content index from the backed-up phone files. */
     class Migration2To3 : AutoMigrationSpec {
@@ -39,6 +40,10 @@ abstract class BackupDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): BackupDatabase =
             Room.databaseBuilder(context, BackupDatabase::class.java, "backup.db").build()
+
+        /** A separate database file (e.g. an imported backup), migrated like the live database and never wiped. */
+        fun openCopy(context: Context, file: java.io.File): BackupDatabase =
+            Room.databaseBuilder(context, BackupDatabase::class.java, file.absolutePath).build()
     }
 }
 
