@@ -2,6 +2,12 @@
 
 Step-by-step instructions for Photo Manager on Android. See [features.md](features.md) for what is available.
 
+## Protect your phone originals first
+
+> **Warning:** other backup or cleanup apps can delete photos and videos from your phone before Photo Manager has uploaded them and verified the NAS copy. Then Photo Manager cannot restore them from the NAS, because no NAS copy exists. A copy in another app's cloud is not a Photo Manager NAS copy and is not directly accessible to Photo Manager. Recovery may still be possible through that app or the Android trash, so do not assume the file is lost for good.
+
+Keep automatic phone cleanup in other apps turned off until the Photo Manager NAS copy is verified and you have an independent backup. To verify copies, see [Verify files on NAS](#verify-files-on-nas). Detecting a missing file in Photo Manager does not guarantee that it can be recovered.
+
 ## Connect to your NAS
 
 ### Enable SFTP on the NAS

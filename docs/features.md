@@ -2,6 +2,11 @@
 
 Photo Manager backs up photos, videos, and selected folders from your Android phone to a Synology NAS via SFTP. One-way direction only: phone to NAS.
 
+> **Safety warning: other apps can delete your phone originals first.** Other backup or cleanup apps can remove photos and videos from your phone before Photo Manager has uploaded them and verified the NAS copy. In that case Photo Manager cannot restore them from the NAS, because no NAS copy exists. A copy in another app's cloud is not a Photo Manager NAS copy and is not directly accessible to Photo Manager. Recovery may still be possible through that app or the Android trash, so do not assume the file is lost for good.
+> - Keep automatic phone cleanup in other apps turned off until the Photo Manager NAS copy is verified and you have an independent backup.
+> - Keep an independent backup of important photos and videos.
+> - Detecting a missing file in Photo Manager does not guarantee that it can be recovered.
+
 ## Implemented features
 
 ### Backup to NAS
