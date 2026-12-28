@@ -38,6 +38,8 @@ fun StatusScreen(
     modifier: Modifier = Modifier,
     /** Shows the files removed by another app again, also after the warning was confirmed. */
     onShowMissing: () -> Unit = {},
+    /** Opens the differences between the phone and the NAS; always shown with a NAS. */
+    onShowDifferences: () -> Unit = {},
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
 ) {
@@ -126,6 +128,11 @@ fun StatusScreen(
         state.verifyResult?.let { result ->
             item { Text(verifyText(result), Modifier.testTag("verifyResult")) }
         }
+        item {
+            OutlinedButton(onClick = onShowDifferences, modifier = Modifier.testTag("showDifferences")) {
+                Text(stringResource(R.string.status_show_differences))
+            }
+        }
         if (state.failedFiles.isNotEmpty()) {
             item { Text(stringResource(R.string.status_failed_files), style = MaterialTheme.typography.titleMedium) }
             items(state.failedFiles, key = { it.key }) { file ->
@@ -139,7 +146,7 @@ fun StatusScreen(
 }
 
 @Composable
-private fun verifyText(result: VerifyResult): String = when (result) {
+internal fun verifyText(result: VerifyResult): String = when (result) {
     is VerifyResult.Checked -> if (result.missing == 0) {
         pluralStringResource(R.plurals.status_verify_ok, result.checked, result.checked)
     } else {

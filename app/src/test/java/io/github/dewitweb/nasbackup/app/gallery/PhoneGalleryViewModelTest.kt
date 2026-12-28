@@ -323,4 +323,27 @@ class PhoneGalleryViewModelTest {
         vm.dismissDeleteStep()
         assertNull(vm.deleteStep.value)
     }
+
+    @Test
+    fun `a delete from the differences asks the usual way and keeps the gallery selection`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.jpg", "2026-11-04T10:00:00Z"))
+        val target = PhoneTarget("media:2", "content://media/2")
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(target))))
+        val scheduled = mutableListOf<BatchPlan>()
+        val vm = vm(
+            decide = { targets, _ ->
+                assertEquals(listOf(target), targets)
+                BatchDecision.Delete(plan)
+            },
+            schedule = { scheduled += it; true },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.startSelection("media:1")
+
+        vm.deleteTargets(listOf(target))
+
+        assertEquals(listOf(plan), scheduled)
+        assertNull(vm.deleteStep.value)
+        assertEquals(1, vm.state.value.selection.count)
+    }
 }

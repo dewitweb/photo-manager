@@ -184,7 +184,7 @@ private fun Actions(state: MissingGroupState, key: String, onAct: (String, Missi
     }
 }
 
-private val MissingBlock.text: Int
+internal val MissingBlock.text: Int
     get() = when (this) {
         MissingBlock.BUSY -> R.string.missing_block_busy
         MissingBlock.CHANGED -> R.string.missing_block_changed

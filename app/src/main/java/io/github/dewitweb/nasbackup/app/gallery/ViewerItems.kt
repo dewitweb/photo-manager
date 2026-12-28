@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.delete.NasPin
+import io.github.dewitweb.nasbackup.app.status.DifferenceGroup
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroup
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.core.media.MediaKind
@@ -38,6 +39,18 @@ fun MissingPhotoGroup.viewerRequest(pins: Map<String, NasPin> = emptyMap()): Vie
     items.map { it.toSurvivorItem(kind, pins[it.key]) },
     position - 1,
     if (kind == MissingPhotoGroupKind.PHONE_GONE) LockScope.NAS else LockScope.PHONE,
+)
+
+/**
+ * The items of a fixed differences group, starting at its current item. An item whose id is in [nas] shows its NAS copy,
+ * only with its [pins] entry; any other item shows its phone file. Item ids are the entry ids.
+ */
+fun DifferenceGroup.viewerRequest(nas: Set<String>, pins: Map<String, NasPin> = emptyMap()): ViewerRequest = ViewerRequest(
+    items.map { item ->
+        val kind = if (item.id in nas) MissingPhotoGroupKind.PHONE_GONE else MissingPhotoGroupKind.NAS_GONE
+        item.row.toSurvivorItem(kind, pins[item.id]).copy(id = item.id)
+    },
+    position - 1,
 )
 
 /** No picture for a NAS copy not read yet or not readable; the image loader has nothing to load for it. */

@@ -41,8 +41,18 @@ class StatusScreenTest {
             onBackupNow = { clicks += "backup" },
             onRetryFailed = { clicks += "retry" },
             onVerifyNas = { clicks += "verify" },
+            onShowDifferences = { clicks += "differences" },
             target = target,
         )
+    }
+
+    @Test
+    fun differences_are_always_reachable_also_without_missing_files() {
+        show(StatusUiState(configured = true, done = 3))
+
+        compose.onNodeWithTag("countMissing").assertDoesNotExist()
+        compose.onNodeWithTag("showDifferences").performClick()
+        assertEquals(listOf("differences"), clicks)
     }
 
     @Test

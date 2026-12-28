@@ -63,6 +63,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
+import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.showBatchNotices
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
@@ -83,6 +84,9 @@ import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.status.DifferenceGroupViewer
+import io.github.dewitweb.nasbackup.app.status.DifferencesScreen
+import io.github.dewitweb.nasbackup.app.status.DifferencesViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
 import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
@@ -238,6 +242,27 @@ class MainActivity : ComponentActivity() {
         val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
         val missingGroupVm = viewModel { container.missingGroupViewModel(startBackup = scheduler::runNow) }
         val missingGroup by missingGroupVm.state.collectAsStateWithLifecycle()
+        val diffVm = viewModel {
+            val queue = container.nasDeleteQueue
+            val actions = container.missingGroupActions
+            DifferencesViewModel(
+                snapshots = container.differences,
+                refreshes = container.diffRefresh,
+                startRefresh = container::refreshDiffs,
+                intents = queue.intents,
+                waits = container.nasDeleteWait,
+                enqueueNas = { items -> queue.enqueueNasOnly(items) },
+                cancelIntent = { id -> queue.cancel(id) },
+                closeReview = { id, decision -> queue.closeReview(id, decision) },
+                confirmArm = { id -> queue.confirmStaleArm(id) },
+                check = actions::check,
+                restore = actions::restore,
+                backUpAgain = actions::backUpAgain,
+                previewNas = actions::previewNas,
+                // The usual phone delete with its settings and questions; a NAS copy it deletes goes through the queue there.
+                deletePhone = { row -> phoneVm.deleteTargets(listOf(PhoneTarget(row.key, row.uri))) },
+            )
+        }
         val settingsVm = viewModel {
             container.settingsViewModel(onSaved = { saved ->
                 scheduler.schedulePeriodic(saved)
@@ -381,6 +406,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         var showAllMissing by rememberSaveable { mutableStateOf(false) }
+        var showDifferences by rememberSaveable { mutableStateOf(false) }
 
         Scaffold(
             bottomBar = {
@@ -453,6 +479,7 @@ class MainActivity : ComponentActivity() {
                         onVerifyNas = statusVm::verifyNas,
                         modifier = modifier,
                         onShowMissing = { showAllMissing = true },
+                        onShowDifferences = { showDifferences = true },
                         target = target ?: BackupTargetState.NONE,
                     )
                     Tab.SETTINGS -> SettingsScreen(
@@ -554,6 +581,42 @@ class MainActivity : ComponentActivity() {
             onRestoreConfig = dbVm::restoreConfig,
             onCloseConfig = dbVm::closeConfig,
         )
+        if (showDifferences) {
+            // Followed only while shown; the comparison is not built in the background for it.
+            LaunchedEffect(Unit) { diffVm.watch() }
+            val diffState by diffVm.state.collectAsStateWithLifecycle()
+            val diffGroup by diffVm.group.collectAsStateWithLifecycle()
+            DifferencesScreen(
+                state = diffState,
+                onFilter = diffVm::filter,
+                onRefresh = diffVm::refresh,
+                onOpen = diffVm::open,
+                onCancel = diffVm::cancel,
+                onAcknowledge = diffVm::acknowledge,
+                onCheckArm = diffVm::checkArm,
+                onDismissNote = diffVm::dismissNote,
+                onClose = {
+                    diffVm.close()
+                    showDifferences = false
+                },
+                snackbar = snackbar,
+            )
+            diffGroup?.let { g ->
+                DifferenceGroupViewer(
+                    state = g,
+                    intents = diffState.intents,
+                    onSelect = diffVm::select,
+                    onAct = diffVm::act,
+                    onShowSource = diffVm::showSource,
+                    onConfirmQueue = diffVm::confirmQueue,
+                    onDismissConfirm = diffVm::dismissConfirm,
+                    onClose = diffVm::close,
+                    snackbar = snackbar,
+                    lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { container.nasImages.takenAt(it) } },
+                    videoPlayer = { source, modifier -> ExoVideoPlayer(source, container::nasVideoConnection, modifier) },
+                )
+            }
+        }
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
         val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
         val group = missingGroup

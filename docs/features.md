@@ -82,6 +82,13 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
   - **No preview**: files from backup folders and files gone from both have no view; the warning tells why.
   - **OK** confirms only the files the warning showed; files found while a group was open show in the next warning.
 
+### Differences between phone and NAS
+- **Always available**: **Status** > **Differences between phone and NAS** shows how many files are only on the NAS, only on the phone, on both, or unknown. Tap a count to filter the list. Tap a file to page through that group only; a banner shows the group, the position and **Back to overview**.
+- **Proof, not guesses**: a side counts only after **Refresh** checked the phone and the NAS in this run of the app, for the NAS set up now. Without full access to photos and videos, with a memory card that is not available, with an unreachable NAS, or after the NAS settings changed, a file counts as unknown. A file that is pending, failed or excluded has no known backup. Files deleted with this app are included and marked. The time of the last check is kept only while the app runs.
+- **Scope**: the overview compares the files in the app's backup list. Files that another device put on the NAS are not shown. A photo that another app removed from the phone before this app backed it up has no copy anywhere; the overview cannot show or recover it. Keep automatic phone cleanup in other apps turned off.
+- **Actions per file**: **Keep** changes nothing. Only on NAS: **Restore** or **Delete NAS file**. Only on phone: **Back up again** or **Delete**. On both: **Delete**. **Delete** works as in the gallery: your delete settings and the usual questions decide whether the NAS copy is deleted too. Unknown files have no delete.
+- **NAS delete queue**: **Delete NAS file** asks for confirmation of the file as shown, then adds it to the queue on this phone (see [Phone tab: swipe to delete](#phone-tab-swipe-to-delete) for when it runs). You can cancel a request until it is sent to the NAS; cancelling does not undo anything on the phone. A completed restore of the file cancels a request that was not sent yet; **Last results** shows this. When the result of a sent request is unknown, it shows **Review needed** and is never retried; **Seen: close** undoes nothing. Earlier ordinary deletes are not added to the queue.
+
 ### Phone tab: swipe to delete
 - **Open a photo** in the Phone tab, then **swipe left** to delete it.
 - **What happens depends on your setting** (default: delete phone only if already on NAS):

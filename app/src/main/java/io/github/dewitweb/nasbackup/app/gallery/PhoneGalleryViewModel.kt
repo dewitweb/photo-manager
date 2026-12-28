@@ -260,12 +260,25 @@ class PhoneGalleryViewModel(
     val deleteStep: StateFlow<PhoneDeleteStep?> = _deleteStep.asStateFlow()
     private var deciding: Job? = null
 
+    /** Whether the delete being decided is of the selection, which ends once it is scheduled. */
+    private var ofSelection = true
+
     /** Deletes the selected items as one group; the selection ends only once the delete is scheduled. */
     fun deleteSelected() {
         val targets = state.value.selectedItems.map { PhoneTarget(it.key, it.uri) }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty() || !idle()) return
+        ofSelection = true
         decide(targets, null)
     }
+
+    /** Deletes [targets] from elsewhere (the differences) as one group, with the usual questions; the selection stays. */
+    fun deleteTargets(targets: List<PhoneTarget>) {
+        if (targets.isEmpty() || !idle()) return
+        ofSelection = false
+        decide(targets, null)
+    }
+
+    private fun idle(): Boolean = deciding?.isActive != true && _deleteStep.value == null
 
     /** The answer to [PhoneDeleteStep.Ask], for the whole group. */
     fun chooseDelete(choice: PhoneChoice) {
@@ -311,7 +324,7 @@ class PhoneGalleryViewModel(
     private fun schedule(plan: BatchPlan) {
         if (scheduleDelete(plan)) {
             _deleteStep.value = null
-            clearSelection()
+            if (ofSelection) clearSelection()
         } else {
             _deleteStep.value = PhoneDeleteStep.Busy
         }

@@ -1,0 +1,154 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.IntentNote
+import io.github.dewitweb.nasbackup.app.data.IntentOrigin
+import io.github.dewitweb.nasbackup.app.data.IntentState
+import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import io.github.dewitweb.nasbackup.app.status.DiffAction
+import io.github.dewitweb.nasbackup.app.status.DiffEntry
+import io.github.dewitweb.nasbackup.app.status.DiffReason
+import io.github.dewitweb.nasbackup.app.status.DiffRefresh
+import io.github.dewitweb.nasbackup.app.status.DiffSide
+import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
+import io.github.dewitweb.nasbackup.app.status.DifferenceGroup
+import io.github.dewitweb.nasbackup.app.status.DifferenceGroupState
+import io.github.dewitweb.nasbackup.app.status.DifferenceGroupViewer
+import io.github.dewitweb.nasbackup.app.status.DifferencesScreen
+import io.github.dewitweb.nasbackup.app.status.DifferencesUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "nl")
+class DifferencesScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val clicks = mutableListOf<String>()
+
+    private fun row(key: String) = BackupFileEntity(
+        key = key, source = MediaStoreScanner.SOURCE, uri = "content://media/$key", name = "$key.jpg", relativePath = "DCIM/$key.jpg",
+        size = 1, modifiedAt = 1, capturedAt = 1, status = BackupStatus.PHONE_GONE, remotePath = "/nas/$key.jpg",
+    )
+
+    private fun entry(id: String, side: DiffSide, reason: DiffReason? = DiffReason.PHONE_MISSING) = DiffEntry(
+        id = id, side = side, reason = reason, row = row(id), nasPath = "/nas/$id.jpg", deletedInApp = side == DiffSide.NAS_ONLY, intentId = null,
+    )
+
+    private fun intent(id: String, state: IntentState, note: IntentNote? = null, sent: Boolean = false) = PendingNasDelete(
+        id = id, keys = listOf("media:$id"), nasPath = "/nas/$id.jpg", name = "$id.jpg", capturedAt = 1, origin = IntentOrigin.NAS_ONLY,
+        state = state, note = note, wait = null, sent = sent, createdAt = 1, updatedAt = 1,
+    )
+
+    private fun show(state: DifferencesUiState) = compose.setContent {
+        DifferencesScreen(
+            state, onFilter = { clicks += "filter:$it" }, onRefresh = {}, onOpen = { _, _ -> },
+            onCancel = { clicks += "cancel:$it" }, onAcknowledge = { clicks += "ack:$it" }, onCheckArm = { clicks += "arm:$it" },
+            onDismissNote = {}, onClose = {},
+        )
+    }
+
+    @Test
+    fun shows_counts_scope_progress_and_error_and_filters_by_side() {
+        val snapshot = DiffSnapshot(
+            checkedAt = null, scannedAt = null,
+            entries = listOf(entry("a", DiffSide.NAS_ONLY), entry("u", DiffSide.UNKNOWN, DiffReason.PHONE_UNKNOWN)),
+        )
+        show(DifferencesUiState(snapshot = snapshot, refresh = DiffRefresh(running = true, error = VerifyResult.Unreachable)))
+
+        compose.onNodeWithTag("diffFilter:NAS_ONLY").assertTextEquals("Alleen op NAS (1)")
+        compose.onNodeWithTag("diffFilter:UNKNOWN").assertTextEquals("Onbekend (1)")
+        compose.onNodeWithTag("diffScope").assertIsDisplayed()
+        compose.onNodeWithTag("diffLastChecked").assertIsDisplayed()
+        compose.onNodeWithTag("diffProgress").assertIsDisplayed()
+        compose.onNodeWithTag("diffError").assertTextEquals("De NAS is niet bereikbaar. Probeer het later opnieuw.")
+        compose.onNodeWithTag("differences").performScrollToNode(hasTestTag("diffIntentional"))
+        compose.onNodeWithTag("diffIntentional").assertIsDisplayed()
+        compose.onNodeWithTag("diffFilter:UNKNOWN").performClick()
+        assertEquals(listOf("filter:UNKNOWN"), clicks)
+    }
+
+    @Test
+    fun only_unsent_requests_can_be_cancelled_and_a_sent_review_only_closes() {
+        val intents = listOf(
+            intent("w", IntentState.WAITING),
+            intent("p", IntentState.BLOCKED, IntentNote.RESTORE_QUEUED),
+            intent("a", IntentState.ARMED, IntentNote.ARM_STALE),
+            intent("s", IntentState.SENT, sent = true),
+            intent("r", IntentState.NEEDS_REVIEW, IntentNote.SENT_UNKNOWN, sent = true),
+            intent("c", IntentState.CANCELLED, IntentNote.PHONE_RESTORED),
+        )
+        show(DifferencesUiState(snapshot = DiffSnapshot(checkedAt = 1, scannedAt = 1, entries = emptyList()), intents = intents))
+        val list = compose.onNodeWithTag("differences")
+
+        list.performScrollToNode(hasTestTag("diffCancel:w"))
+        list.performScrollToNode(hasTestTag("diffCancel:p"))
+        compose.onNodeWithTag("diffCancel:p").performClick()
+        list.performScrollToNode(hasTestTag("diffArmCheck:a"))
+        compose.onNodeWithTag("diffArmCheck:a").performClick()
+        list.performScrollToNode(hasTestTag("diffQueue:s"))
+        compose.onNodeWithTag("diffCancel:s").assertDoesNotExist()
+        list.performScrollToNode(hasTestTag("diffReviewAck:r"))
+        compose.onNodeWithTag("diffCancel:r").assertDoesNotExist()
+        compose.onNodeWithTag("diffReviewAck:r").performClick()
+        list.performScrollToNode(hasTestTag("diffQueueNote:c"))
+        compose.onNodeWithTag("diffQueueNote:c").assertTextEquals("Geannuleerd omdat het bestand terug is gezet op de telefoon.")
+        compose.onNodeWithTag("diffCancel:c").assertDoesNotExist()
+        assertEquals(listOf("cancel:p", "arm:a", "ack:r"), clicks)
+    }
+
+    @Test
+    fun a_group_tells_its_side_and_position_and_unknown_files_have_no_delete() {
+        val group = DifferenceGroup.of(DiffSide.UNKNOWN, listOf(entry("u", DiffSide.UNKNOWN, DiffReason.PHONE_UNKNOWN), entry("v", DiffSide.UNKNOWN)))!!
+        compose.setContent {
+            DifferenceGroupViewer(
+                DifferenceGroupState(group, scope = null), intents = emptyList(), onSelect = {}, onAct = { id, a -> clicks += "$a:$id" },
+                onShowSource = { _, _ -> }, onConfirmQueue = {}, onDismissConfirm = {}, onClose = { clicks += "close" },
+            )
+        }
+
+        compose.onNodeWithTag("diffGroupLabel").assertTextEquals("Alleen deze groep: Onbekend")
+        compose.onNodeWithTag("diffGroupPosition").assertTextEquals("1 van 2")
+        compose.onNodeWithTag("diffAct:QUEUE_NAS_DELETE:u").assertDoesNotExist()
+        compose.onNodeWithTag("diffAct:DELETE_PHONE:u").assertDoesNotExist()
+        compose.onNodeWithTag("viewerDelete:u").assertDoesNotExist()
+        compose.onNodeWithTag("diffAct:KEEP:u").performClick()
+        compose.onNodeWithTag("diffGroupBack").performClick()
+        assertEquals(listOf("${DiffAction.KEEP}:u", "close"), clicks)
+    }
+
+    @Test
+    fun a_file_on_both_offers_the_usual_delete_and_tells_it_may_delete_the_NAS_copy() {
+        val group = DifferenceGroup.of(DiffSide.BOTH, listOf(entry("b", DiffSide.BOTH, reason = null)))!!
+        compose.setContent {
+            DifferenceGroupViewer(
+                DifferenceGroupState(group, scope = "nas-1"), intents = emptyList(), onSelect = {}, onAct = { id, a -> clicks += "$a:$id" },
+                onShowSource = { _, _ -> }, onConfirmQueue = {}, onDismissConfirm = {}, onClose = {},
+            )
+        }
+
+        compose.onNodeWithTag("diffAct:QUEUE_NAS_DELETE:b").assertDoesNotExist()
+        compose.onNodeWithTag("diffDeleteHelp:b").assertIsDisplayed()
+        compose.onNodeWithTag("diffAct:DELETE_PHONE:b").assertTextEquals("Verwijderen").performClick()
+        assertEquals(listOf("${DiffAction.DELETE_PHONE}:b"), clicks)
+    }
+}

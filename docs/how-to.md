@@ -127,6 +127,14 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 
 **Important**: NAS deletions are permanent. Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
 
+### Compare phone and NAS
+1. Open **Status** and tap **Differences between phone and NAS**.
+2. Tap **Refresh** to check the phone and the NAS. A file counts as unknown when the app cannot prove where it is.
+3. Tap a count to filter, then tap a file to page through that group. Tap **Back to overview** to return.
+4. Per file, choose **Keep**, **Restore**, **Back up again**, **Delete** or **Delete NAS file**. **Delete** works as in the gallery, with your delete settings and the usual questions. Unknown files have no delete.
+5. **Delete NAS file** asks for confirmation and adds the request to the queue at the bottom of the overview. Tap **Cancel** there until it is sent. If it shows **Review needed**, check the NAS yourself, then tap **Seen: close**. Closing undoes nothing and does not try again.
+6. A photo that another app removed from the phone before this app backed it up cannot be recovered. Keep automatic phone cleanup in other apps turned off.
+
 ## Restore to phone
 
 ### Restore from NAS
