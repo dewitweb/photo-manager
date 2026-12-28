@@ -99,6 +99,18 @@ interface BackupFileDao {
     suspend fun transition(key: String, from: BackupStatus, to: BackupStatus, remotePath: String): Int
 
     /**
+     * A remove of the NAS file [remotePath] was sent, but its result is not known: no row may prove a backup with it until
+     * a NAS check finds it again ([transition]). The user knows of the delete, so the rows count as already shown; a
+     * [DELETED_IN_APP] or [IMPORT_UNSETTLED] marker, which also keeps a row out of the warning, stays.
+     */
+    @Query(
+        "UPDATE backup_files SET status = CASE status WHEN 'DONE' THEN 'NAS_GONE' ELSE 'BOTH_GONE' END, " +
+            "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error ELSE '$GONE_ACKNOWLEDGED' END " +
+            "WHERE remote_path = :remotePath AND status IN ('DONE', 'PHONE_GONE')",
+    )
+    suspend fun nasCopyUnknown(remotePath: String)
+
+    /**
      * All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. A file the app trashed
      * itself ([DELETED_IN_APP]) is listed only when its NAS copy is missing too (BOTH_GONE), as evidence of that loss; its
      * marker keeps it out of the new-file warning.
@@ -116,6 +128,10 @@ interface BackupFileDao {
     /** Whether a phone file with this content is backed up to the NAS file [remotePath] now, e.g. after it was restored. */
     @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND remote_path = :remotePath AND status = 'DONE')")
     suspend fun hasDoneAt(sha256: String, remotePath: String): Boolean
+
+    /** Whether another file than [key] with this content is backed up, e.g. after the row of a duplicate was resolved. */
+    @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status = 'DONE' AND remote_path IS NOT NULL)")
+    suspend fun hasOtherDone(sha256: String, key: String): Boolean
 
     /** Files missing on the phone that the user was not told about yet. */
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")

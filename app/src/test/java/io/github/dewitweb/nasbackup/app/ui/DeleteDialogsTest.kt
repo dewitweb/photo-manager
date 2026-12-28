@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.delete.BackupUnproven
 import io.github.dewitweb.nasbackup.app.delete.BatchChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.BatchDecision
 import io.github.dewitweb.nasbackup.app.delete.BatchNote
@@ -23,17 +25,26 @@ import io.github.dewitweb.nasbackup.app.delete.BatchReport
 import io.github.dewitweb.nasbackup.app.delete.BatchSkip
 import io.github.dewitweb.nasbackup.app.delete.BatchSummary
 import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
+import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.DeleteResult
 import io.github.dewitweb.nasbackup.app.delete.NasFileReport
 import io.github.dewitweb.nasbackup.app.delete.PhoneFate
 import io.github.dewitweb.nasbackup.app.delete.PhoneItemReport
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteRefused
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteUnknown
+import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
+import io.github.dewitweb.nasbackup.app.delete.TrashedWithoutBackup
 import io.github.dewitweb.nasbackup.app.delete.batchFinishedText
+import io.github.dewitweb.nasbackup.app.delete.finishedMessage
 import io.github.dewitweb.nasbackup.app.delete.NasKeepReason
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopyChoice
+import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -123,5 +134,49 @@ class DeleteDialogsTest {
                 "Er wordt een app-update geïnstalleerd; probeer de rest na de update opnieuw.",
             batchFinishedText(resources, BatchNotice.Finished(plan, report)),
         )
+    }
+
+    @Test
+    fun grouped_result_tells_why_items_without_a_proven_backup_stay_or_must_be_restored() {
+        val plans = (1..5).map { DeletePlan(phone = listOf(PhoneTarget("media:$it", "u$it")), requireBackup = true) }
+        fun text(vararg items: PhoneItemReport) =
+            batchFinishedText(ApplicationProvider.getApplicationContext<Context>().resources, BatchNotice.Finished(BatchPlan(plans), BatchReport(items.toList(), emptyList())))
+        val changed = PhoneItemReport("media:1", PhoneFate.SKIPPED, BatchNote.CHANGED)
+        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up."
+
+        // Trying again at once does not help before the next backup.
+        assertEquals("1 is niet verwijderd en staat nog op de telefoon. 1 $unproven", text(changed))
+        assertEquals(
+            "2 staan in de prullenbak van de telefoon. 2 zijn niet verwijderd en staan nog op de telefoon. 1 $unproven " +
+                "Van 1 wordt de NAS-kopie nu verwijderd. " +
+                "1 staat in de prullenbak zonder bewezen back-up van deze versie; zet het terug uit de prullenbak om het te bewaren. " +
+                "Selecteer ze opnieuw om het nog eens te proberen.",
+            text(
+                changed, PhoneItemReport("media:2", PhoneFate.SKIPPED, BatchNote.NAS_DELETING), PhoneItemReport("media:3", PhoneFate.TRASHED),
+                PhoneItemReport("media:4", PhoneFate.TRASHED, BatchNote.NOT_BACKED_UP),
+            ),
+        )
+    }
+
+    @Test
+    fun single_result_names_a_missing_backup_proof() {
+        val plan = DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")), requireBackup = true)
+        fun message(trashed: Boolean, cause: Throwable) = finishedMessage(DeleteResult(plan, DeleteOutcome.Failed(trashed, cause)))
+        assertEquals(R.string.delete_backup_unproven, message(false, BackupUnproven(BatchNote.CHANGED)))
+        assertEquals(R.string.delete_nas_deleting, message(false, BackupUnproven(BatchNote.NAS_DELETING)))
+        assertEquals(R.string.delete_nas_delete_open, message(false, BackupUnproven(BatchNote.NAS_DELETE_OPEN)))
+        assertEquals(R.string.delete_trash_unknown, message(false, TrashUnknown(null)))
+        assertEquals(R.string.delete_nas_in_use, message(false, NasDeleteRefused(phoneCopyGone = false)))
+        assertEquals(R.string.delete_phone_copies_gone, message(false, NasDeleteRefused(phoneCopyGone = true)))
+        assertEquals(R.string.delete_trashed_without_backup, message(true, TrashedWithoutBackup()))
+    }
+
+    @Test
+    fun a_NAS_delete_without_an_answer_or_a_record_never_says_that_the_photo_is_kept() {
+        fun message(cause: Throwable) = finishedMessage(DeleteResult(DeletePlan(nasPath = "/a.jpg"), DeleteOutcome.Failed(false, cause)))
+        assertEquals(R.string.delete_nas_unknown, message(NasDeleteUnknown(IllegalStateException())))
+        assertEquals(R.string.delete_nas_unrecorded, message(NasCopyUnrecorded(IllegalStateException())))
+        assertEquals(R.string.delete_nas_still_there, message(RemoveResultUnknown(IllegalStateException("refused"))))
+        assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }
 }

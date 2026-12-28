@@ -249,6 +249,26 @@ class NasDeleteRunnerTest {
     }
 
     @Test
+    fun `a remove whose answer is lost on the connection needs review and leaves the rows to the user`() = runBlocking<Unit> {
+        queued()
+        remove = { remote, p ->
+            val lostAnswer = object : RemoteFs by remote {
+                override fun removeFile(path: String) {
+                    remote.removeFile(path)
+                    throw IOException("connection dropped")
+                }
+            }
+            NasDeleter().deleteSoleCopy(lostAnswer, p) {}
+        }
+
+        assertEquals(NasDeleteRun(ended = 1, wait = null), runner().run())
+
+        assertEquals(1, removes)
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intent().let { it.state to it.note })
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
     fun `a remove the NAS never answers is sent once, needs review and gives the locks back in time`() = runBlocking<Unit> {
         queued()
         val never = CountDownLatch(1)

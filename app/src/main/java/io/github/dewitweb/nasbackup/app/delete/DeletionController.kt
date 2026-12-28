@@ -71,11 +71,13 @@ enum class PhoneFate {
 
 /**
  * Why a phone item or a NAS file of a grouped delete did not go as planned. RECORD_FAILED: the item was deleted, but the
- * database could not record it. UNKNOWN: the delete stopped unexpectedly, so what it did is not known.
+ * database could not record it. UNKNOWN: the delete stopped unexpectedly, so what it did is not known. NAS_DELETING: the NAS copy of
+ * the item is being deleted now. NAS_DELETE_OPEN: a queued delete of its NAS copy did not end yet.
  */
 enum class BatchNote {
     LOCKED, NOT_ON_NAS, GONE, CHANGED, SHARED, NOT_BACKED_UP, NOT_CONFIGURED, PHONE_NOT_TRASHED, NAS_CHANGED,
-    REQUEST_FAILED, QUERY_FAILED, UPDATE_PENDING, UNAVAILABLE, FAILED, RECORD_FAILED, UNKNOWN,
+    REQUEST_FAILED, QUERY_FAILED, UPDATE_PENDING, UNAVAILABLE, FAILED, RECORD_FAILED, UNKNOWN, NAS_DELETING,
+    NAS_DELETE_OPEN,
 }
 
 data class PhoneItemReport(val key: String, val fate: PhoneFate, val note: BatchNote? = null)
@@ -99,12 +101,18 @@ data class BatchReport(
 ) {
     fun count(fate: PhoneFate): Int = phone.count { it.fate == fate }
 
-    /** Every phone item that was not skipped is in the trash and every planned NAS file is deleted or queued. */
+    /**
+     * Every phone item that was not skipped is in the trash and every planned NAS file is deleted or queued. An item
+     * skipped because its backup was not proven was announced as deleted, so the user must be told.
+     */
     val complete: Boolean
-        get() = phone.all { it.fate == PhoneFate.SKIPPED || (it.fate == PhoneFate.TRASHED && it.note == null) } &&
+        get() = phone.all { (it.fate == PhoneFate.SKIPPED && it.note !in UNPROVEN) || (it.fate == PhoneFate.TRASHED && it.note == null) } &&
             nas.all { it.deleted || it.queued }
 
     companion object {
+        /** Why a phone item was left out because its backup is not proven to be of the current file. */
+        internal val UNPROVEN = setOf(BatchNote.CHANGED, BatchNote.NOT_BACKED_UP, BatchNote.NAS_DELETING, BatchNote.NAS_DELETE_OPEN)
+
         /** Nothing is known to have run: every item of [plan] is reported with [fate] and [note]. */
         fun none(plan: BatchPlan, fate: PhoneFate, note: BatchNote, cause: Throwable? = null) = BatchReport(
             phone = plan.skipped.map { (key, why) -> PhoneItemReport(key, PhoneFate.SKIPPED, why.note) } +

@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -61,6 +62,18 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
     is DeleteOutcome.Failed -> when {
         // Refused before anything was changed, because an app update is being installed.
         outcome.cause is UpdatePendingException -> R.string.update_pending_blocked
+        outcome.cause is BackupUnproven -> when (outcome.cause.note) {
+            BatchNote.NAS_DELETING -> R.string.delete_nas_deleting
+            BatchNote.NAS_DELETE_OPEN -> R.string.delete_nas_delete_open
+            else -> R.string.delete_backup_unproven
+        }
+        outcome.cause is TrashUnknown -> R.string.delete_trash_unknown
+        outcome.cause is NasDeleteRefused -> if (outcome.cause.phoneCopyGone) R.string.delete_phone_copies_gone else R.string.delete_nas_in_use
+        // Only reported when the NAS still has the file after all.
+        outcome.cause is RemoveResultUnknown -> R.string.delete_nas_still_there
+        outcome.cause is NasDeleteUnknown -> R.string.delete_nas_unknown
+        outcome.cause is NasCopyUnrecorded -> R.string.delete_nas_unrecorded
+        outcome.cause is TrashedWithoutBackup -> R.string.delete_trashed_without_backup
         outcome.phoneTrashed -> R.string.delete_failed_after_phone
         result.plan.nasPath != null -> R.string.delete_failed_nas
         else -> R.string.delete_failed
@@ -203,7 +216,7 @@ fun batchNothingText(resources: Resources, summary: BatchSummary): String =
 
 /**
  * The one notice of a grouped delete that did not fully go as announced: what is in the trash, what is still on the
- * phone, what is not known, which NAS files were deleted, queued or kept, and what the app could not record.
+ * phone and why, what has no proven backup, what is not known, which NAS files were deleted, queued or kept, and what the app could not record.
  */
 fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): String {
     val report = notice.report
@@ -211,12 +224,21 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
     val notDeleted = report.phone.count {
         it.fate == PhoneFate.DECLINED || it.fate == PhoneFate.NOT_RUN || (it.fate == PhoneFate.SKIPPED && it.key !in notice.plan.skipped)
     }
+    val needBackup = notice.plan.plans.filter { it.requireBackup }.flatMapTo(HashSet()) { plan -> plan.phone.map { it.key } }
+    fun kept(vararg notes: BatchNote) = report.phone.count { it.key in needBackup && it.fate == PhoneFate.SKIPPED && it.note in notes }
+    val unproven = kept(BatchNote.CHANGED, BatchNote.NOT_BACKED_UP)
+    val deleteOpen = kept(BatchNote.NAS_DELETE_OPEN)
+    val withoutBackup = report.phone.count { it.key in needBackup && it.fate == PhoneFate.TRASHED && it.note != null }
     val unrecorded = report.phone.count { it.fate == PhoneFate.TRASHED && (it.note == BatchNote.RECORD_FAILED || it.note == BatchNote.UPDATE_PENDING) } +
         report.nas.count { it.deleted && it.note == BatchNote.RECORD_FAILED }
     val updatePending = report.phone.any { it.note == BatchNote.UPDATE_PENDING } || report.nas.any { it.note == BatchNote.UPDATE_PENDING }
     return listOfNotNull(
         q(R.plurals.delete_batch_done_trashed, report.count(PhoneFate.TRASHED)),
         q(R.plurals.delete_batch_done_not_deleted, notDeleted),
+        q(R.plurals.delete_batch_done_unproven, unproven),
+        q(R.plurals.delete_batch_done_nas_deleting, kept(BatchNote.NAS_DELETING)),
+        q(R.plurals.delete_batch_done_nas_delete_open, deleteOpen),
+        q(R.plurals.delete_batch_done_without_backup, withoutBackup),
         q(R.plurals.delete_batch_done_unknown, report.count(PhoneFate.UNCONFIRMED)),
         q(R.plurals.delete_batch_done_nas, report.nas.count { it.deleted }),
         q(R.plurals.delete_batch_done_nas_queued, report.nas.count { it.queued }),
@@ -225,7 +247,7 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
         q(R.plurals.delete_batch_done_unrecorded, unrecorded),
         when {
             updatePending -> resources.getString(R.string.delete_batch_retry_after_update)
-            notDeleted > 0 -> resources.getString(R.string.delete_batch_retry)
+            notDeleted > unproven + deleteOpen -> resources.getString(R.string.delete_batch_retry)
             else -> null
         },
     ).joinToString(" ")

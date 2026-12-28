@@ -67,6 +67,7 @@ fun ViewerHost(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lockedText = stringResource(R.string.gallery_locked)
+    val copiesGoneText = stringResource(R.string.delete_phone_copies_gone)
     var dialog by remember { mutableStateOf<DeleteDialog?>(null) }
     val locked = when (request.lockScope) {
         LockScope.PHONE -> phoneState.lockedKeys
@@ -95,6 +96,7 @@ fun ViewerHost(
     fun decide(target: DeleteTarget) = scope.launch {
         when (val decision = deleter.decide(target)) {
             DeleteDecision.Locked -> snackbar.showSnackbar(lockedText)
+            DeleteDecision.PhoneCopiesGone -> snackbar.showSnackbar(copiesGoneText)
             DeleteDecision.NotOnNas -> dialog = DeleteDialog.NotOnNas
             is DeleteDecision.AskPhoneCopies -> dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone)
             is DeleteDecision.NeedsChoice -> dialog = DeleteDialog.AskPhone((target as DeleteTarget.Phone).target, decision)
@@ -168,7 +170,7 @@ fun ViewerHost(
             question = d.question,
             onChoose = { choice ->
                 dialog = null
-                decide(DeleteTarget.Phone(d.target, choice))
+                decide(DeleteTarget.Phone(d.target, choice, shownOnNas = !d.question.notOnNas))
             },
             onDismiss = { dialog = null },
         )

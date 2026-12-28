@@ -49,6 +49,16 @@
     <string name="delete_failed_nas">De NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
     <string name="delete_failed_after_phone">Van telefoon verwijderd. De foto op de NAS is bewaard.</string>
     <string name="delete_cancelled">Verwijderen geannuleerd.</string>
+    <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Wacht op de back-up en probeer het dan opnieuw.</string>
+    <string name="delete_nas_deleting">Niet verwijderd. De kopie van deze foto op de NAS wordt nu verwijderd. Controleer daarna of de foto nog op de NAS staat.</string>
+    <string name="delete_nas_delete_open">Niet verwijderd. Een eerdere opdracht om de NAS-kopie van deze foto te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
+    <string name="delete_trash_unknown">Het is niet bekend of de foto in de prullenbak van de telefoon staat. Kijk in de prullenbak van Android.</string>
+    <string name="delete_nas_in_use">Niet van de NAS verwijderd. Deze foto wordt nu van de telefoon verwijderd en de NAS-kopie is daarvoor nodig.</string>
+    <string name="delete_phone_copies_gone">Niet van de NAS verwijderd. De foto staat niet meer op de telefoon, dus de NAS-kopie is mogelijk de laatste.</string>
+    <string name="delete_nas_still_there">De foto staat nog op de NAS.</string>
+    <string name="delete_nas_unknown">Het is niet bekend of de foto van de NAS is verwijderd. Tik bij Status op NAS controleren om dit te zien.</string>
+    <string name="delete_nas_unrecorded">Van de NAS verwijderd, maar de app kon dit niet opslaan. Tik bij Status op NAS controleren om dit bij te werken.</string>
+    <string name="delete_trashed_without_backup">De foto staat in de prullenbak van de telefoon, maar de app heeft geen bewijs van een back-up van deze versie. Zet de foto terug uit de prullenbak om hem te bewaren.</string>
     <string name="delete_not_on_nas_title">Nog niet veilig op de NAS</string>
     <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert.</string>
     <string name="delete_ok">OK</string>
@@ -114,6 +124,22 @@
     <plurals name="delete_batch_done_not_deleted">
         <item quantity="one">%1$d is niet verwijderd en staat nog op de telefoon.</item>
         <item quantity="other">%1$d zijn niet verwijderd en staan nog op de telefoon.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unproven">
+        <item quantity="one">%1$d is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up.</item>
+        <item quantity="other">%1$d zijn na de back-up gewijzigd of staan niet meer veilig op de NAS; wacht op de back-up.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_deleting">
+        <item quantity="one">Van %1$d wordt de NAS-kopie nu verwijderd.</item>
+        <item quantity="other">Van %1$d wordt de NAS-kopie nu verwijderd.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_delete_open">
+        <item quantity="one">Van %1$d staat nog een opdracht open om de NAS-kopie te verwijderen; sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</item>
+        <item quantity="other">Van %1$d staan nog opdrachten open om de NAS-kopie te verwijderen; sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_without_backup">
+        <item quantity="one">%1$d staat in de prullenbak zonder bewezen back-up van deze versie; zet het terug uit de prullenbak om het te bewaren.</item>
+        <item quantity="other">%1$d staan in de prullenbak zonder bewezen back-up van deze versie; zet ze terug uit de prullenbak om ze te bewaren.</item>
     </plurals>
     <plurals name="delete_batch_done_unknown">
         <item quantity="one">Van %1$d is niet bekend of het in de prullenbak staat; kijk in de prullenbak van Android.</item>

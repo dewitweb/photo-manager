@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.FULL_SYNCHRONOUS_SQL
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
@@ -262,6 +263,38 @@ class NasDeleteQueueTest {
         assertFalse(q.closeReview(a, ReviewDecision.KEEP_NAS))
         assertTrue(q.closeReview(a, ReviewDecision.ACKNOWLEDGE))
         assertEquals(IntentState.CLOSED, state(q, a).state)
+    }
+
+    @Test
+    fun `closing a sent request takes the proof of a backup from the rows of its NAS file only`() = runTest {
+        val q = queue()
+        val lost = waiting(q, "/p/a.jpg", "media:1")
+        val unrecorded = waiting(q, "/p/b.jpg", "media:2")
+        waiting(q, "/p/c.jpg", "media:3")
+        val owner = identity.owner("run")
+        listOf(lost, unrecorded).forEach {
+            assertTrue(q.claim(it, owner))
+            assertEquals(SendPermit.Sent, q.markSent(it, owner))
+        }
+        // Not ended yet: nothing to close, nothing changes.
+        assertFalse(q.closeReview(lost, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertTrue(q.sentFailed(lost, owner))
+        assertTrue(q.completeAcked(unrecorded, owner) { false } is AckOutcome.Unrecorded)
+        // Taken back from the trash and seen by a scan.
+        db.files().upsert(listOf(row("media:2", "/p/b.jpg").copy(status = BackupStatus.DONE)))
+
+        assertTrue(q.closeReview(lost, ReviewDecision.ACKNOWLEDGE))
+        assertTrue(q.closeReview(unrecorded, ReviewDecision.ACKNOWLEDGE))
+
+        suspend fun state(key: String) = db.files().get(key)!!.let { it.status to it.lastError }
+        assertEquals(BackupStatus.BOTH_GONE to DELETED_IN_APP, state("media:1"))
+        assertEquals(BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, state("media:2"))
+        assertEquals(BackupStatus.PHONE_GONE to DELETED_IN_APP, state("media:3"))
+        // Closed once: a later backup of the file keeps its proof.
+        db.files().upsert(listOf(row("media:2", "/p/b.jpg").copy(status = BackupStatus.DONE)))
+        assertFalse(q.closeReview(unrecorded, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
     }
 
     @Test

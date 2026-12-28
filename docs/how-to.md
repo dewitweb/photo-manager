@@ -112,7 +112,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 3. **Swipe right**: locks a photo (see [Lock or unlock media](#lock-or-unlock-media) for how to unlock).
 4. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
-   - **Delete only if on NAS**: deletes from phone only if already safely on NAS; otherwise shows "not yet safely on NAS".
+   - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue).
    - **Delete from both**: removes from phone (to Android trash) and removes from NAS (permanent) once the NAS can be reached.
    - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
@@ -145,7 +145,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 2. Tap **Refresh** to make the first comparison. After restart the last saved comparison is shown, even when the NAS is offline, with its original check times. It is marked as saved and may be out of date, even for the same NAS. Changed and new files may be unknown. A comparison saved while the NAS setting changes belongs only to its original NAS.
 3. Tap a count to filter, then tap a file to page through that group. Tap **Back to overview** to return. A restore attempt pauses any unsent NAS delete for that file, even if the restore does not start or fails. The queue shows the pause.
 4. If refresh fails, the saved comparison stays and an error is shown. A changed NAS or a read or save error is also reported. Refresh and reopen a saved group before taking action. Per file, choose **Keep**, **Restore**, **Back up again**, **Delete** or **Delete NAS file**. **Delete** works as in the gallery, with your delete settings and the usual questions. Unknown files have no delete.
-5. **Delete NAS file** asks for confirmation and adds the request to the queue at the bottom of the overview. Tap **Cancel** there until it is sent. If it shows **Review needed**, check the NAS yourself, then tap **Seen: close**. Closing undoes nothing and does not try again.
+5. **Delete NAS file** asks for confirmation and adds the request to the queue at the bottom of the overview. Tap **Cancel** there until it is sent. If it shows **Review needed**, check the NAS yourself, then tap **Seen: close**. Closing undoes nothing and does not try again. The app then treats the NAS copy as missing until a NAS check finds it.
 6. A photo that another app removed from the phone before this app backed it up cannot be recovered. Keep automatic phone cleanup in other apps turned off.
 
 ## Restore to phone

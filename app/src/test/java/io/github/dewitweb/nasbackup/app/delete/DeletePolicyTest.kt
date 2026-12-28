@@ -16,6 +16,7 @@ class DeletePolicyTest {
     private val path = "/photo/Camera/2026/12/a.jpg"
     private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path)
     private val phoneOnly = DeletePlan(phone = listOf(target))
+    private val phoneWithBackup = phoneOnly.copy(requireBackup = true)
 
     private val settingsByState = mapOf(
         BackupTargetState.NONE to NasSettings(),
@@ -100,7 +101,7 @@ class DeletePolicyTest {
 
     @Test
     fun `phone if on NAS only deletes files safely on the NAS`() {
-        assertEquals(DeleteDecision.Delete(phoneOnly), DeletePolicy.phone(done, PhoneDeleteMode.PHONE_IF_ON_NAS))
+        assertEquals(DeleteDecision.Delete(phoneWithBackup), DeletePolicy.phone(done, PhoneDeleteMode.PHONE_IF_ON_NAS))
         listOf(null, BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED).forEach { status ->
             assertEquals(DeleteDecision.NotOnNas, DeletePolicy.phone(done.copy(status = status), PhoneDeleteMode.PHONE_IF_ON_NAS))
         }
@@ -147,11 +148,11 @@ class DeletePolicyTest {
             DeletePolicy.nas(facts, PhoneCopyChoice.DELETE_FROM_PHONE),
         )
         assertEquals(
-            DeleteDecision.Delete(DeletePlan(nasPath = path, afterNas = AfterNasDelete.EXCLUDE)),
+            DeleteDecision.Delete(DeletePlan(nasPath = path, afterNas = AfterNasDelete.EXCLUDE, keptOnPhone = setOf("media:1", "media:2"))),
             DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_EXCLUDED),
         )
         assertEquals(
-            DeleteDecision.Delete(DeletePlan(nasPath = path, afterNas = AfterNasDelete.BACK_UP_AGAIN)),
+            DeleteDecision.Delete(DeletePlan(nasPath = path, afterNas = AfterNasDelete.BACK_UP_AGAIN, keptOnPhone = setOf("media:1", "media:2"))),
             DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_BACK_UP_AGAIN),
         )
         val lockedCopy = facts.copy(phoneCopies = listOf(PhoneCopy(target, locked = true)))
@@ -200,7 +201,7 @@ class DeletePolicyTest {
     fun `a grouped delete in phone-if-on-NAS mode never deletes a NAS file, even one only the group uses`() {
         val items = listOf(batchItem(1), batchItem(2, remote = null), batchItem(3, "/photo/b.jpg", refs = setOf(3, 4)), batchItem(4, "/photo/b.jpg", refs = setOf(3, 4)))
         val plan = (DeletePolicy.phones(items, PhoneDeleteMode.PHONE_IF_ON_NAS) as BatchDecision.Delete).plan
-        assertEquals(listOf(phoneOnly(1), phoneOnly(3), phoneOnly(4)), plan.plans)
+        assertEquals(listOf(phoneOnly(1), phoneOnly(3), phoneOnly(4)).map { it.copy(requireBackup = true) }, plan.plans)
         assertEquals(mapOf("media:2" to BatchSkip.NOT_ON_NAS), plan.skipped)
     }
 
@@ -215,5 +216,31 @@ class DeletePolicyTest {
         )
         val answered = DeletePolicy.phones(items, PhoneDeleteMode.ASK, PhoneChoice.PHONE_ONLY) as BatchDecision.Delete
         assertEquals(listOf(phoneOnly(2), phoneOnly(3), phoneOnly(4)), answered.plan.plans)
+    }
+
+    @Test
+    fun `phone only after a question that showed the file on the NAS needs its backup`() {
+        val pending = done.copy(status = BackupStatus.PENDING, remotePath = null)
+        fun answer(facts: PhoneFacts, choice: PhoneChoice, shown: Boolean) = DeletePolicy.phone(facts, PhoneDeleteMode.ASK, choice, shownOnNas = shown)
+
+        assertEquals(DeleteDecision.Delete(phoneWithBackup), answer(done, PhoneChoice.PHONE_ONLY, shown = true))
+        assertEquals(DeleteDecision.NotOnNas, answer(pending, PhoneChoice.PHONE_ONLY, shown = true))
+        // Shown as not on the NAS: the user accepted that, also when it is backed up by now.
+        assertEquals(DeleteDecision.Delete(phoneOnly), answer(pending, PhoneChoice.PHONE_ONLY, shown = false))
+        assertEquals(DeleteDecision.Delete(phoneOnly), answer(done, PhoneChoice.PHONE_ONLY, shown = false))
+        assertEquals(DeleteDecision.Delete(phoneOnly.copy(nasPath = path)), answer(done, PhoneChoice.PHONE_AND_NAS, shown = true))
+    }
+
+    @Test
+    fun `a grouped question tells per item what it showed on the NAS, and phone only follows that`() {
+        val items = listOf(batchItem(1, locked = true, remote = null), batchItem(2, remote = null), batchItem(3), batchItem(4))
+        val question = DeletePolicy.phones(items, PhoneDeleteMode.ASK) as BatchDecision.NeedsChoice
+        // The locked item was shown as left out, not as missing on the NAS.
+        assertEquals(setOf("media:1", "media:3", "media:4"), question.shownOnNas)
+
+        val now = listOf(batchItem(1, remote = null), batchItem(2, remote = null), batchItem(3), batchItem(4, remote = null))
+        val plan = (DeletePolicy.phones(now, PhoneDeleteMode.ASK, PhoneChoice.PHONE_ONLY, question.shownOnNas) as BatchDecision.Delete).plan
+        assertEquals(listOf(phoneOnly(2), phoneOnly(3).copy(requireBackup = true)), plan.plans)
+        assertEquals(mapOf("media:1" to BatchSkip.NOT_ON_NAS, "media:4" to BatchSkip.NOT_ON_NAS), plan.skipped)
     }
 }

@@ -451,8 +451,9 @@ class AppContainer(private val context: Context) {
     val deleteExecutor: DeleteExecutor by lazy {
         DeleteExecutor(
             database,
-            deleteOnNas = { path -> nasSessions.use { NasDeleter().delete(it, path) } },
-            existsOnNas = { path -> nasSessions.use { it.stat(path) != null } },
+            // Own connections: the shared one sends a request again after a reconnect, and may have to be waited for.
+            deleteOnNas = { path -> nasSessions.useOwn { NasDeleter().delete(it, path) } },
+            existsOnNas = { path -> nasSessions.useOwn { it.stat(path) != null } },
             trashPhone = phoneTrash::trash,
             settings = { settings.current() },
             mediaScanLock = mediaScanLock,
@@ -1465,9 +1466,9 @@ class AppContainer(private val context: Context) {
         setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
-        decideDelete = { targets, choice ->
+        decideDelete = { targets, choice, shownOnNas ->
             try {
-                deleteExecutor.decide(targets, choice)
+                deleteExecutor.decide(targets, choice, shownOnNas)
             } catch (e: Exception) {
                 if (e !is CancellationException) Log.w(PhoneTrash.TAG, "Cannot decide the grouped delete", e)
                 throw e

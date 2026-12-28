@@ -67,7 +67,10 @@ sealed interface EnqueueResult {
     data class Refused(val byKey: Map<String, IntentNote>) : EnqueueResult
 }
 
-/** KEEP_NAS ends a request that never sent a remove; ACKNOWLEDGE closes one whose remove may have gone out. Neither retries. */
+/**
+ * KEEP_NAS ends a request that never sent a remove; ACKNOWLEDGE closes one whose remove may have gone out, and its NAS
+ * file proves no backup any more until a NAS check finds it. Neither retries.
+ */
 enum class ReviewDecision { KEEP_NAS, ACKNOWLEDGE }
 
 /**
@@ -418,7 +421,13 @@ class NasDeleteQueue(
         val install = install()
         return when (decision) {
             ReviewDecision.KEEP_NAS -> dao.keep(id, install, clock()) == 1
-            ReviewDecision.ACKNOWLEDGE -> dao.close(id, install, clock()) == 1
+            // One transaction: a phone delete sees the open request or the rows without their proof, never neither.
+            ReviewDecision.ACKNOWLEDGE -> db.withTransaction {
+                val path = dao.get(id, install)?.nasPath
+                val closed = path != null && dao.close(id, install, clock()) == 1
+                if (closed) db.files().nasCopyUnknown(path)
+                closed
+            }
         }
     }
 
@@ -503,6 +512,9 @@ class NasDeleteQueue(
         val now = clock()
         return db.withTransaction { ids.distinct().filter { dao.move(it, install, IntentState.ARMED, IntentState.CANCELLED, note, now) == 1 } }
     }
+
+    /** Whether a request on [path] did not end yet, so its NAS file may still be deleted. */
+    suspend fun openOn(path: String): Boolean = dao.activeOn(install(), path)
 
     /** The phone URIs an ARMED request of trash request [requestId] waits for; empty when none waits for it. */
     suspend fun armedUris(requestId: String): List<String> = dao.armedMembers(install(), requestId).map { it.uri }.distinct()

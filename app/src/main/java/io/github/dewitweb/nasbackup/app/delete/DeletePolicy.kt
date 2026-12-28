@@ -41,6 +41,16 @@ data class DeletePlan(
      */
     val approval: NasApproval? = null,
     val original: OriginalApproval? = null,
+    /**
+     * The user was promised that the [phone] files are safe on the NAS: each is only deleted while its backup row is of
+     * the file as it is on the phone now.
+     */
+    val requireBackup: Boolean = false,
+    /**
+     * Backup keys of the phone copies the user chose to keep while [nasPath] is deleted: when one is gone by then, the NAS
+     * file may be the last good copy and stays.
+     */
+    val keptOnPhone: Set<String> = emptySet(),
 ) {
     /** Phone keys and NAS path hidden from the gallery while the deletion can be undone. */
     val ids: Set<String> get() = phone.mapTo(LinkedHashSet()) { it.key } + listOfNotNull(nasPath)
@@ -67,6 +77,9 @@ sealed interface DeleteDecision {
     data object NotOnNas : DeleteDecision
     data class AskPhoneCopies(val canDeleteFromPhone: Boolean) : DeleteDecision
 
+    /** The user chose to keep the phone copies, but no backed-up copy is on the phone any more. */
+    data object PhoneCopiesGone : DeleteDecision
+
     /** Ask whether to delete from the phone only or also from the NAS; [nasKeep] tells why the NAS copy would stay. */
     data class NeedsChoice(val notOnNas: Boolean, val nasKeep: NasKeepReason?) : DeleteDecision
     data class Delete(val plan: DeletePlan) : DeleteDecision
@@ -80,7 +93,9 @@ data class PhoneFacts(
     val remotePath: String?,
     val nasLocked: Boolean = false,
     val nasSharedWithOthers: Boolean = false,
-)
+) {
+    val onNas: Boolean get() = status == BackupStatus.DONE && remotePath != null
+}
 
 /** A phone file whose backup is the NAS file; only MediaStore files can go to the Android trash. */
 data class PhoneCopy(val target: PhoneTarget, val locked: Boolean, val inMediaStore: Boolean = true)
@@ -121,8 +136,15 @@ data class BatchPlan(val plans: List<DeletePlan>, val skipped: Map<String, Batch
 }
 
 sealed interface BatchDecision {
-    /** Ask once for the whole group; the counts tell what each answer would do. */
-    data class NeedsChoice(val ifPhoneOnly: BatchSummary, val ifPhoneAndNas: BatchSummary) : BatchDecision
+    /**
+     * Ask once for the whole group; the counts tell what each answer would do. [shownOnNas]: the keys of every item the
+     * question does not show as missing on the NAS; "phone only" needs their backup ([DeletePlan.requireBackup]).
+     */
+    data class NeedsChoice(
+        val ifPhoneOnly: BatchSummary,
+        val ifPhoneAndNas: BatchSummary,
+        val shownOnNas: Set<String> = emptySet(),
+    ) : BatchDecision
     data class Delete(val plan: BatchPlan) : BatchDecision
 }
 
@@ -143,11 +165,15 @@ fun effectiveDeleteMode(settings: NasSettings): PhoneDeleteMode =
 
 /** Decides what a delete swipe may do. Pure: the facts are loaded by the caller. */
 object DeletePolicy {
-    /** A [choice] (asked in [PhoneDeleteMode.ASK]) overrides the [mode]. */
-    fun phone(facts: PhoneFacts, mode: PhoneDeleteMode, choice: PhoneChoice? = null): DeleteDecision {
+    /**
+     * A [choice] (asked in [PhoneDeleteMode.ASK]) overrides the [mode]. [shownOnNas]: that question told the user the file
+     * is on the NAS, so "phone only" keeps a file that is not (any more).
+     */
+    fun phone(facts: PhoneFacts, mode: PhoneDeleteMode, choice: PhoneChoice? = null, shownOnNas: Boolean = false): DeleteDecision {
         if (facts.locked) return DeleteDecision.Locked
-        val onNas = facts.status == BackupStatus.DONE && facts.remotePath != null
+        val onNas = facts.onNas
         val phoneOnly = DeletePlan(phone = listOf(facts.target))
+        val phoneIfOnNas = if (onNas) DeleteDecision.Delete(phoneOnly.copy(requireBackup = true)) else DeleteDecision.NotOnNas
         val nasKeep = when {
             !onNas -> NasKeepReason.NOT_BACKED_UP
             facts.nasLocked -> NasKeepReason.LOCKED
@@ -156,11 +182,11 @@ object DeletePolicy {
         }
         val phoneAndNas = nasKeep?.let { phoneOnly.copy(nasKept = it) } ?: phoneOnly.copy(nasPath = facts.remotePath)
         return when (choice) {
-            PhoneChoice.PHONE_ONLY -> DeleteDecision.Delete(phoneOnly)
+            PhoneChoice.PHONE_ONLY -> if (shownOnNas) phoneIfOnNas else DeleteDecision.Delete(phoneOnly)
             PhoneChoice.PHONE_AND_NAS -> DeleteDecision.Delete(phoneAndNas)
             null -> when (mode) {
                 PhoneDeleteMode.PHONE_ONLY -> DeleteDecision.Delete(phoneOnly)
-                PhoneDeleteMode.PHONE_IF_ON_NAS -> if (onNas) DeleteDecision.Delete(phoneOnly) else DeleteDecision.NotOnNas
+                PhoneDeleteMode.PHONE_IF_ON_NAS -> phoneIfOnNas
                 PhoneDeleteMode.PHONE_AND_NAS -> DeleteDecision.Delete(phoneAndNas)
                 PhoneDeleteMode.ASK -> DeleteDecision.NeedsChoice(notOnNas = !onNas, nasKeep = nasKeep)
             }
@@ -176,40 +202,50 @@ object DeletePolicy {
     /** The NAS-tab delete after the user answered [DeleteDecision.AskPhoneCopies]. */
     fun nas(facts: NasFacts, choice: PhoneCopyChoice): DeleteDecision {
         if (facts.locked) return DeleteDecision.Locked
+        if (choice != PhoneCopyChoice.DELETE_FROM_PHONE && facts.phoneCopies.isEmpty()) return DeleteDecision.PhoneCopiesGone
         val plan = DeletePlan(nasPath = facts.path)
+        val keepPhone = plan.copy(keptOnPhone = facts.phoneCopies.mapTo(HashSet()) { it.target.key })
         return when (choice) {
             PhoneCopyChoice.DELETE_FROM_PHONE ->
                 if (canDeleteFromPhone(facts)) DeleteDecision.Delete(plan.copy(phone = facts.phoneCopies.map { it.target })) else DeleteDecision.Locked
-            PhoneCopyChoice.KEEP_EXCLUDED -> DeleteDecision.Delete(plan.copy(afterNas = AfterNasDelete.EXCLUDE))
-            PhoneCopyChoice.KEEP_BACK_UP_AGAIN -> DeleteDecision.Delete(plan.copy(afterNas = AfterNasDelete.BACK_UP_AGAIN))
+            PhoneCopyChoice.KEEP_EXCLUDED -> DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.EXCLUDE))
+            PhoneCopyChoice.KEEP_BACK_UP_AGAIN -> DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.BACK_UP_AGAIN))
         }
     }
 
     /**
      * A grouped Phone-tab delete: [phone] decides each item. A NAS file that other rows also use is deleted only when all
      * those rows are in this group and each of them alone would delete it; otherwise it is kept, as for one swipe.
+     * [shownOnNas] comes from the answered [BatchDecision.NeedsChoice].
      */
-    fun phones(items: List<BatchPhoneFacts>, mode: PhoneDeleteMode, choice: PhoneChoice? = null): BatchDecision {
+    fun phones(
+        items: List<BatchPhoneFacts>,
+        mode: PhoneDeleteMode,
+        choice: PhoneChoice? = null,
+        shownOnNas: Set<String> = emptySet(),
+    ): BatchDecision {
         val unique = items.distinctBy { it.facts.target.key }
         if (choice == null && unique.any { phone(it.facts, mode) is DeleteDecision.NeedsChoice }) {
             return BatchDecision.NeedsChoice(
                 ifPhoneOnly = group(unique, mode, PhoneChoice.PHONE_ONLY).summary,
                 ifPhoneAndNas = group(unique, mode, PhoneChoice.PHONE_AND_NAS).summary,
+                // A locked item is shown as left out, never as missing on the NAS.
+                shownOnNas = unique.filter { it.facts.locked || it.facts.onNas }.mapTo(HashSet()) { it.facts.target.key },
             )
         }
-        return BatchDecision.Delete(group(unique, mode, choice))
+        return BatchDecision.Delete(group(unique, mode, choice, shownOnNas))
     }
 
-    private fun group(items: List<BatchPhoneFacts>, mode: PhoneDeleteMode, choice: PhoneChoice?): BatchPlan {
+    private fun group(items: List<BatchPhoneFacts>, mode: PhoneDeleteMode, choice: PhoneChoice?, shownOnNas: Set<String> = emptySet()): BatchPlan {
         val skipped = LinkedHashMap<String, BatchSkip>()
         val single = ArrayList<Pair<BatchPhoneFacts, DeletePlan>>()
         for (item in items) {
             val key = item.facts.target.key
-            when (val decision = phone(item.facts, mode, choice)) {
+            when (val decision = phone(item.facts, mode, choice, shownOnNas = key in shownOnNas)) {
                 DeleteDecision.Locked -> skipped[key] = BatchSkip.LOCKED
                 DeleteDecision.NotOnNas -> skipped[key] = BatchSkip.NOT_ON_NAS
                 is DeleteDecision.Delete -> single += item to decision.plan
-                is DeleteDecision.NeedsChoice, is DeleteDecision.AskPhoneCopies -> error("Asked once for the whole group: $decision")
+                is DeleteDecision.NeedsChoice, is DeleteDecision.AskPhoneCopies, DeleteDecision.PhoneCopiesGone -> error("Asked once for the whole group: $decision")
             }
         }
         val shared = single.filter { it.second.nasKept == NasKeepReason.SHARED }.groupBy { it.first.facts.remotePath }

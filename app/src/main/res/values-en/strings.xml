@@ -49,6 +49,16 @@
     <string name="delete_failed_nas">The NAS is not reachable. The photo on the NAS is preserved.</string>
     <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
+    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. Wait for the backup, then try again.</string>
+    <string name="delete_nas_deleting">Not deleted. The copy of this photo on the NAS is being deleted now. Check afterwards whether the photo is still on the NAS.</string>
+    <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
+    <string name="delete_trash_unknown">It is not known whether the photo is in the phone\'s trash. Check Android\'s trash.</string>
+    <string name="delete_nas_in_use">Not deleted from the NAS. This photo is being deleted from the phone now and that needs the NAS copy.</string>
+    <string name="delete_phone_copies_gone">Not deleted from the NAS. The photo is no longer on the phone, so the NAS copy may be the last one.</string>
+    <string name="delete_nas_still_there">The photo is still on the NAS.</string>
+    <string name="delete_nas_unknown">It is not known whether the photo was deleted from the NAS. Tap Verify NAS under Status to see the answer.</string>
+    <string name="delete_nas_unrecorded">Deleted from the NAS, but the app could not record this. Tap Verify NAS under Status to update it.</string>
+    <string name="delete_trashed_without_backup">The photo is in the phone\'s trash, but the app has no proof of a backup of this version. Restore it from the trash to keep it.</string>
     <string name="delete_not_on_nas_title">Not yet safely on NAS</string>
     <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
     <string name="delete_ok">OK</string>
@@ -114,6 +124,22 @@
     <plurals name="delete_batch_done_not_deleted">
         <item quantity="one">%1$d was not deleted and is still on the phone.</item>
         <item quantity="other">%1$d were not deleted and are still on the phone.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unproven">
+        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup.</item>
+        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_deleting">
+        <item quantity="one">The NAS copy of %1$d is being deleted now.</item>
+        <item quantity="other">The NAS copies of %1$d are being deleted now.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_delete_open">
+        <item quantity="one">A request to delete the NAS copy of %1$d is still open; close or cancel it first under Status, Differences between phone and NAS.</item>
+        <item quantity="other">Requests to delete the NAS copies of %1$d are still open; close or cancel them first under Status, Differences between phone and NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_without_backup">
+        <item quantity="one">%1$d is in the trash without a proven backup of this version; restore it from the trash to keep it.</item>
+        <item quantity="other">%1$d are in the trash without a proven backup of this version; restore them from the trash to keep them.</item>
     </plurals>
     <plurals name="delete_batch_done_unknown">
         <item quantity="one">For %1$d it is not known whether it is in the trash; check Android\'s trash.</item>

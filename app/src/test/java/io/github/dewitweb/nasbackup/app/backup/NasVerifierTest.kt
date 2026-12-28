@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -97,6 +98,24 @@ class NasVerifierTest {
 
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `a NAS check settles rows whose NAS delete had an unknown result`() = runTest {
+        for (name in listOf("back", "gone")) {
+            backedUp("media:$name-1", "/photo/$name.jpg")
+            backedUp("media:$name-2", "/photo/$name.jpg", BackupStatus.PHONE_GONE)
+            db.files().nasCopyUnknown("/photo/$name.jpg")
+        }
+        nas.put("/photo/back.jpg", byteArrayOf(1))
+        suspend fun row(key: String) = db.files().get("media:$key")!!.let { it.status to it.lastError }
+
+        assertEquals(VerifyResult.Checked(checked = 4, missing = 2), verifier(StandardTestDispatcher(testScheduler)).verify(settings))
+
+        assertEquals(BackupStatus.DONE to null, row("back-1"))
+        assertEquals(BackupStatus.PHONE_GONE to null, row("back-2"))
+        assertEquals(BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, row("gone-1"))
+        assertEquals(BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, row("gone-2"))
     }
 
     @Test

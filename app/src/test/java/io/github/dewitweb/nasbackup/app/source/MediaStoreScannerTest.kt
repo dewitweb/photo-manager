@@ -10,9 +10,13 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -125,6 +129,29 @@ class MediaStoreScannerTest {
         assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(onCard), setOf("media:1"), mounted))
         assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(file(3, "external_primary")), emptySet(), mounted))
         assertEquals(false, MediaStoreScanner.onUnseenStorage(listOf(onCard.copy(key = "imported:1", uri = "")), emptySet(), mounted))
+    }
+
+    @Test
+    fun `after a scan the backup row has the URI of the gallery item, also when the storage volume was recorded otherwise`() = runTest {
+        // A delete that needs the backup compares these two: another URI would block every delete.
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            provider.rows = listOf(row(7, "a.jpg", 1, 1, null, null), row(8, "b.jpg", 1, 1, null, null))
+            // Recorded before volumes were stored.
+            val old = BackupFileEntity(
+                "media:7", "media", "content://media/external/file/7", "a.jpg", "a.jpg", 1, 1_000, 1_000,
+                status = BackupStatus.DONE, sha256 = "sha", remotePath = "/photo/a.jpg",
+            )
+            db.files().upsert(listOf(old))
+            db.files().applyScan(MediaStoreScanner.SOURCE, MediaStoreScanner(resolver).scan(includeVideos = true))
+
+            val gallery = MediaStoreScanner(resolver).scan(includeVideos = true)
+            assertEquals(listOf("media:7", "media:8"), gallery.map { it.key })
+            gallery.forEach { item -> assertEquals(item.uri, db.files().get(item.key)!!.uri) }
+            assertEquals(BackupStatus.DONE, db.files().get("media:7")!!.status)
+        } finally {
+            db.close()
+        }
     }
 
     @Test
