@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.settings
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
@@ -63,6 +64,19 @@ class SettingsRepositoryTest {
     @Test
     fun `defaults when nothing is stored`() = scope.runTest {
         assertEquals(NasSettings(), repo().current())
+    }
+
+    @Test
+    fun `screen capture choice defaults to blocked on upgrade and survives saves and restores`() = scope.runTest {
+        store.edit { it[stringPreferencesKey("username")] = "existing" }
+        assertTrue(repo().blockScreenCapture.first())
+        repo().setBlockScreenCapture(false)
+        repo().save(settings)
+        val saved = ConfigRestore.snapshotOf(settings, AppLanguage.EN, false)
+        repo().applyConfig(saved, ConfigGroup.entries.toSet(), repo().versioned.first().generation)
+        assertFalse(repo().blockScreenCapture.first())
+        repo().setBlockScreenCapture(true)
+        assertTrue(repo().blockScreenCapture.first())
     }
 
     @Test

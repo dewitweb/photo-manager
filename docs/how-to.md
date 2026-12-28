@@ -203,11 +203,18 @@ A question mark means the app cannot prove whether the phone has the file, for e
 7. If the settings screen shows that settings were saved or restored meanwhile, tap **Load saved settings**.
 8. If a message says the language or the backup schedule could not be updated, tap **Try again**.
 
+## Privacy and security
+
+1. Open **Settings > Privacy and security**.
+2. **Block screen capture** is on by default for new and existing installations. It blocks normal screenshots, screen recordings and casting across the app. **Share photo** still works.
+3. Turn the switch off to make your own screenshots or recordings. Turn it on again to block capture. Changes take effect immediately and persist after restart.
+4. This protects the display, not the original files from other apps with photo access, root or an external camera. The choice stays on this phone; settings backups do not include or restore it.
+
 ## Language and consent
 
 ### Change language
 1. Open **Settings** (the main settings screen with tabs at the bottom).
-2. On the Settings main menu, below **NAS connection**, **Backup** and **Synchronization**, see **Language** heading followed by radio button choices: **Nederlands** or **English**.
+2. On the Settings main menu, see the **Language** heading followed by radio button choices: **Nederlands** or **English**.
 3. Tap to choose. The app switches immediately; preference is saved.
 
 ### Accept risk consent

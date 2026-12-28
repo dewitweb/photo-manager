@@ -381,6 +381,10 @@
     <string name="settings_connection">NAS connection</string>
     <string name="settings_backup">Backup</string>
     <string name="settings_sync">Synchronization</string>
+    <string name="settings_privacy">Privacy and security</string>
+    <string name="settings_block_screen_capture">Block screen capture</string>
+    <string name="settings_block_screen_capture_help">Blocks screenshots, screen recordings and casting of this app, including your own captures. Share photo still works. This does not protect the files from other apps with access, root or an external camera.</string>
+    <string name="settings_screen_capture_save_failed">Could not save the screen capture choice. Try again.</string>
     <string name="settings_not_set">Not yet set</string>
     <string name="settings_needs_attention">Still needs to be filled in</string>
     <string name="settings_summary_per_app">folder per app</string>

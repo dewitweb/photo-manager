@@ -132,6 +132,13 @@ class SettingsRepository(
     /** The user's choice to check once a day for a new app version; see [io.github.dewitweb.nasbackup.app.update.UpdatePrefs]. */
     suspend fun dailyUpdateCheck(): Boolean = store.data.first()[UPDATE_AUTO_CHECK] ?: true
 
+    /** This phone's screen capture choice is not part of portable settings. */
+    val blockScreenCapture: Flow<Boolean> = store.data.map { it[BLOCK_SCREEN_CAPTURE] ?: true }
+
+    suspend fun setBlockScreenCapture(block: Boolean) {
+        store.edit { it[BLOCK_SCREEN_CAPTURE] = block }
+    }
+
     /** A restored language not stored yet in the language file ([LanguageStore]); null when none. */
     suspend fun pendingLanguage(): AppLanguage? = store.data.first()[PENDING_LANGUAGE]?.let { tag -> AppLanguage.entries.firstOrNull { it.tag == tag } }
 
@@ -298,6 +305,7 @@ class SettingsRepository(
         val PENDING_LANGUAGE = stringPreferencesKey("pending_language")
         val PENDING_GRANT_RELEASES = stringSetPreferencesKey("pending_grant_releases")
         val GENERATION = longPreferencesKey("settings_generation")
+        val BLOCK_SCREEN_CAPTURE = booleanPreferencesKey("block_screen_capture")
 
         /** Owned by [io.github.dewitweb.nasbackup.app.update.UpdatePrefs] in the same store; written here only by [applyConfig]. */
         val UPDATE_AUTO_CHECK = UpdatePrefs.AUTO_CHECK

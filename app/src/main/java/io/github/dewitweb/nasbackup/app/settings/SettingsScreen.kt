@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 
-enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY, UPDATES }
+enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY, UPDATES, PRIVACY }
 
 private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
 
@@ -94,6 +95,8 @@ fun SettingsScreen(
     onMapFolder: (String) -> Unit = {},
     onDropPendingFolder: (String) -> Unit = {},
     onReload: () -> Unit = {},
+    blockScreenCapture: Boolean? = null,
+    onBlockScreenCaptureChange: (Boolean) -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
@@ -117,9 +120,21 @@ fun SettingsScreen(
             SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup, onMapFolder, onDropPendingFolder)
             SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
             SettingsPage.UPDATES -> updates()
+            SettingsPage.PRIVACY -> {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_block_screen_capture), Modifier.weight(1f))
+                    Switch(
+                        checked = blockScreenCapture ?: true,
+                        onCheckedChange = onBlockScreenCaptureChange,
+                        enabled = blockScreenCapture != null,
+                        modifier = Modifier.testTag("blockScreenCapture"),
+                    )
+                }
+                Text(stringResource(R.string.settings_block_screen_capture_help), style = MaterialTheme.typography.bodySmall)
+            }
             SettingsPage.MAIN -> Unit
         }
-        if (page == SettingsPage.UPDATES) {
+        if (page == SettingsPage.UPDATES || page == SettingsPage.PRIVACY) {
             Spacer(Modifier.padding(24.dp))
             return@Column
         }
@@ -169,6 +184,7 @@ private fun SettingsPage.title() = when (this) {
     SettingsPage.BACKUP -> R.string.settings_backup
     SettingsPage.GALLERY -> R.string.settings_sync
     SettingsPage.UPDATES -> R.string.settings_updates
+    SettingsPage.PRIVACY -> R.string.settings_privacy
     SettingsPage.MAIN -> R.string.tab_settings
 }
 
@@ -203,6 +219,7 @@ private fun MainMenu(
             hasProblem = false, onOpen = onOpen,
         )
         MenuEntry(SettingsPage.UPDATES, Icons.Default.SystemUpdate, summary = updatesSummary, hasProblem = false, onOpen = onOpen)
+        MenuEntry(SettingsPage.PRIVACY, Icons.Default.Security, summary = stringResource(R.string.settings_block_screen_capture), hasProblem = false, onOpen = onOpen)
         LanguageChoice(language, onLanguageChange)
     }
 }

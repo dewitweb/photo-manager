@@ -381,6 +381,10 @@
     <string name="settings_connection">Verbinding met de NAS</string>
     <string name="settings_backup">Back-up</string>
     <string name="settings_sync">Synchronisatie</string>
+    <string name="settings_privacy">Privacy en beveiliging</string>
+    <string name="settings_block_screen_capture">Schermopname blokkeren</string>
+    <string name="settings_block_screen_capture_help">Blokkeert schermafbeeldingen, schermopnamen en casten van deze app, ook je eigen opnamen. Foto delen blijft werken. Dit beschermt de bestanden niet tegen andere apps met toegang, root of een externe camera.</string>
+    <string name="settings_screen_capture_save_failed">De keuze voor schermopname kon niet worden opgeslagen. Probeer het opnieuw.</string>
     <string name="settings_not_set">Nog niet ingesteld</string>
     <string name="settings_needs_attention">Moet nog ingevuld worden</string>
     <string name="settings_summary_per_app">map per app</string>

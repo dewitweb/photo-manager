@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -218,5 +220,24 @@ class SettingsScreenTest {
     fun main_menu_shows_the_ask_mode() {
         show(SettingsUiState(loaded = true, form = complete.copy(phoneSwipeDelete = PhoneDeleteMode.ASK)), page = SettingsPage.MAIN)
         compose.onNodeWithText("Altijd vragen").assertIsDisplayed()
+    }
+
+    @Test
+    fun privacy_page_opens_and_switch_calls_its_immediate_callback() {
+        var block by mutableStateOf<Boolean?>(true)
+        compose.setContent {
+            SettingsScreen(
+                state = SettingsUiState(loaded = true),
+                onEdit = {}, onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {},
+                onConfirmHostKey = {}, onDismissTestResult = {},
+                blockScreenCapture = block,
+                onBlockScreenCaptureChange = { block = it },
+            )
+        }
+        compose.onNodeWithTag("menu:PRIVACY").performScrollTo().performClick()
+        compose.onNodeWithText("Privacy en beveiliging").assertIsDisplayed()
+        compose.onNodeWithTag("blockScreenCapture").assertIsOn().performClick().assertIsOff()
+        assertEquals(false, block)
+        compose.onNodeWithTag("save").assertDoesNotExist()
     }
 }

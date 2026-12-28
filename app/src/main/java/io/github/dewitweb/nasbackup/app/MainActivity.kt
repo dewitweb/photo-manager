@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.provider.DocumentsContract
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -102,12 +103,15 @@ import io.github.dewitweb.nasbackup.app.update.UpdateSettings
 import androidx.core.net.toUri
 import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as NasBackupApp).container
+    private val blockScreenCapture = MutableStateFlow<Boolean?>(null)
 
     /** Every screen, the risk warning included, uses the app language chosen in the settings (Dutch by default). */
     override fun attachBaseContext(newBase: Context) {
@@ -127,7 +131,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    container.settings.blockScreenCapture.collect { block ->
+                        if (block) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        blockScreenCapture.value = block
+                    }
+                } catch (e: IOException) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    blockScreenCapture.value = null
+                    Log.w(FOLDER_TAG, "Cannot read the screen capture choice", e)
+                }
+            }
+        }
         if (savedInstanceState == null) handleIntent(intent)
         // Queued NAS deletes of a process that died go on (after the risk warning was accepted).
         container.resumeNasDeletes()
@@ -159,6 +179,12 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         container.phoneTrash.onActivityDestroyed(finishing = isFinishing && !isChangingConfigurations)
         super.onDestroy()
+    }
+
+    override fun onStop() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        blockScreenCapture.value = null
+        super.onStop()
     }
 
     override fun onResume() {
@@ -279,9 +305,11 @@ class MainActivity : ComponentActivity() {
                 dbVm.checkOffer()
             })
         }
+        val blockScreenCapture by this@MainActivity.blockScreenCapture.collectAsStateWithLifecycle()
         val dbState by dbVm.state.collectAsStateWithLifecycle()
         val languageFailedText = stringResource(R.string.settings_language_replay_failed)
         val scheduleFailedText = stringResource(R.string.settings_schedule_refresh_failed)
+        val screenCaptureFailedText = stringResource(R.string.settings_screen_capture_save_failed)
         val tryAgainText = stringResource(R.string.settings_try_again)
         // Restored backup rules (Wi-Fi, charging) also apply to the planned backup; its next run time is kept.
         val refreshSchedule: () -> Unit = {
@@ -516,6 +544,17 @@ class MainActivity : ComponentActivity() {
                         onMapFolder = { name -> mappingFolder = name; folderPicker.launch(null) },
                         onDropPendingFolder = settingsVm::dropPendingFolder,
                         onReload = settingsVm::reload,
+                        blockScreenCapture = blockScreenCapture,
+                        onBlockScreenCaptureChange = { block ->
+                            scope.launch {
+                                try {
+                                    container.settings.setBlockScreenCapture(block)
+                                } catch (e: IOException) {
+                                    Log.w(FOLDER_TAG, "Cannot save the screen capture choice", e)
+                                    snackbar.showSnackbar(screenCaptureFailedText)
+                                }
+                            }
+                        },
                         updates = {
                             updateStored?.let { stored ->
                                 UpdateSettings(

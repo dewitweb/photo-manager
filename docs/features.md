@@ -111,6 +111,10 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 - **Risk consent**: the app displays a warning on first launch and again if the warning version changes (not on every app update); must accept to proceed. No connection to NAS or background work until accepted (see [Important scope note](#important-scope-note)).
 - **No tracking**: no analytics, crash reporting, or cloud services. The only contact with a third party is the daily update check with GitHub (see App updates); you can turn it off.
 
+### Privacy and security
+- **Block screen capture**: **Settings > Privacy and security > Block screen capture** protects the whole app from normal screenshots, screen recordings and casting. It is on by default for new and existing installations. The switch takes effect immediately and stays set after restart. Turn it off to make your own captures; **Share photo** still works when it is on.
+- **Limits**: this protects the display, not the original files from other apps with photo access, root or an external camera. The choice stays on this phone and is not included in settings backups or changed by restoring them.
+
 ### App updates (without an app store)
 - **Status**: the code is available, but no release has been published yet, so there is nothing to install yet.
 - **Daily check**: after you accept the risk warning, the app asks GitHub (`api.github.com`) once a day for the newest release of this project. GitHub sees your IP address. On by default; turn it off in **Settings → App updates**.
