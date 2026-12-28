@@ -604,6 +604,7 @@ class MainActivity : ComponentActivity() {
                 deletions = container.deletions,
                 deleter = container.deleteExecutor,
                 phoneTrash = container.phoneTrash,
+                findRecycleBin = { container.recycleBins.find(it) },
                 manageMediaDeclined = manageMediaDeclined,
                 onSetManageMediaDeclined = { container.settings.setManageMediaDeclined(it) },
                 snackbar = snackbar,

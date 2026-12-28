@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 import android.os.Build
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import kotlinx.coroutines.launch
 
 /** What the deletion dialogs in the viewer are waiting for. */
@@ -46,6 +48,14 @@ private sealed interface DeleteDialog {
     data class Original(val target: DeleteTarget, val path: String) : DeleteDialog
 }
 
+/** What [find] says about the recycle bin for [path]; [RecycleBin.UNKNOWN] until it answered. Each [dialog] asks once. */
+@Composable
+private fun recycleBinFor(dialog: DeleteDialog, path: String, find: suspend (String) -> RecycleBin): RecycleBin {
+    var bin by remember(dialog) { mutableStateOf(RecycleBin.UNKNOWN) }
+    LaunchedEffect(dialog) { bin = find(path) }
+    return bin
+}
+
 /** Full-screen viewer for a phone or NAS item, wired to the locks and deletions of the tab it was opened from. */
 @Composable
 fun ViewerHost(
@@ -57,6 +67,7 @@ fun ViewerHost(
     deletions: DeletionController,
     deleter: DeleteExecutor,
     phoneTrash: PhoneTrash,
+    findRecycleBin: suspend (path: String) -> RecycleBin,
     manageMediaDeclined: Boolean,
     onSetManageMediaDeclined: suspend (Boolean) -> Unit,
     snackbar: SnackbarHostState,
@@ -182,6 +193,7 @@ fun ViewerHost(
         is DeleteDialog.PhoneCopies -> PhoneCopiesDialog(
             d.path,
             canDeleteFromPhone = d.canDeleteFromPhone,
+            bin = recycleBinFor(d, d.path, findRecycleBin),
             onChoose = { choice -> confirm(d, DeleteTarget.Nas(d.path, choice)) },
             onDismiss = { dialog = null },
         )
@@ -204,7 +216,17 @@ fun ViewerHost(
             },
             onDismiss = { dialog = null },
         )
-        is DeleteDialog.ConfirmNas -> ConfirmNasDialog(d.target.path, onConfirm = { confirm(d, d.target) }, onDismiss = { dialog = null })
-        is DeleteDialog.Original -> OriginalDialog(d.path, onConfirm = { confirm(d, d.target, original = d.path) }, onDismiss = { dialog = null })
+        is DeleteDialog.ConfirmNas -> ConfirmNasDialog(
+            d.target.path,
+            bin = recycleBinFor(d, d.target.path, findRecycleBin),
+            onConfirm = { confirm(d, d.target) },
+            onDismiss = { dialog = null },
+        )
+        is DeleteDialog.Original -> OriginalDialog(
+            d.path,
+            bin = recycleBinFor(d, d.path, findRecycleBin),
+            onConfirm = { confirm(d, d.target, original = d.path) },
+            onDismiss = { dialog = null },
+        )
     }
 }

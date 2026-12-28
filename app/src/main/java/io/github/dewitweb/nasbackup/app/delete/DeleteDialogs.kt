@@ -5,8 +5,11 @@ package io.github.dewitweb.nasbackup.app.delete
 
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -16,13 +19,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -109,16 +118,39 @@ fun NasFileName(path: String) {
     }
 }
 
-/** A question with a list of options and a cancel button; dismissing the dialog also cancels. [nasPath]: the file it is about. */
+/** What the recycle bin on the NAS means for a delete. It always takes the space of its longest text, so a new [bin] moves nothing. */
 @Composable
-fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, onDismiss: () -> Unit, nasPath: String? = null) {
+fun RecycleBinText(bin: RecycleBin) {
+    Box {
+        RecycleBin.entries.filter { it != bin }.forEach { Text(stringResource(it.message()), Modifier.alpha(0f).clearAndSetSemantics {}) }
+        Text(stringResource(bin.message()), Modifier.testTag("recycleBinText").semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+private fun RecycleBin.message() = when (this) {
+    RecycleBin.FOUND -> R.string.delete_recycle_bin_found
+    RecycleBin.NOT_FOUND -> R.string.delete_recycle_bin_not_found
+    RecycleBin.UNKNOWN -> R.string.delete_recycle_bin_unknown
+}
+
+/** A question with a list of options and a cancel button; dismissing the dialog also cancels. [nasPath]: the file it is about, [bin]: its recycle bin. */
+@Composable
+fun ChoiceDialog(
+    title: String,
+    message: String,
+    choices: List<DialogChoice>,
+    onDismiss: () -> Unit,
+    nasPath: String? = null,
+    bin: RecycleBin? = null,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 nasPath?.let { NasFileName(it) }
                 Text(message)
+                bin?.let { RecycleBinText(it) }
                 choices.forEach { choice ->
                     TextButton(onClick = choice.onClick, enabled = choice.enabled, modifier = Modifier.fillMaxWidth().testTag(choice.tag)) {
                         Column(Modifier.fillMaxWidth()) {
@@ -136,7 +168,13 @@ fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, on
 
 /** NAS-tab delete of a file that is still on the phone: what happens to the phone copy. */
 @Composable
-fun PhoneCopiesDialog(path: String, canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
+fun PhoneCopiesDialog(
+    path: String,
+    canDeleteFromPhone: Boolean,
+    bin: RecycleBin,
+    onChoose: (PhoneCopyChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
     ChoiceDialog(
         title = stringResource(R.string.delete_phone_copies_title),
         message = stringResource(R.string.delete_phone_copies),
@@ -149,19 +187,21 @@ fun PhoneCopiesDialog(path: String, canDeleteFromPhone: Boolean, onChoose: (Phon
         ),
         onDismiss = onDismiss,
         nasPath = path,
+        bin = bin,
     )
 }
 
 /** NAS-tab delete of a file without a known phone copy; only [onConfirm] deletes. */
 @Composable
-fun ConfirmNasDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun ConfirmNasDialog(path: String, bin: RecycleBin, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.delete_confirm_nas_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NasFileName(path)
                 Text(stringResource(R.string.delete_confirm_nas))
+                RecycleBinText(bin)
             }
         },
         confirmButton = {
@@ -175,14 +215,15 @@ fun ConfirmNasDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit)
 
 /** The confirmation of a delete of the protected original at [path]. */
 @Composable
-fun OriginalDialog(path: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun OriginalDialog(path: String, bin: RecycleBin, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.nas_original_delete_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NasFileName(path)
                 Text(stringResource(R.string.nas_original_delete_message))
+                RecycleBinText(bin)
             }
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.nas_original_delete_confirm)) } },

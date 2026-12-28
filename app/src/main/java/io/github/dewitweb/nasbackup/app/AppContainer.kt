@@ -59,6 +59,7 @@ import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NasPin
 import io.github.dewitweb.nasbackup.app.delete.nasBaseFolderThere
 import io.github.dewitweb.nasbackup.app.delete.OriginalReader
+import io.github.dewitweb.nasbackup.app.delete.RecycleBinLookup
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteQueue
@@ -448,6 +449,9 @@ class AppContainer(private val context: Context) {
     val nasImages: NasImageStore by lazy {
         NasImageStore(nasSessions, ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024))
     }
+
+    /** Tells the NAS delete dialogs whether a recycle bin folder is there. */
+    val recycleBins: RecycleBinLookup by lazy { RecycleBinLookup(nasSessions, appScope) }
 
     val phoneTrash: PhoneTrash by lazy { PhoneTrash(context) }
 

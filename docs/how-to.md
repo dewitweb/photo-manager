@@ -67,7 +67,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
-   - **Deleted from both phone and NAS**: reported for awareness (cannot be restored).
+   - **Deleted from both phone and NAS**: reported for awareness (the app cannot restore them; a deleted NAS file can still be in the [NAS recycle bin](#use-the-nas-recycle-bin)).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
 3. To check files one by one, tap **View on NAS** or **View on phone**. Swipe up and down through only that group. For the shown file, tap **Restore**, **Back up again**, **Delete NAS copy** or **Delete from phone**. A delete asks first, because the remaining copy can be the last one. If a backup again fails, use **Status > Retry failed files**. Tap **Back to notification** (or Back) to return.
 4. Tap **OK** to close.
@@ -78,7 +78,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. Open the **NAS** tab.
 2. Tap folders to browse year/month structure.
 3. Tap a photo or video to open it in the full-screen viewer.
-4. In the full-screen viewer, swipe up/down to browse other items. Swipe left deletes (can be permanent); swipe right locks.
+4. In the full-screen viewer, swipe up/down to browse other items. Swipe left deletes, after a question (the delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin)); swipe right locks.
 
 ### Index existing NAS photos
 1. In the **NAS** tab menu, choose **Index existing NAS photos**, or long-press a folder and choose **Index this folder**. The folder must be the configured photo backup root or a folder inside it.
@@ -113,10 +113,10 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 4. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
    - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue).
-   - **Delete from both**: removes from phone (to Android trash) and removes from NAS (permanent) once the NAS can be reached.
+   - **Delete from both**: removes from phone (to Android trash) and removes from NAS once the NAS can be reached. The NAS delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
    - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
-6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). The NAS file waits in a queue on this phone and is deleted when the NAS can be reached, also after the app restarted. Right before that the app checks it again (same NAS, same content, no other backup record refers to it, not locked); if anything changed, it is kept. Android decides the exact time: the app tries after a backup or NAS check, when you open it, and while the NAS cannot be reached again after 15 minutes, then less often (at most every 6 hours); with **Wi-Fi only** it waits for Wi-Fi. When you start a restore of the photo before that, the NAS deletion is paused; a completed restore cancels it. If the restore fails, the NAS file stays kept until you choose. A NAS deletion already sent cannot be stopped. NAS deletions are permanent.
+6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). The NAS file waits in a queue on this phone and is deleted when the NAS can be reached, also after the app restarted. Right before that the app checks it again (same NAS, same content, no other backup record refers to it, not locked); if anything changed, it is kept. Android decides the exact time: the app tries after a backup or NAS check, when you open it, and while the NAS cannot be reached again after 15 minutes, then less often (at most every 6 hours); with **Wi-Fi only** it waits for Wi-Fi. When you start a restore of the photo before that, the NAS deletion is paused; a completed restore cancels it. If the restore fails, the NAS file stays kept until you choose. A NAS deletion already sent cannot be stopped. It can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
 
 ### Delete a selection from phone (Phone tab)
 1. In the **Phone** tab, long-press a photo, tap **Select**, then tap other photos/videos to add them.
@@ -131,14 +131,36 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. Open the **NAS** tab and tap a photo or video to view it full-screen.
 2. **Swipe left** to delete it from the NAS (or tap the red delete button at the bottom).
 3. If the item is locked, the app shows "Locked" and prevents deletion. To unlock, go back to the gallery and long-press the item, then choose unlock from the menu.
-4. The app always asks before it deletes. If it knows no copy on the phone, tap **Delete from NAS** to confirm or **Cancel** to keep the file. A protected original has its own confirmation. If there is a copy on the phone, the app asks what to do with it; every choice deletes the NAS file:
+4. The app always asks before it deletes. If it knows no copy on the phone, tap **Delete from NAS** to confirm or **Cancel** to keep the file. A protected original has its own confirmation. The question also tells whether the app found a recycle bin folder on the NAS; you do not have to wait for this. If there is a copy on the phone, the app asks what to do with it; every choice deletes the NAS file:
    - **Also delete from phone**: remove from phone.
    - **Keep on phone, don't back up anymore**: keep on phone but exclude from future backups.
    - **Keep on phone, back up again next time**: keep on phone and allow re-backing-up later.
 5. If the phone copy is locked or is a non-MediaStore file (not managed by Photos app), the **Also delete from phone** option is greyed out. You can still delete the NAS copy by choosing either "Keep on phone…" option.
-6. After you confirm or choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the deletion is permanent. With **Also delete from phone**, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
+6. After you confirm or choose the phone action, a **Undo** button appears (available for about 5 seconds) to cancel the NAS deletion. After that window, the app cannot undo the deletion. With **Also delete from phone**, the NAS file is deleted when the NAS can be reached, after Android confirmed the phone copy is in its trash.
 
-**Important**: NAS deletions are permanent. Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
+**Important**: a NAS deletion is permanent when the NAS recycle bin is off. See [Use the NAS recycle bin](#use-the-nas-recycle-bin). Phone deletions go to Android's trash (recoverable for 30 days). See [features.md: Important scope note](features.md#important-scope-note).
+
+### Use the NAS recycle bin
+On a Synology NAS, DSM can keep deleted files in a recycle bin. We tested one case: a backup folder in the DSM home folder, with the recycle bin of the shared folder `homes` on. A file deleted over SFTP then goes to `home/#recycle`.
+
+The rest of this section is general DSM behaviour that we did not test: other shared folders, the DSM menu steps, the schedule, and that a delete is permanent when the recycle bin is off. Try it with a test file first.
+
+**Turn it on** (as a DSM administrator, before you delete):
+1. In DSM, open **Control Panel** > **Shared Folder**.
+2. Select the shared folder that contains your backup folder. For a backup folder in your DSM home folder this is `homes`.
+3. Click **Edit** and turn on **Enable Recycle Bin**. Save the change.
+
+**Find a deleted file**:
+1. Open **File Station** in DSM.
+2. Open the folder `#recycle`:
+   - Backup folder in your DSM home folder: `home/#recycle`.
+   - Backup folder in another shared folder: `#recycle` directly in that shared folder, for example `photo/#recycle`.
+3. Move or copy the file back to its folder.
+
+**Know the limits**:
+- DSM can empty the recycle bin on a schedule. Look in **Control Panel** > **Task Scheduler**. After that the files are gone.
+- When you delete, the app only looks whether the folder `#recycle` is there. The folder can stay after the recycle bin was turned off, so a found folder is no guarantee. If access to the recycle bin is only for administrators, the app may not see it.
+- The app does not show, move, restore or empty files in `#recycle`.
 
 ### Compare phone and NAS
 1. Open **Status** and tap **Differences between phone and NAS**.

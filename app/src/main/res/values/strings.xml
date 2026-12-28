@@ -40,7 +40,7 @@
     <string name="delete_undo">Ongedaan maken</string>
     <string name="delete_scheduled_phone">Van telefoon verwijderd</string>
     <string name="delete_scheduled_phone_and_nas">Van telefoon verwijderd. Het bestand op de NAS wordt verwijderd zodra de NAS bereikbaar is.</string>
-    <string name="delete_scheduled_nas">Definitief van NAS verwijderd</string>
+    <string name="delete_scheduled_nas">Van NAS verwijderd</string>
     <string name="delete_kept_not_backed_up">Van telefoon verwijderd. De NAS is niet aangepast: de foto stond nog niet veilig op de NAS.</string>
     <string name="delete_kept_locked">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want die is vergrendeld.</string>
     <string name="delete_kept_shared">Van telefoon verwijderd. De kopie op de NAS blijft bewaard, want andere back-upgegevens in de app verwijzen naar dit NAS-bestand.</string>
@@ -71,7 +71,10 @@
     <string name="delete_phone_copies_exclude">Op telefoon houden, niet meer back-uppen</string>
     <string name="delete_phone_copies_back_up">Op telefoon houden, volgende keer weer back-uppen</string>
     <string name="delete_confirm_nas_title">Van de NAS verwijderen?</string>
-    <string name="delete_confirm_nas">Dit bestand wordt van de NAS verwijderd. De app kent geen kopie van dit bestand op de telefoon.</string>
+    <string name="delete_confirm_nas">Dit NAS-bestand wordt verwijderd. De app kent geen kopie van dit bestand op de telefoon.</string>
+    <string name="delete_recycle_bin_found">Op de NAS is een prullenbakmap gevonden. Als de prullenbak uit staat, wordt het NAS-bestand definitief verwijderd.</string>
+    <string name="delete_recycle_bin_not_found">Op de NAS is geen prullenbak gevonden. Het NAS-bestand wordt mogelijk definitief verwijderd.</string>
+    <string name="delete_recycle_bin_unknown">Het NAS-bestand wordt mogelijk definitief verwijderd.</string>
     <string name="delete_confirm_nas_confirm">Van NAS verwijderen</string>
     <string name="delete_ask_title">Foto verwijderen</string>
     <string name="delete_ask">Waar wil je deze foto verwijderen?</string>
@@ -215,7 +218,7 @@
     <string name="missing_phone">Verwijderd van de telefoon, nog op de NAS:</string>
     <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
     <string name="missing_nas">Verwijderd van de NAS, nog op de telefoon:</string>
-    <string name="missing_both">Verwijderd van de telefoon én de NAS (niet te herstellen):</string>
+    <string name="missing_both">Verwijderd van de telefoon én de NAS (de app kan ze niet herstellen):</string>
     <plurals name="missing_more">
         <item quantity="one">en nog 1 bestand</item>
         <item quantity="other">en nog %1$d bestanden</item>
@@ -233,7 +236,7 @@
     <string name="missing_group_delete_nas">NAS-kopie verwijderen</string>
     <string name="missing_group_delete_phone">Van telefoon verwijderen</string>
     <string name="missing_group_confirm_title">Laatste kopie verwijderen?</string>
-    <string name="missing_group_confirm_nas">Dit bestand is al van de telefoon verwijderd. De NAS-kopie is mogelijk de laatste kopie. Na verwijderen is het bestand niet meer terug te zetten.</string>
+    <string name="missing_group_confirm_nas">Dit bestand is al van de telefoon verwijderd. De NAS-kopie is mogelijk de laatste kopie. Na verwijderen kan de app het bestand niet meer terugzetten. Het NAS-bestand wordt mogelijk definitief verwijderd.</string>
     <string name="missing_group_confirm_phone">De NAS-kopie van dit bestand is al verwijderd. Het bestand op de telefoon is mogelijk de laatste kopie. Het gaat naar de prullenbak van de telefoon.</string>
     <string name="missing_group_preview_checking">NAS-kopie controleren...</string>
     <string name="missing_mark_restore">Terugzetten staat in de wachtrij. Het bestand blijft in deze groep tot het terug is.</string>
@@ -290,7 +293,7 @@
     <string name="diff_untracked">Niet in de back-uplijst van de app. Alleen bekijken.</string>
     <string name="diff_check_indexed_phone">Controleer inhoud op telefoon</string>
     <string name="diff_index_match_viewonly">Inhoud komt overeen. Alleen bekijken.</string>
-    <string name="nas_original_batch_message">De selectie bevat beschermde, bestaande NAS-bestanden. Verwijderen is blijvend. Bevestig dat je ook deze NAS-bestanden wilt verwijderen.</string>
+    <string name="nas_original_batch_message">De selectie bevat beschermde, bestaande NAS-bestanden. Ze worden mogelijk definitief verwijderd. Bevestig dat je ook deze NAS-bestanden wilt verwijderen.</string>
     <string name="diff_intentional">Waarvan met deze app van de telefoon verwijderd: %1$d</string>
     <string name="diff_queue_title">Wachtrij NAS-verwijderingen</string>
     <string name="diff_queue_empty">Er staat niets in de wachtrij.</string>
@@ -354,7 +357,7 @@
     <string name="diff_mark_back_up">Back-up staat in de wachtrij.</string>
     <string name="diff_mark_delete_phone">Doorgegeven aan het gewone verwijderen. Vernieuw om het resultaat te zien.</string>
     <string name="diff_queue_confirm_title">NAS-bestand verwijderen?</string>
-    <string name="diff_queue_confirm">Het NAS-bestand zoals je het nu ziet gaat in de wachtrij en wordt definitief verwijderd zodra de NAS bereikbaar is. Dit is mogelijk de laatste kopie. Tot het verzenden kun je annuleren, daarna niet meer.</string>
+    <string name="diff_queue_confirm">Het NAS-bestand zoals je het nu ziet gaat in de wachtrij en wordt verwijderd zodra de NAS bereikbaar is. Het wordt mogelijk definitief verwijderd. Dit is mogelijk de laatste kopie. Tot het verzenden kun je annuleren, daarna niet meer.</string>
     <string name="status_verify_unreachable">De NAS is niet bereikbaar. Probeer het later opnieuw.</string>
     <string name="status_verify_needs_user">Kan niet inloggen op de NAS: controleer het wachtwoord of de host key in de instellingen.</string>
     <string name="status_failed_files">Mislukte bestanden</string>

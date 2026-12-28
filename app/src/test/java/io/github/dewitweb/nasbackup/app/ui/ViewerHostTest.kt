@@ -51,13 +51,17 @@ import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
+import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +71,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -112,6 +117,19 @@ class ViewerHostTest {
     private var readable = true
     private val snackbar = SnackbarHostState()
 
+    /** The answers of the recycle bin lookups per path, and the lookups asked for. A lookup does not stop when it is cancelled. */
+    private val bins = ConcurrentHashMap<String, CompletableDeferred<RecycleBin>>()
+    private val binLookups = CopyOnWriteArrayList<String>()
+
+    private fun binOf(path: String) = bins.getOrPut(path) { CompletableDeferred() }
+
+    private suspend fun findBin(path: String): RecycleBin {
+        binLookups += path
+        return withContext(NonCancellable) { binOf(path).await() }
+    }
+
+    private fun assertBinText(text: Int) = compose.onNodeWithTag("recycleBinText").assertTextEquals(compose.activity.getString(text))
+
     private fun phoneCopy(status: BackupStatus) = runBlocking {
         db.files().upsert(
             listOf(BackupFileEntity("media:1", "media", uri, "a.jpg", "a.jpg", 1, 1, 1, status = status, sha256 = "sha", remotePath = path)),
@@ -132,7 +150,7 @@ class ViewerHostTest {
         compose.setContent {
             ViewerHost(
                 ViewerRequest(items, 0, lockScope), phone, nas, NasImageStore(session, ThumbnailCache(tmp.root)), openNasVideo = { error("No video") },
-                deletions, deleter, PhoneTrash(context), manageMediaDeclined, onSetManageMediaDeclined = {}, snackbar,
+                deletions, deleter, PhoneTrash(context), ::findBin, manageMediaDeclined, onSetManageMediaDeclined = {}, snackbar,
                 ShareController({ Intent() }, { _, _ -> Intent() }, scope), onClose = {},
             )
         }
@@ -338,6 +356,59 @@ class ViewerHostTest {
         assertEquals(compose.activity.getString(R.string.nas_original_changed), snackbar.currentSnackbarData!!.visuals.message)
         assertNoDialog()
         assertNothingScheduled()
+    }
+
+    @Test
+    fun each_NAS_delete_dialog_shows_the_recycle_bin_result_when_it_comes() {
+        protect()
+        phoneCopy(BackupStatus.DONE)
+        showViewer(path, LockScope.NAS)
+        awaitTag("choiceExclude")
+        assertBinText(R.string.delete_recycle_bin_unknown)
+        binOf(path).complete(RecycleBin.FOUND)
+        awaitText(R.string.delete_recycle_bin_found)
+        compose.onNodeWithTag("choiceExclude").performClick()
+        awaitText(R.string.nas_original_delete_title)
+        awaitText(R.string.delete_recycle_bin_found)
+        assertEquals(listOf(path, path), binLookups)
+    }
+
+    @Test
+    fun the_NAS_confirmation_shows_that_no_recycle_bin_was_found() {
+        showViewer(path, LockScope.NAS)
+        awaitTag("confirmNasDelete")
+        assertBinText(R.string.delete_recycle_bin_unknown)
+        binOf(path).complete(RecycleBin.NOT_FOUND)
+        awaitText(R.string.delete_recycle_bin_not_found)
+        assertEquals(listOf(path), binLookups)
+    }
+
+    @Test
+    fun a_recycle_bin_lookup_that_hangs_does_not_delay_a_confirmed_delete() {
+        showViewer(path, LockScope.NAS)
+        awaitTag("confirmNasDelete")
+        compose.waitUntil(5_000) { binLookups.isNotEmpty() }
+        compose.onNodeWithTag("confirmNasDelete").performClick()
+        assertEquals(path, assertScheduledOnce().nasPath)
+        assertFalse(binOf(path).isCompleted)
+    }
+
+    @Test
+    fun a_late_recycle_bin_result_for_another_file_is_ignored() {
+        showViewer(path, LockScope.NAS)
+        awaitTag("confirmNasDelete")
+        compose.waitUntil(5_000) { binLookups.isNotEmpty() }
+        compose.onNodeWithTag("confirmNasCancel").performClick()
+        assertNoDialog()
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("viewerDelete:$other").performClick()
+        awaitTag("confirmNasDelete")
+        compose.waitUntil(5_000) { other in binLookups }
+        binOf(path).complete(RecycleBin.FOUND)
+        compose.waitForIdle()
+        assertBinText(R.string.delete_recycle_bin_unknown)
+        binOf(other).complete(RecycleBin.NOT_FOUND)
+        awaitText(R.string.delete_recycle_bin_not_found)
     }
 
     @Test
