@@ -1526,9 +1526,7 @@ class AppContainer(private val context: Context) {
             backedUpUris = { path -> database.files().urisFor(path).filter { it.startsWith("content://") } },
             index = RoomUploadIndex(database.contentIndex()),
             knownCapturedAt = database.contentIndex()::knownCapturedAt,
-            recordBackedUp = { entity ->
-                database.files().recordRestored(entity).forEach { old -> database.locks().move(LockScope.PHONE, old, entity.key) }
-            },
+            recordBackedUp = database.files()::recordRestored,
             mediaScanLock = mediaScanLock,
             warn = { Log.w(RESTORE_TAG, it) },
         )

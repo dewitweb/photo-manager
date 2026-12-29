@@ -300,7 +300,7 @@ class BackupDatabaseTest {
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
 
         val restored = dao.get("media:1")!!.copy(key = "media:50", uri = "content://media/external_primary/file/50", status = BackupStatus.DONE, lastError = null)
-        assertEquals(listOf("media:1"), dao.recordRestored(restored))
+        dao.recordRestored(restored)
         assertNull(dao.get("media:1"))
         assertEquals(BackupStatus.DONE, dao.get("media:50")!!.status)
 
@@ -624,5 +624,215 @@ class BackupDatabaseTest {
         assertTrue(resolved("/new/a.jpg", "/old/b.jpg", "/new/c.jpg"))
         assertTrue(resolved("/old/a.jpg", "/old/b.jpg"))
         assertTrue(resolved("/old/a.jpg", "/new/b.jpg"))
+    }
+
+    private suspend fun lockPhone(vararg keys: String) = keys.forEach { db.locks().lock(LockEntity(LockScope.PHONE, it)) }
+
+    private suspend fun phoneLocks() = db.locks().locked(LockScope.PHONE).first().sorted()
+
+    /** A row with content "same", backed up to [path] unless its status says otherwise. */
+    private fun same(id: Int, status: BackupStatus = BackupStatus.DONE, path: String = "/p/$id.jpg", lastError: String? = null) =
+        scannedRow(id).copy(status = status, sha256 = "same", remotePath = path, lastError = lastError)
+
+    @Test
+    fun `regression - a restored photo takes over the lock in the transaction that records it, or nothing changes`() = runTest {
+        val gone = same(1, BackupStatus.PHONE_GONE)
+        dao.upsert(listOf(gone))
+        lockPhone("media:1")
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        val failed = runCatching { dao.recordRestored(same(50, path = "/p/1.jpg")) }.exceptionOrNull()
+
+        assertTrue("$failed", failed is SQLException)
+        assertEquals(listOf(gone), dao.bySource("media"))
+        assertEquals(listOf("media:1"), phoneLocks())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        dao.recordRestored(same(50, path = "/p/1.jpg"))
+        assertEquals(listOf("media:50"), dao.bySource("media").map { it.key })
+        assertEquals(listOf("media:50"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - the locks of missing photos go to the identical photo that is backed up`() = runTest {
+        val gone = listOf(same(1, BackupStatus.PHONE_GONE), same(2, BackupStatus.BOTH_GONE), same(3))
+        dao.upsert(gone + scannedRow(9))
+        lockPhone("media:1", "media:2", "media:3")
+
+        dao.markDone("media:9", "same", "/p/9.jpg", at = 9)
+
+        assertEquals(listOf("media:3", "media:9"), dao.bySource("media").map { it.key }.sorted())
+        // The lock of the identical photo that is still on the phone stays.
+        assertEquals(listOf("media:3", "media:9"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - the lock of a missing photo goes to the identical photo that is copied to another NAS folder`() = runTest {
+        dao.upsert(listOf(same(1, BackupStatus.PHONE_GONE, "/new/1.jpg"), same(9, path = "/old/9.jpg")))
+        lockPhone("media:1")
+
+        dao.markCopied("media:9", "/old/9.jpg", "same", "/new/9.jpg", at = 9)
+
+        assertNull(dao.get("media:1"))
+        assertEquals(listOf("media:9"), phoneLocks())
+    }
+
+    @Test
+    fun `a missing photo that is not resolved keeps its lock`() = runTest {
+        dao.upsert(listOf(same(1, BackupStatus.PHONE_GONE), same(9, BackupStatus.EXCLUDED)))
+        lockPhone("media:1")
+
+        dao.markDone("media:9", "same", "/p/9.jpg", at = 9)
+
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+        assertEquals(listOf("media:1"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - the lock of a photo that disappears goes to one identical photo that is still on the phone`() = runTest {
+        dao.upsert(listOf(same(1), same(3), same(2)))
+        lockPhone("media:1")
+
+        dao.applyScan("media", listOf(scanned(2), scanned(3))) { true }
+
+        assertNull(dao.get("media:1"))
+        assertEquals(listOf("media:2"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - the lock goes to the identical photo whose backup in the folder set now resolved the missing one`() = runTest {
+        dao.upsert(listOf(same(1, path = "/new/1.jpg"), same(2, path = "/old/2.jpg"), same(3, path = "/new/3.jpg")))
+        lockPhone("media:1")
+
+        dao.applyScan("media", listOf(scanned(2), scanned(3))) { it.remotePath!!.startsWith("/new/") }
+
+        assertNull(dao.get("media:1"))
+        assertEquals(listOf("media:3"), phoneLocks())
+    }
+
+    @Test
+    fun `a delete in the app never locks an identical photo, also when a lock came in between`() = runTest {
+        dao.upsert(listOf(same(1), same(2)))
+        dao.forgetTrashed(listOf("media:1")) { true }
+        assertNull(dao.get("media:1"))
+        assertEquals(emptyList<String>(), phoneLocks())
+
+        dao.upsert(listOf(same(1)))
+        lockPhone("media:1")
+        dao.forgetTrashed(listOf("media:1")) { true }
+        assertNull(dao.get("media:1"))
+        assertTrue("media:2" !in phoneLocks())
+
+        // Trashed without an identical photo on the phone, which is backed up later.
+        dao.upsert(listOf(same(1, BackupStatus.PHONE_GONE, lastError = DELETED_IN_APP), scannedRow(9)))
+        dao.markDone("media:9", "same", "/p/9.jpg", at = 9)
+        assertNull(dao.get("media:1"))
+        assertTrue("media:9" !in phoneLocks())
+    }
+
+    @Test
+    fun `regression - a photo the user unlocked is not locked again by a scan or a backup`() = runTest {
+        // Missing photo 1 stays: the only identical photo is backed up in an earlier NAS folder.
+        val inNasRoot = { e: BackupFileEntity -> e.remotePath?.startsWith("/new/") == true }
+        dao.upsert(listOf(same(1, BackupStatus.PHONE_GONE, "/new/1.jpg"), same(9, path = "/old/9.jpg"), same(5, path = "/old/5.jpg")))
+        lockPhone("media:1", "media:9", "media:5")
+
+        db.locks().unlock(LockScope.PHONE, "media:9")
+        assertEquals(listOf("media:5"), phoneLocks())
+
+        dao.applyScan("media", listOf(scanned(9), scanned(5)), inNasRoot = inNasRoot)
+        assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
+        dao.markCopied("media:9", "/old/9.jpg", "same", "/new/9.jpg", at = 9)
+        dao.applyScan("media", listOf(scanned(9), scanned(5)), inNasRoot = inNasRoot)
+
+        assertNull(dao.get("media:1"))
+        assertEquals(listOf("media:5"), phoneLocks())
+    }
+
+    /** A file in a chosen folder with the content of [same]. */
+    private fun sameInFolder(status: BackupStatus) = same(7, status).copy(key = "folder:x:7", source = "folder:x")
+
+    @Test
+    fun `regression - a file in a chosen folder does not resolve a missing photo with the same content or take its lock`() = runTest {
+        val gone = listOf(same(1, BackupStatus.PHONE_GONE), same(2, BackupStatus.BOTH_GONE).copy(key = "${IMPORTED_PREFIX}media:2"))
+        dao.upsert(gone + sameInFolder(BackupStatus.PENDING))
+        lockPhone("media:1", "${IMPORTED_PREFIX}media:2")
+
+        dao.markDone("folder:x:7", "same", "/p/7.jpg", at = 9)
+        dao.markCopied("folder:x:7", "/p/7.jpg", "same", "/new/7.jpg", at = 10)
+
+        assertEquals("/new/7.jpg", dao.get("folder:x:7")!!.remotePath)
+        assertEquals(gone.toSet(), dao.bySource("media").toSet())
+        assertEquals(listOf("${IMPORTED_PREFIX}media:2", "media:1"), phoneLocks())
+
+        // A photo resolves both, also the imported one.
+        dao.upsert(listOf(scannedRow(9)))
+        dao.markDone("media:9", "same", "/p/9.jpg", at = 11)
+        assertEquals(listOf("media:9"), dao.bySource("media").map { it.key })
+        assertEquals(listOf("media:9"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - a restored photo does not resolve a missing file from a chosen folder`() = runTest {
+        val gone = sameInFolder(BackupStatus.PHONE_GONE)
+        dao.upsert(listOf(gone, same(1, BackupStatus.PHONE_GONE)))
+
+        dao.recordRestored(same(50, path = "/p/1.jpg"))
+
+        assertEquals(gone, dao.get("folder:x:7"))
+        assertNull(dao.get("media:1"))
+    }
+
+    @Test
+    fun `regression - a photo that disappears adds no lock when an identical photo is locked already`() = runTest {
+        dao.upsert(listOf(same(1), same(2), same(3), same(4)))
+        lockPhone("media:1", "media:3")
+
+        dao.applyScan("media", listOf(scanned(2), scanned(3))) { true }
+
+        assertEquals(listOf("media:2", "media:3"), dao.bySource("media").map { it.key }.sorted())
+        assertEquals(listOf("media:3"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - photos that disappear without a lock need no lock update`() = runTest {
+        db.close()
+        val updates = java.util.concurrent.atomic.AtomicInteger()
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback({ sql, _ -> if (sql.startsWith("UPDATE OR REPLACE locks")) updates.incrementAndGet() }, { it.run() })
+            .build()
+        dao.upsert(listOf(same(1), same(2), same(3), same(4)))
+        lockPhone("media:1")
+
+        dao.applyScan("media", listOf(scanned(2))) { true }
+
+        assertEquals(listOf("media:2"), dao.bySource("media").map { it.key })
+        assertEquals(listOf("media:2"), phoneLocks())
+        assertEquals(1, updates.get())
+    }
+
+    @Test
+    fun `regression - an excluded photo that changed loses its old hash, so unlocking it leaves the older version locked`() = runTest {
+        dao.upsert(listOf(same(1, BackupStatus.PHONE_GONE), same(9, BackupStatus.EXCLUDED), same(8, BackupStatus.EXCLUDED)))
+        lockPhone("media:1", "media:9")
+
+        dao.applyScan("media", listOf(scanned(9, size = 200), scanned(8))) { true }
+        db.locks().unlock(LockScope.PHONE, "media:9")
+
+        assertEquals(BackupStatus.EXCLUDED, dao.get("media:9")!!.status)
+        assertNull(dao.get("media:9")!!.sha256)
+        assertEquals("same", dao.get("media:8")!!.sha256)
+        assertEquals(listOf("media:1"), phoneLocks())
+    }
+
+    @Test
+    fun `unlocking a photo without known content leaves other locks alone`() = runTest {
+        dao.upsert(listOf(scannedRow(1).copy(status = BackupStatus.BOTH_GONE), scannedRow(9)))
+        lockPhone("media:1", "media:9")
+
+        db.locks().unlock(LockScope.PHONE, "media:9")
+
+        assertEquals(listOf("media:1"), phoneLocks())
     }
 }

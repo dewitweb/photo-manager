@@ -11,6 +11,8 @@ import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
@@ -22,6 +24,7 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
@@ -174,6 +177,28 @@ class RestoredFileBackupTest {
         assertEquals(RestoreOutcome.RESTORED, restore())
         assertEquals(null, db.files().get("media:99"))
         assertBackedUpOnce()
+    }
+
+    @Test
+    fun `regression - a restored photo keeps its lock, and stays unlocked in the next backup once the user unlocks it`() = runTest {
+        recordBackedUp = { db.files().recordRestored(it) }
+        db.files().upsert(
+            listOf(
+                BackupFileEntity(
+                    "media:99", "media", "content://media/external_primary/file/99", "IMG_1.jpg", "DCIM/Camera/IMG_1.jpg",
+                    data.size.toLong(), 1, march, BackupStatus.PHONE_GONE, Sha256.of(data), path,
+                ),
+            ),
+        )
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:99"))
+
+        restore()
+        val restored = db.files().bySource("media").single().key
+        assertEquals(listOf(restored), db.locks().locked(LockScope.PHONE).first())
+
+        db.locks().unlock(LockScope.PHONE, restored)
+        coordinator().run(settings)
+        assertEquals(emptyList<String>(), db.locks().locked(LockScope.PHONE).first())
     }
 
     @Test

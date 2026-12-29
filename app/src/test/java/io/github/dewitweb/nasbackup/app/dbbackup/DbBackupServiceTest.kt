@@ -22,6 +22,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
@@ -269,6 +270,94 @@ class DbBackupServiceTest {
         // The NAS backups are untouched and the choice is remembered.
         assertEquals(published, nas.files.toMap().filterKeys { it in published })
         assertTrue(service().isDecided(settings))
+    }
+
+    /** Merges a backup with [files] and phone locks on [locked]; every NAS file is there. Returns the number of locks added. */
+    private suspend fun mergeLocked(files: List<BackupFileEntity>, vararg locked: String): Int {
+        val importer = DbImporter(live)
+        val rows = ImportedRows(files, emptyList(), locked.map { LockEntity(LockScope.PHONE, it) })
+        return importer.merge(rows, "/photo", importer.nasChecks(rows, "/photo").mapValues { true }).locks
+    }
+
+    private suspend fun phoneLocks() = live.locks().locked(LockScope.PHONE).first().sorted()
+
+    private fun backedUp(key: String, sha: Char) = row(key, 10, BackupStatus.DONE, sha(sha), "/photo/2026/03/$sha.jpg")
+
+    @Test
+    fun `regression - the lock of a backup row with content this phone knows goes to that phone file`() = scope.runTest {
+        live.files().upsert(
+            listOf(
+                backedUp("media:101", 'a'), backedUp("media:102", 'a'), backedUp("folder:x:1", 'a').copy(source = "folder:x"),
+                row("media:103", 10, BackupStatus.PENDING, sha('b')),
+                row("media:104", 10, BackupStatus.NAS_GONE, sha('c'), "/photo/2026/03/c.jpg"),
+                row("media:105", 10, BackupStatus.EXCLUDED, sha('d')),
+                backedUp("media:106", 'e').copy(status = BackupStatus.PHONE_GONE, lastError = DELETED_IN_APP),
+            ),
+        )
+        val before = live.files().bySource("media")
+        val files = listOf(
+            backedUp("media:1", 'a'), backedUp("media:2", 'b'), backedUp("media:3", 'c'),
+            row("media:4", 10, BackupStatus.EXCLUDED, sha('d')), backedUp("media:5", 'e'), backedUp("media:6", 'a'),
+        )
+
+        assertEquals(4, mergeLocked(files, "media:1", "media:2", "media:3", "media:4", "media:5", "media:6", "media:7"))
+
+        assertEquals(listOf("media:101", "media:103", "media:104", "media:105"), phoneLocks())
+        assertEquals(before, live.files().bySource("media"))
+    }
+
+    @Test
+    fun `a lock in a backup goes to the same key first and adds nothing when an identical photo is locked`() = scope.runTest {
+        live.files().upsert(listOf(backedUp("media:1", 'a'), backedUp("media:2", 'a'), backedUp("media:3", 'b'), backedUp("media:4", 'b')))
+        live.locks().lock(LockEntity(LockScope.PHONE, "media:4"))
+
+        assertEquals(1, mergeLocked(listOf(backedUp("media:1", 'a'), backedUp("media:2", 'a'), backedUp("media:9", 'b')), "media:2", "media:9"))
+
+        assertEquals(listOf("media:2", "media:4"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - a lock in a backup never goes to a file from a chosen folder`() = scope.runTest {
+        live.files().upsert(listOf(backedUp("folder:x:1", 'a').copy(source = "folder:x")))
+
+        assertEquals(0, mergeLocked(listOf(backedUp("media:1", 'a')), "media:1"))
+
+        assertEquals(emptyList<String>(), phoneLocks())
+    }
+
+    @Test
+    fun `regression - a lock in a backup goes to the missing or earlier imported photo when only that has the content`() = scope.runTest {
+        val gone = backedUp("media:101", 'a').copy(status = BackupStatus.PHONE_GONE)
+        live.files().upsert(
+            listOf(
+                gone, backedUp("folder:x:1", 'a').copy(source = "folder:x"),
+                backedUp("media:102", 'b').copy(status = BackupStatus.BOTH_GONE),
+                row("imported:media:103", 10, BackupStatus.EXCLUDED, sha('c')),
+                // The app trashed the first one itself; the other one is missing.
+                gone.copy(key = "media:104", sha256 = sha('d'), lastError = DELETED_IN_APP), gone.copy(key = "media:105", sha256 = sha('d')),
+                gone.copy(key = "media:106", sha256 = sha('e'), lastError = DELETED_IN_APP),
+                // On the phone goes before missing.
+                gone.copy(key = "media:107", sha256 = sha('f')), backedUp("media:108", 'f'),
+            ),
+        )
+        val files = listOf('a', 'b', 'c', 'd', 'e', 'f').mapIndexed { i, sha -> backedUp("media:${i + 1}", sha) }
+
+        assertEquals(5, mergeLocked(files, *files.map { it.key }.toTypedArray()))
+
+        assertEquals(listOf("imported:media:103", "media:101", "media:102", "media:105", "media:108"), phoneLocks())
+    }
+
+    @Test
+    fun `regression - of identical photos in a backup the row that is added gets the lock and hands it to the phone file`() = scope.runTest {
+        assertEquals(1, mergeLocked(listOf(backedUp("media:1", 'a'), backedUp("media:2", 'a')), "media:2"))
+        assertEquals(listOf("imported:media:1"), phoneLocks())
+
+        onPhone("media:100", 10, sha('a'))
+        onPhone("media:101", 10, sha('a'))
+        service().reconcile(settings)
+
+        assertNull(live.files().get("imported:media:1"))
+        assertEquals(listOf("media:100"), phoneLocks())
     }
 
     @Test

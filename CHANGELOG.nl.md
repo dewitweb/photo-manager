@@ -18,6 +18,10 @@
 ### Verwijderen
 - "Alleen verwijderen als op de NAS" bewaart nu een foto waarvan de NAS-kopie niet in de NAS-map staat die nu is ingesteld. Als je van beide verwijdert, blijft die NAS-kopie bewaard.
 
+### Vergrendelen
+- Een vergrendelde foto blijft vergrendeld nadat je die terugzet, ook als de app tijdens het terugzetten stopt.
+- Als een vergrendelde foto van de telefoon verdwijnt en dezelfde foto er nog staat of terugkomt, krijgt die foto de vergrendeling. Dit geldt ook bij een teruggezette database.
+
 ### Terugzetten
 - Een schermafbeelding of WhatsApp-foto uit een eerdere NAS-map met een map per app gaat terug naar de eigen telefoonmap, niet naar de cameramap.
 - Als er een back-up loopt, toont het terugzetten van een database nu dat het wacht. Je kunt het wachten annuleren.

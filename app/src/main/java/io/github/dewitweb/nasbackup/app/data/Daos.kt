@@ -66,9 +66,30 @@ interface BackupFileDao {
     )
     fun setDone(key: String, sha256: String, remotePath: String, at: Long): Int
 
-    /** Files that were missing from the phone are resolved when the same content is safe on the phone and the NAS again. */
-    @Query("DELETE FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE')")
-    fun resolvePhoneGone(sha256: String, key: String): Int
+    /**
+     * Files that were missing from the phone are resolved when the same content is safe on the phone and the NAS again:
+     * their phone locks go to [key], the file with that content. Only rows of the source of [key]: a file in a chosen
+     * folder does not replace a missing photo, and the gallery could not unlock it. Blocking, like [markDone]; call in its
+     * transaction.
+     */
+    fun resolvePhoneGone(sha256: String, key: String) {
+        takePhoneLocks(sha256, key)
+        deletePhoneGone(sha256, key)
+    }
+
+    /** A file the app trashed itself ([DELETED_IN_APP]) hands over no lock: an own delete never locks another photo. */
+    @Query(
+        "UPDATE OR REPLACE locks SET id = :key WHERE scope = 'PHONE' AND id IN (SELECT `key` FROM backup_files " +
+            "WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE') AND last_error IS NOT '$DELETED_IN_APP' " +
+            "AND source = (SELECT source FROM backup_files WHERE `key` = :key))",
+    )
+    fun takePhoneLocks(sha256: String, key: String)
+
+    @Query(
+        "DELETE FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE') " +
+            "AND source = (SELECT source FROM backup_files WHERE `key` = :key)",
+    )
+    fun deletePhoneGone(sha256: String, key: String)
 
     /** Blocking on purpose: called from the upload thread while a backup runs. */
     @Transaction
@@ -196,14 +217,29 @@ interface BackupFileDao {
      * Content that is still on the phone and backed up under another row of the same source is not missing. [inNasRoot]
      * tells whether the NAS copy of a row is in the NAS folder set up now: a row whose copy is there is never forgotten for
      * a backup in an earlier folder only. Call in the transaction of the change that made it necessary.
+     * The phone lock of a forgotten row goes to the row that made it safe to forget; when there are more, to one that is
+     * locked already, else to the one with the smallest key. Not for a file the app trashed itself, like [takePhoneLocks].
      */
     suspend fun resolveStillOnPhone(inNasRoot: (BackupFileEntity) -> Boolean) {
         val (gone, done) = sameContentAsPhoneGone().partition { it.status == BackupStatus.PHONE_GONE }
         if (gone.isEmpty() || done.isEmpty()) return
-        val onPhone = done.groupBy({ it.source to it.sha256 }, inNasRoot)
-        gone.filter { row -> onPhone[row.source to row.sha256]?.let { true in it || !inNasRoot(row) } == true }
-            .map { it.key }.chunked(MAX_SQL_ARGS).forEach { delete(it) }
+        val onPhone = done.groupBy { it.source to it.sha256 }
+        val resolved = gone.mapNotNull { row ->
+            val same = onPhone[row.source to row.sha256].orEmpty()
+            (if (inNasRoot(row)) same.filter(inNasRoot) else same).map { it.key }.takeIf { it.isNotEmpty() }?.let { row to it }
+        }
+        if (resolved.isEmpty()) return
+        val locked = phoneLocks().toHashSet()
+        resolved.filter { (row, _) -> row.key in locked && row.lastError != DELETED_IN_APP }.forEach { (row, survivors) ->
+            val survivor = survivors.filter { it in locked }.ifEmpty { survivors }.min()
+            movePhoneLock(row.key, survivor)
+            locked += survivor
+        }
+        resolved.map { it.first.key }.chunked(MAX_SQL_ARGS).forEach { delete(it) }
     }
+
+    @Query("SELECT id FROM locks WHERE scope = 'PHONE'")
+    suspend fun phoneLocks(): List<String>
 
     /**
      * The app moved phone files [keys] to the trash itself. A backed-up file keeps its NAS path and hash as restore
@@ -257,21 +293,21 @@ interface BackupFileDao {
     suspend fun setRemotePath(from: String, to: String)
 
     /**
-     * Records a restored phone file as backed up and resolves the rows of the same content that were missing on the phone.
-     * Returns the keys of the resolved rows, so data tied to them (e.g. locks) can follow the restored file.
+     * Records a restored phone file as backed up and resolves the rows of the same content and source that were missing on the phone.
+     * Their phone locks follow the restored file in the same transaction, so a stop never leaves it unprotected.
      */
     @Transaction
-    suspend fun recordRestored(file: BackupFileEntity): List<String> {
-        val resolved = file.sha256?.let { goneOnPhone(it, file.key) }.orEmpty()
+    suspend fun recordRestored(file: BackupFileEntity) {
+        val resolved = file.sha256?.let { goneOnPhone(it, file.source, file.key) }.orEmpty()
         upsert(listOf(file))
+        resolved.forEach { movePhoneLock(it, file.key) }
         if (resolved.isNotEmpty()) delete(resolved)
         val path = file.remotePath
         if (path != null && file.sha256 != null) disproveOthers(path, file.sha256)
-        return resolved
     }
 
-    @Query("SELECT `key` FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE')")
-    suspend fun goneOnPhone(sha256: String, key: String): List<String>
+    @Query("SELECT `key` FROM backup_files WHERE sha256 = :sha256 AND source = :source AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE')")
+    suspend fun goneOnPhone(sha256: String, source: String, key: String): List<String>
 
     @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
     suspend fun byRemotePath(remotePath: String): List<BackupFileEntity>
@@ -297,7 +333,8 @@ interface BackupFileDao {
      * The exception is a known key with other content and another name or folder (a MediaStore ID reused after a reset): it is
      * another photo, so it becomes PENDING like a new file, without hash and NAS path. This includes BOTH_GONE.
      * A NAS_GONE or BOTH_GONE file that changed loses its content hash: the NAS path is of the older version, so a NAS check
-     * that finds a file there proves no backup of this one.
+     * that finds a file there proves no backup of this one. An EXCLUDED file that changed loses it too: a lock or an
+     * imported exclusion of the older version is not for this one.
      * A backed-up file that is no longer on the phone becomes PHONE_GONE (BOTH_GONE when its NAS copy is missing too), so the
      * user can be told and restore it. A file the user chose to back up again ([rebackup], [markPending]) that is gone
      * becomes BOTH_GONE. Waiting files without a backup that the scan did not find are forgotten, also outside [covers]: they
@@ -328,8 +365,7 @@ interface BackupFileDao {
                 old.status == BackupStatus.BOTH_GONE ->
                     old.withFile(file).copy(status = BackupStatus.NAS_GONE, sha256 = old.sha256.takeUnless { contentChanged }, lastError = null)
                 contentChanged -> when (old.status) {
-                    BackupStatus.EXCLUDED -> old.withFile(file)
-                    BackupStatus.NAS_GONE -> old.withFile(file).copy(sha256 = null)
+                    BackupStatus.EXCLUDED, BackupStatus.NAS_GONE -> old.withFile(file).copy(sha256 = null)
                     else -> file.toEntity()
                 }
                 old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt || old.uri != file.uri ->
@@ -415,7 +451,7 @@ interface BackupFileDao {
         return moved
     }
 
-    /** Only for [settle]: a phone lock follows its file to the new key. */
+    /** A phone lock follows its file or content to another key. Call in the transaction that removes the row [from]. */
     @Query("UPDATE OR REPLACE locks SET id = :to WHERE scope = 'PHONE' AND id = :from")
     suspend fun movePhoneLock(from: String, to: String)
 }
@@ -577,7 +613,14 @@ interface LockDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun lock(lock: LockEntity)
 
-    @Query("DELETE FROM locks WHERE scope = :scope AND id = :id")
+    /**
+     * Unlocking a phone file also drops the locks of files with the same content that are missing on the phone:
+     * otherwise their lock would come back to this file when their rows are resolved ([BackupFileDao.resolvePhoneGone]).
+     */
+    @Query(
+        "DELETE FROM locks WHERE scope = :scope AND (id = :id OR scope = 'PHONE' AND id IN (SELECT `key` FROM backup_files " +
+            "WHERE status IN ('PHONE_GONE', 'BOTH_GONE') AND sha256 = (SELECT sha256 FROM backup_files WHERE `key` = :id)))",
+    )
     suspend fun unlock(scope: LockScope, id: String)
 
     /** Keeps a lock when its file moved, e.g. a NAS file relocated to a new folder layout. */

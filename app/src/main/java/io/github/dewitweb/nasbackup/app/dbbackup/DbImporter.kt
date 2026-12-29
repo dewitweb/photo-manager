@@ -9,6 +9,7 @@ import io.github.dewitweb.nasbackup.app.data.runDurableTransaction
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
@@ -65,7 +66,8 @@ class DbImporter(private val database: BackupDatabase) {
      * Adds the backup to the live database in one transaction. [present] tells for each path of [nasChecks] whether the
      * NAS has it. Only index entries on the NAS are added; existing rows, index entries and locks win. A NAS file proves no
      * backup of a row when another row, here or in the backup, has it as the copy of other content: the check knows only
-     * its name and size.
+     * its name and size. The phone lock of a row that is not added because its content is known goes to the photo/video
+     * here with that content, or to the added row with it ([lockTarget]).
      */
     suspend fun merge(rows: ImportedRows, photoBaseDir: String, present: Map<String, Boolean>): ImportResult {
         val base = RemotePaths.normalizeBaseDir(photoBaseDir)
@@ -75,7 +77,8 @@ class DbImporter(private val database: BackupDatabase) {
         }
         return database.withTransaction {
             val known = imports.knownSha256().toHashSet()
-            val contents = (imports.allFiles() + rows.files).filter { it.status in PROVEN && it.remotePath != null }.groupBy({ it.remotePath!! }, { it.sha256 })
+            val live = imports.allFiles()
+            val contents = (live + rows.files).filter { it.status in PROVEN && it.remotePath != null }.groupBy({ it.remotePath!! }, { it.sha256 })
             val evidence = evidence(rows, base).filter { it.sha256 !in known }.map { row ->
                 val onNas = present[row.remotePath] ?: throw IOException("NAS copy not checked")
                 val otherContent = contents[row.remotePath].orEmpty().any { it != row.sha256 }
@@ -88,11 +91,11 @@ class DbImporter(private val database: BackupDatabase) {
                 .map { it.imported(BackupStatus.EXCLUDED, null).copy(remotePath = null) }
             val added = (evidence + exclusions).zip(imports.insertFiles(evidence + exclusions)).filter { it.second != -1L }.map { it.first }
             val index = imports.insertIndex(rows.index.filter { isUnder(it.remotePath, base) && present[it.remotePath] == true }).count { it != -1L }
-            val addedKeys = added.mapTo(HashSet()) { it.key }
+            val lockTarget = lockTarget(rows.files, live, added, imports.allLocks())
             val locks = rows.locks.mapNotNull { lock ->
                 when (lock.scope) {
                     LockScope.NAS -> lock.takeIf { isUnder(it.id, base) }
-                    LockScope.PHONE -> LockEntity(LockScope.PHONE, IMPORTED_PREFIX + lock.id).takeIf { it.id in addedKeys }
+                    LockScope.PHONE -> lockTarget(lock.id)?.let { LockEntity(LockScope.PHONE, it) }
                 }
             }
             val lockCount = imports.insertLocks(locks).count { it != -1L }
@@ -107,6 +110,33 @@ class DbImporter(private val database: BackupDatabase) {
         }
     }
 
+    /**
+     * The key that takes over the phone lock of a key in the backup: its own row when it was [added], else the photo/video
+     * in [live] with its content, else the added row with that content; null when there is none. Of more rows in [live] one
+     * on the phone goes before a missing or earlier imported one, then the one with the same key (a restore on the same
+     * phone), one that is locked already, and the smallest key. Never a file from a chosen folder, which the gallery cannot
+     * unlock, or a file the app trashed itself ([DELETED_IN_APP]).
+     */
+    private fun lockTarget(
+        files: List<BackupFileEntity>, live: List<BackupFileEntity>, added: List<BackupFileEntity>, locks: List<LockEntity>,
+    ): (String) -> String? {
+        val byKey = files.associateBy { it.key }
+        val addedKeys = added.mapTo(HashSet()) { it.key }
+        val addedBySha = added.asReversed().filter { it.sha256 != null }.associate { it.sha256 to it.key }
+        val photos = live.filter { it.sha256 != null && it.source == MediaStoreScanner.SOURCE && it.lastError != DELETED_IN_APP }.groupBy { it.sha256 }
+        val locked = locks.filter { it.scope == LockScope.PHONE }.mapTo(HashSet()) { it.id }
+        return { key ->
+            val row = byKey[key]
+            when {
+                IMPORTED_PREFIX + key in addedKeys -> IMPORTED_PREFIX + key
+                row?.sha256 == null || row.lastError == DELETED_IN_APP -> null
+                else -> photos[row.sha256]?.minWithOrNull(
+                    compareBy({ it.status !in ON_PHONE || it.key.startsWith(IMPORTED_PREFIX) }, { it.key != key }, { it.key !in locked }, { it.key }),
+                )?.key ?: addedBySha[row.sha256]
+            }
+        }
+    }
+
     /** Backed-up photos/videos under the photo folder, one per content. */
     private fun evidence(rows: ImportedRows, base: String) = rows.files.filter {
         it.source == MediaStoreScanner.SOURCE && it.sha256 != null && it.status in WITH_NAS_COPY && it.remotePath?.let { p -> isUnder(p, base) } == true
@@ -118,6 +148,8 @@ class DbImporter(private val database: BackupDatabase) {
     companion object {
         private val PROVEN = setOf(BackupStatus.DONE, BackupStatus.PHONE_GONE)
         private val WITH_NAS_COPY = setOf(BackupStatus.DONE, BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)
+
+        private val ON_PHONE = BackupStatus.entries.toSet() - BackupStatus.PHONE_GONE - BackupStatus.BOTH_GONE
 
         /** A plain path below [base]: no empty, `.` or `..` parts. Paths from a backup are not trusted. */
         fun isUnder(path: String, base: String): Boolean {

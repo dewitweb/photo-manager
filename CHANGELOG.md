@@ -18,6 +18,10 @@
 ### Delete
 - "Delete only if on NAS" now keeps a photo whose NAS copy is not in the NAS folder that is set now. If you delete from both, that NAS copy is kept.
 
+### Lock
+- A locked photo stays locked after you restore it, also when the app stops during the restore.
+- If a locked photo disappears from the phone and the same photo is still there or comes back, that photo gets the lock. This also applies to a restored database.
+
 ### Restore
 - A screenshot or WhatsApp photo from an earlier NAS folder with a folder per app goes back to its own phone folder, not to the camera folder.
 - If a backup is running, restoring a database now shows that it waits. You can cancel the wait.
