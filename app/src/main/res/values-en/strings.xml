@@ -437,7 +437,7 @@
     <string name="settings_summary_per_app">folder per app</string>
     <string name="settings_swipe_delete_title">Swipe left in Phone tab</string>
     <string name="settings_swipe_delete_phone_only">Delete only from phone</string>
-    <string name="settings_swipe_delete_phone_if_on_nas">Delete only from phone, and only if it\'s already safely on NAS</string>
+    <string name="settings_swipe_delete_phone_if_on_nas">Delete only from phone, and only if it\'s already safely on NAS according to the last backup and NAS check (also works offline)</string>
     <string name="settings_swipe_delete_phone_and_nas">Delete from both phone and NAS</string>
     <string name="settings_swipe_delete_ask">Always ask</string>
     <string name="settings_swipe_delete_local_only">Swiping left moves a photo to the phone\'s trash. You can undo it.</string>

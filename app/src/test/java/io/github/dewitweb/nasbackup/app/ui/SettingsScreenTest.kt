@@ -159,7 +159,7 @@ class SettingsScreenTest {
             page = SettingsPage.MAIN,
         )
         compose.onNodeWithText("192.168.1.10 · user").assertIsDisplayed()
-        compose.onNodeWithText("Alleen van de telefoon, en alleen als hij al veilig op de NAS staat").assertIsDisplayed()
+        compose.onNodeWithText("Alleen van de telefoon, en alleen als hij volgens de laatste back-up en NAS-controle veilig op de NAS staat (werkt ook offline)").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(2)
 
         compose.onNodeWithTag("menu:BACKUP").performClick()

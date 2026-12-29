@@ -437,7 +437,7 @@
     <string name="settings_summary_per_app">map per app</string>
     <string name="settings_swipe_delete_title">Naar links vegen in de Telefoon-tab</string>
     <string name="settings_swipe_delete_phone_only">Alleen van de telefoon verwijderen</string>
-    <string name="settings_swipe_delete_phone_if_on_nas">Alleen van de telefoon, en alleen als hij al veilig op de NAS staat</string>
+    <string name="settings_swipe_delete_phone_if_on_nas">Alleen van de telefoon, en alleen als hij volgens de laatste back-up en NAS-controle veilig op de NAS staat (werkt ook offline)</string>
     <string name="settings_swipe_delete_phone_and_nas">Van de telefoon én van de NAS verwijderen</string>
     <string name="settings_swipe_delete_ask">Altijd vragen</string>
     <string name="settings_swipe_delete_local_only">Naar links vegen verplaatst een foto naar de prullenbak van de telefoon. Je kunt het ongedaan maken.</string>

@@ -119,6 +119,7 @@ To show new photos or videos at once, tap **Refresh** at the top of the **Phone*
 4. Set the **swipe setting** in Settings > Synchronization > Swipe left in Phone tab. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
    - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue).
+     The app does not contact the NAS when you delete. It uses its last backup record and the last NAS check, so this also works offline. If something outside the app removed the NAS file after that check, the app does not know yet and the delete goes on; the next successful check then lists the photo as deleted from both phone and NAS. If you are not sure the NAS copy is still there, tap **Status > Verify NAS** first. The photo stays in Android's trash for 30 days.
    - **Delete from both**: removes from phone (to Android trash) and removes from NAS once the NAS can be reached. The NAS delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
    - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.

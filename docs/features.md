@@ -104,7 +104,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Open a photo** in the Phone tab, then **swipe left** to delete it.
 - **What happens depends on your setting** (default: delete phone only if already on NAS):
   - Delete only from phone
-  - Delete from phone only if already safely on NAS (otherwise the photo stays and the app shows why: not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue)
+  - Delete from phone only if already safely on NAS (otherwise the photo stays and the app shows why: not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue). This uses the last backup and NAS check, so it also works offline.
   - Delete from both phone and NAS
   - Always ask (choose each time)
 - **When you choose "ask"**: the app offers two choices: Only from phone, or From phone and NAS. When the question does not say that the photo is not on the NAS, "Only from phone" also needs a backup of the current version.

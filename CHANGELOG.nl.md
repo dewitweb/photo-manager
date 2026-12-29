@@ -23,7 +23,7 @@
 
 ### Verwijderen
 - Verwijderen vanuit de NAS-galerij vraagt altijd eerst om bevestiging en noemt het bestand. De vraag toont of er een prullenbakmap op de NAS is gevonden.
-- Telefoonbestanden gaan naar de prullenbak van Android. Je kunt kiezen om ze alleen te verwijderen als een back-up op de NAS bewezen is.
+- Telefoonbestanden gaan naar de prullenbak van Android. Je kunt kiezen om ze alleen te verwijderen als de laatste back-up en NAS-controle tonen dat een back-up op de NAS veilig is (ook offline).
 - Na een NAS-verwijdering zonder duidelijk antwoord telt de app dat NAS-bestand niet meer als back-up.
 
 ### Terugzetten
