@@ -9,6 +9,8 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 
 ## Implemented features
 
+Without a NAS the app works as a phone gallery: view, lock, share and delete to the Android trash.
+
 ### Backup to NAS
 - **One-way SFTP backup**: photos, videos, and custom folders copied from phone to NAS.
 - **Direct connection**: data goes straight from phone to NAS; no cloud involved.
@@ -23,18 +25,19 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 
 ### Organized folder structure
 - **Photos and videos by date**: stored as `year/month/filename` on the NAS.
-- **Optional folder per app**: group by source app (Camera, WhatsApp, Screenshots) with `app/year/month/filename` (default: on; can be turned off).
-- **Custom folders**: selected folders from your phone are stored separately under their own target path on the NAS, with folder names as subfolders (not merged into the photos by-date structure).
+- **Optional folder per app**: group by source app (Camera, WhatsApp, Screenshots) with `app/year/month/filename` (default: on; can be turned off). Changing this moves already uploaded files to the new layout.
+- **Custom folders**: selected folders from your phone are stored separately under their own target path on the NAS, with folder names as subfolders (not merged into the photos by-date structure). A changed file replaces its older NAS copy; there is no version history.
 - **Target folders on the NAS**: the configured backup folders do not have to exist beforehand. **Test connection** creates them with any missing parent folders, and uploads create missing folders when needed. The NAS user account needs permission to create folders and write in them. These are normal folders, not Synology DSM shared folders; create a shared folder in DSM first if you need one. This applies to the current SFTP connection only.
 
 ### Media management from the gallery
 - **NAS gallery view**: browse year/month folders on the NAS; tap to preview photos and videos.
+- **Timeline or folders**: choose Timeline or By folder at the top of the Phone and NAS tabs; folders can be sorted both ways.
 - **Index existing NAS photos**: scan the configured photo backup root, or a folder inside it, without moving, uploading, deleting, or changing files, folders, or dates. Arbitrary subfolder layouts are kept. Extra backup roots and hidden or NAS system folders, including the database backup folder, are not included. The scan reads file contents, follows the Wi-Fi preference, and offers progress, cancel, and resume. Discard a paused unfinished scan to choose another folder; indexed results and original protection remain.
 - **Original protection**: indexed pre-existing files are protected from automatic backup moves and replacements. Older backups without proof that this app uploaded them are protected too. An explicit NAS delete still requires confirmation and fresh checks. Portable database copies retain conservative path restrictions but not index jobs, hashes, host identity, or upload provenance.
 - **Content matches**: compare phone originals by size and SHA-256, not by name. A later backup can reuse a NAS copy only after a fresh content and scope check.
 - **Phone viewer NAS status**: the full-screen phone viewer shows whether the item is on the NAS, not on the NAS, or unknown. This is the last known backup or verification status, not a new network check.
 - **Locking**: mark photos as locked to prevent accidental deletion.
-- **Sharing**: share one or more photos from the NAS via Android apps (temporarily fetched to phone, cached copy cleaned up at next app start if older than 1 day).
+- **Sharing**: share one or more photos or videos from the phone or the NAS. NAS files are first copied to the phone; copies older than 1 day are removed at the next app start.
 - **Deletion**: explicitly delete photos from NAS using full-screen swipe left or red delete button (the app always asks first: a confirmation, or a choice for the phone copy; then undo ~5s; locked NAS items block deletion; locked or non-MediaStore phone copies block the phone-delete option only). See [Important scope note](#important-scope-note) below.
 - **Restore**: retrieve photos and videos from NAS back to phone (see also [Restore to phone](#restore-to-phone)).
 
@@ -113,7 +116,7 @@ Photo Manager backs up photos, videos, and selected folders from your Android ph
 ### Language and consent
 - **Language choice**: Settings main screen. Choose Dutch (Nederlands) or English. Takes effect immediately; default is Dutch.
 - **Risk consent**: the app displays a warning on first launch and again if the warning version changes (not on every app update); must accept to proceed. No connection to NAS or background work until accepted (see [Important scope note](#important-scope-note)).
-- **No tracking**: no analytics, crash reporting, or cloud services. The only contact with a third party is the daily update check with GitHub (see App updates); you can turn it off.
+- **No tracking**: no analytics, crash reporting, or cloud services. The only third party is GitHub: the daily update check (can be turned off), and when you check, install an update or open a help link yourself.
 
 ### Privacy and security
 - **Block screen capture**: **Settings > Privacy and security > Block screen capture** protects the whole app from normal screenshots, screen recordings and casting. It is on by default for new and existing installations. The switch takes effect immediately and stays set after restart. Turn it off to make your own captures; **Share photo** still works when it is on.
@@ -151,7 +154,6 @@ Photo Manager is a management app for a **one-way backup workflow**, not a guara
 - Automatic labels (date, camera, place)
 - Subject recognition (dogs, documents, beaches)
 - Alternative cloud backup targets (OneDrive, Dropbox, Google Photos)
-- Configuration backup (planned)
 - Published APK release (not yet available; will be announced when available). The update code is in the app, but it has nothing to install until a release is published.
 - VPN requirement (back up away from home only when a VPN is active) and setup guides for outside-home access.
 

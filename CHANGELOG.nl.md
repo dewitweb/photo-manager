@@ -1,0 +1,49 @@
+# Wijzigingslog
+
+## [0.1.0] - Nog niet uitgebracht
+
+### Back-up
+- Kopieert foto's, video's en gekozen mappen van de telefoon naar een Synology NAS via SFTP.
+- Gaat bij een onderbroken upload verder waar die stopte.
+- Controleert elk geüpload bestand op grootte en SHA-256-hash.
+- Bewaart beide bestanden als twee verschillende foto's dezelfde naam hebben.
+- Zet foto's en video's per jaar en maand, optioneel per bron-app.
+- Werkt standaard alleen op wifi. Laden kun je er ook als voorwaarde bij zetten.
+- Controleert of de back-ups nog op de NAS staan.
+
+### Galerij
+- Toont foto's en video's van de telefoon in een tijdlijn, met de back-upstatus per item.
+- Bladert door foto's en video's op de NAS per jaar en maand, en opent ze op volledig scherm.
+- Toont bij elk NAS-bestand of het op de telefoon staat, ontbreekt of onbekend is.
+- Deelt foto's en video's van de telefoon of de NAS met andere apps.
+- Vergrendelt foto's en video's tegen verwijderen.
+
+### Verwijderen
+- Verwijderen vanuit de NAS-galerij vraagt altijd eerst om bevestiging en noemt het bestand. De vraag toont of er een prullenbakmap op de NAS is gevonden.
+- Telefoonbestanden gaan naar de prullenbak van Android. Je kunt kiezen om ze alleen te verwijderen als een back-up op de NAS bewezen is.
+- Na een NAS-verwijdering zonder duidelijk antwoord telt de app dat NAS-bestand niet meer als back-up.
+
+### Terugzetten
+- Zet één bestand, een selectie of een hele map met submappen van de NAS terug naar de telefoon.
+- Zet bestanden die al op de telefoon staan niet terug.
+- Zet bestanden met een onbekende status pas terug na bevestiging.
+
+### Instellingen en updates
+- Vul het NAS-adres, de poort, de gebruikersnaam, het wachtwoord en de mappen in. Test de verbinding en bevestig de host key.
+- Bewaart elke dag een kopie van de app-database op de NAS, in de map `photomanager backup`, na een geslaagde back-up.
+- Als je verbinding maakt met een NAS die al kopieën heeft, kies je zelf of je er een terugzet.
+- Bewaart de app-instellingen op de NAS, zonder het wachtwoord. Je kiest zelf of je ze terugzet.
+- Een update wordt pas geïnstalleerd nadat je op Installeren tikt en dat in Android bevestigt.
+
+### Privacy en beveiliging
+- Het NAS-wachtwoord is versleuteld opgeslagen met de Android Keystore.
+- De app onthoudt de host key van de NAS en stopt de back-up als die verandert.
+- Geen clouddienst. Naast je NAS heeft de app alleen contact met GitHub: voor de dagelijkse updatecontrole (uit te zetten) en als je zelf zoekt, een update installeert of een hulplink opent.
+
+### Bekende beperkingen
+- Vereist Android 11 of nieuwer.
+- Dit is geen volledige back-up. Bewaar belangrijke foto's en video's ook apart.
+- Als een andere app een foto van de telefoon verwijdert voordat deze app die heeft geback-upt, bestaat er geen kopie op de NAS.
+- Een verwijderd NAS-bestand kan definitief weg zijn. Dat hangt af van de prullenbak van je NAS.
+- In gekozen mappen vervangt een gewijzigd bestand de oudere kopie op de NAS. Er is geen versiegeschiedenis.
+- Buiten huis controleert de app nog niet of een VPN actief is.

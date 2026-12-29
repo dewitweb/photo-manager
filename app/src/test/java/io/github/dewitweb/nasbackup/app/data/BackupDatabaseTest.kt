@@ -391,6 +391,69 @@ class BackupDatabaseTest {
         assertEquals(listOf("media:2"), dao.pending().map { it.key })
     }
 
+    /** A row of phone file [id] with the old content, recorded with [status] and a NAS copy. */
+    private suspend fun recorded(id: Int, status: BackupStatus) {
+        dao.upsert(listOf(scannedRow(id).copy(status = status, sha256 = "sha$id", remotePath = "/p/$id.jpg")))
+    }
+
+    /** Phone files 1, 2 and 3 with [EXCLUDED], [NAS_GONE] and [BOTH_GONE], scanned together, so no row is missing by accident. */
+    private suspend fun recordedExcludedAndGone(): List<Pair<Int, BackupStatus>> {
+        val statuses = listOf(BackupStatus.EXCLUDED, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)
+        statuses.forEachIndexed { index, status -> recorded(index + 1, status) }
+        return statuses.mapIndexed { index, status -> (index + 1) to status }
+    }
+
+    @Test
+    fun `regression - a reused MediaStore id with another photo is pending for every excluded or gone status`() = runTest {
+        val rows = recordedExcludedAndGone()
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "IMG_77.jpg", size = 200, modified = 2_000) })
+        rows.forEach { (id, status) ->
+            val entity = dao.get("media:$id")!!
+            assertEquals("status before: $status", BackupStatus.PENDING, entity.status)
+            assertNull("sha256 before: $status", entity.sha256)
+            assertNull("remotePath before: $status", entity.remotePath)
+            assertEquals("IMG_77.jpg", entity.name)
+        }
+    }
+
+    @Test
+    fun `regression - a reused MediaStore id in another folder is pending for every excluded or gone status`() = runTest {
+        val rows = recordedExcludedAndGone()
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000).copy(relativePath = "Camera/IMG_$id.jpg") })
+        rows.forEach { (id, status) ->
+            val entity = dao.get("media:$id")!!
+            assertEquals("status before: $status", BackupStatus.PENDING, entity.status)
+            assertNull("sha256 before: $status", entity.sha256)
+            assertNull("remotePath before: $status", entity.remotePath)
+        }
+    }
+
+    @Test
+    fun `an edit in place keeps the status of an excluded or NAS gone file`() = runTest {
+        val rows = recordedExcludedAndGone().filter { it.second != BackupStatus.BOTH_GONE }
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000) })
+        rows.forEach { (id, status) ->
+            val entity = dao.get("media:$id")!!
+            assertEquals("status: $status", status, entity.status)
+            assertEquals("size: $status", 200L, entity.size)
+        }
+    }
+
+    @Test
+    fun `a rename without content change keeps the status of every excluded or gone file`() = runTest {
+        val rows = recordedExcludedAndGone()
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "renamed_$id.jpg") })
+        rows.forEach { (id, status) ->
+            val entity = dao.get("media:$id")!!
+            // A BOTH_GONE file that is on the phone again becomes NAS_GONE; that rule is unchanged.
+            val expected = if (status == BackupStatus.BOTH_GONE) BackupStatus.NAS_GONE else status
+            assertEquals("status: $status", expected, entity.status)
+            assertEquals("renamed_$id.jpg", entity.name)
+            assertEquals("sha$id", entity.sha256)
+            assertEquals("/p/$id.jpg", entity.remotePath)
+        }
+    }
+
     @Test
     fun `by remote path finds all files sharing a nas file`() = runTest {
         dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))

@@ -1,0 +1,49 @@
+# Changelog
+
+## [0.1.0] - Unreleased
+
+### Backup
+- Copies photos, videos and folders you choose from the phone to a Synology NAS over SFTP.
+- Resumes an interrupted upload where it stopped.
+- Checks each uploaded file by size and SHA-256 hash.
+- Keeps both files when two different photos have the same name.
+- Stores photos and videos by year and month, optionally in a folder per source app.
+- Runs on Wi-Fi only by default. You can also require charging.
+- Checks that backed-up files are still on the NAS.
+
+### Gallery
+- Shows phone photos and videos in a timeline, with the backup status of each item.
+- Browses NAS photos and videos by year and month, and opens them full screen.
+- Shows for each NAS item whether it is on the phone, missing from the phone, or unknown.
+- Shares photos and videos from the phone or the NAS with other apps.
+- Locks photos and videos against deletion.
+
+### Delete
+- Every delete from the NAS gallery asks first and names the file. The question tells whether a recycle bin folder was found on the NAS.
+- Phone files go to the Android trash. You can choose to delete them only when a NAS backup is proven.
+- After a NAS delete without a clear answer, the app no longer counts that NAS file as a backup.
+
+### Restore
+- Restores one file, a selection, or a whole folder with its subfolders from the NAS to the phone.
+- Does not restore files that are already on the phone.
+- Restores files of unknown status only after you confirm.
+
+### Settings and updates
+- Enter the NAS address, port, user name, password and folders. Test the connection and confirm the host key.
+- Saves a copy of the app database to the NAS once a day, in a folder named `photomanager backup`, after a successful backup.
+- When you connect to a NAS that has existing database copies, you choose whether to restore one.
+- Saves the app settings to the NAS, without the password. You choose whether to restore them.
+- Installs an update only after you tap Install and confirm in Android.
+
+### Privacy and security
+- Stores the NAS password encrypted with the Android Keystore.
+- Remembers the NAS host key and stops the backup when it changes.
+- No cloud service. Besides your NAS, the app only contacts GitHub: for the daily update check (you can turn it off) and when you check, install an update or open a help link yourself.
+
+### Known limits
+- Requires Android 11 or newer.
+- This is not a full backup. Keep a separate backup of important photos and videos.
+- If another app deletes a phone photo before this app has backed it up, no NAS copy exists.
+- A deleted NAS file can be gone for good. That depends on the recycle bin of your NAS.
+- In chosen folders, a changed file replaces its older NAS copy. There is no version history.
+- Outside home, the app does not check yet whether a VPN is active.
