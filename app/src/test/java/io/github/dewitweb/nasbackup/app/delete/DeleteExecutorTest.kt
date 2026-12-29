@@ -361,6 +361,7 @@ class DeleteExecutorTest {
 
     @Test
     fun `evidence of a file trashed in the app keeps the NAS file of another phone copy as shared`() = runTest {
+        settings = settings.copy(folderBaseDir = "/photo")
         db.files().upsert(listOf(row(1), row(2, source = "folder")))
         assertEquals(NasKeepReason.SHARED, planFor(DeleteTarget.Phone(target(1))).nasKept)
         executor().execute(planFor(DeleteTarget.Phone(target(1))))
@@ -981,6 +982,115 @@ class DeleteExecutorTest {
 
         assertTrashedWithoutBackup(swipe(1))
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    /** The user sets another NAS folder; the backup of the photos stays in the old one. */
+    private fun changeFolder(dir: String = "/other") {
+        settings = settings.copy(photoBaseDir = dir)
+    }
+
+    @Test
+    fun `regression - a photo backed up to an earlier NAS folder is not deleted in phone-if-on-NAS mode`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2, "/photoB/b.jpg").copy(sha256 = "sha2"))
+        // "/photo" is not in "/photoB".
+        changeFolder("/photoB")
+
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor(single = true).decide(DeleteTarget.Phone(target(1))))
+        val report = runBatch(1, 2)
+
+        assertEquals(mapOf("media:1" to (PhoneFate.SKIPPED to BatchNote.NOT_ON_NAS), "media:2" to (PhoneFate.TRASHED to null)), report.fates())
+        assertEquals(listOf(listOf("content://media/2")), built)
+        assertEquals(row(1), db.files().get("media:1"))
+    }
+
+    @Test
+    fun `regression - a question shows a photo in an earlier NAS folder as not on the NAS and never offers its NAS copy`() = runTest {
+        mode = PhoneDeleteMode.ASK
+        onPhone(row(1))
+        changeFolder()
+        assertEquals(
+            DeleteDecision.NeedsChoice(notOnNas = true, nasKeep = NasKeepReason.NOT_BACKED_UP),
+            batchExecutor().decide(DeleteTarget.Phone(target(1))),
+        )
+        assertTrue((batchExecutor().decide(listOf(target(1))) as BatchDecision.NeedsChoice).shownOnNas.isEmpty())
+
+        assertEquals(
+            DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP),
+            swipe(1, PhoneChoice.PHONE_AND_NAS),
+        )
+        assertTrue(path in nas.files && intents().isEmpty())
+    }
+
+    @Test
+    fun `regression - a NAS folder changed during the undo time or right before Android asks keeps the photo`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        assertKeptUnproven(swipe(1) { changeFolder() }, BatchNote.NOT_BACKED_UP)
+
+        changeFolder("/photo")
+        phoneReads = 0
+        // The second read is the check right before the request.
+        beforePhoneRead = { read -> if (read == 2) changeFolder() }
+        assertKeptUnproven(swipe(1), BatchNote.NOT_BACKED_UP)
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `regression - a NAS folder changed during the undo time keeps the NAS copy of a delete from both`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg").copy(sha256 = "sha2"))
+        val kept = DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP)
+        val plan = (batchExecutor().decide(listOf(target(2))) as BatchDecision.Delete).plan
+
+        assertEquals(kept, swipe(1) { changeFolder() })
+        val report = batchExecutor().executeBatch(plan, gate)
+
+        assertEquals(listOf(NasFileReport("/photo/b.jpg", false, BatchNote.NOT_BACKED_UP)), report.nas)
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files && intents().isEmpty())
+    }
+
+    @Test
+    fun `regression - a NAS folder changed while Android asks is reported as in the trash without a backup`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        answer = { uris -> trashOnPhone(uris); changeFolder(); true }
+
+        assertTrashedWithoutBackup(swipe(1))
+        assertEquals(row(1), db.files().get("media:1"))
+
+        changeFolder("/photo")
+        onPhone(row(1))
+        val report = runBatch(1)
+        assertEquals(PhoneFate.TRASHED to BatchNote.NOT_BACKED_UP, report.fates()["media:1"])
+        assertTrashedWithoutBackup(report.results.single().outcome)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `regression - a NAS folder changed while Android asks ends the queued delete of the NAS copy and tells it is kept`() = runTest {
+        onPhone(row(1), row(2, "/photo/b.jpg").copy(sha256 = "sha2"))
+        answer = { uris -> trashOnPhone(uris); changeFolder(); true }
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), swipe(1))
+        assertEquals(IntentState.CANCELLED, intentOn(path).state)
+
+        changeFolder("/photo")
+        val report = runBatch(2)
+        assertEquals(listOf(NasFileReport("/photo/b.jpg", false, BatchNote.NOT_BACKED_UP)), report.nas)
+        assertEquals(IntentState.CANCELLED, intentOn("/photo/b.jpg").state)
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+    }
+
+    @Test
+    fun `regression - the same content backed up only to an earlier NAS folder does not prove a backup after Android's answer`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        for ((other, safe) in listOf("/photo/other.jpg" to true, "/old/other.jpg" to false)) {
+            db.files().delete(listOf("media:2"))
+            onPhone(row(1))
+            answer = { uris -> trashOnPhone(uris); db.files().delete(listOf("media:1")); db.files().upsert(listOf(row(2, other))); true }
+            val outcome = swipe(1)
+            if (safe) assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), outcome) else assertTrashedWithoutBackup(outcome)
+        }
     }
 
     private val nasPlan = DeletePlan(nasPath = path, keptOnPhone = setOf("media:1"))

@@ -82,6 +82,10 @@ fun StatusScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Count(stringResource(R.string.status_done), state.done, "countDone")
+                    if (state.inOtherFolder > 0) {
+                        Count(stringResource(R.string.status_other_folder), state.inOtherFolder, "countOtherFolder")
+                        Text(stringResource(R.string.status_other_folder_explanation), style = MaterialTheme.typography.bodySmall)
+                    }
                     Count(stringResource(R.string.status_on_nas_at_verification), state.onNasAtVerification, "countOnNasAtVerification")
                     state.indexedNasPaths?.let {
                         Row(Modifier.fillMaxWidth()) {
@@ -154,10 +158,14 @@ fun StatusScreen(
 
 @Composable
 internal fun verifyText(result: VerifyResult): String = when (result) {
-    is VerifyResult.Checked -> if (result.missing == 0) {
-        pluralStringResource(R.plurals.status_verify_ok, result.checked, result.checked)
-    } else {
-        pluralStringResource(R.plurals.status_verify_missing, result.missing, result.missing)
+    is VerifyResult.Checked -> when {
+        result.missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, result.missing, result.missing)
+        result.notChecked == 0 -> pluralStringResource(R.plurals.status_verify_ok, result.checked, result.checked)
+        result.checked > 0 -> pluralStringResource(R.plurals.status_verify_present, result.checked, result.checked)
+        else -> null
+    }.let { checked ->
+        val notChecked = if (result.notChecked == 0) null else pluralStringResource(R.plurals.status_verify_not_checked, result.notChecked, result.notChecked)
+        listOfNotNull(checked, notChecked).joinToString(" ")
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)

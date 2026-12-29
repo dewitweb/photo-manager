@@ -70,9 +70,10 @@ data class ContentIndexEntity(
 /** A capture date found for a NAS path; [priority] 0 comes from the content index, 1 from the backed-up phone files. */
 data class PathDate(val path: String, val capturedAt: Long, val priority: Int)
 
-data class StatusCount(val status: BackupStatus, val count: Int)
+/** [count] files of [source] with [status] whose NAS copies are in one NAS folder; [remotePath] is one of them. */
+data class StatusCount(val status: BackupStatus, val source: String, val remotePath: String?, val count: Int)
 
-data class KeyStatus(val key: String, val status: BackupStatus)
+data class KeyStatus(val key: String, val status: BackupStatus, val remotePath: String?)
 
 /** Where a lock applies: a phone photo (by its backup key) or a NAS file (by its NAS path). */
 enum class LockScope { PHONE, NAS }

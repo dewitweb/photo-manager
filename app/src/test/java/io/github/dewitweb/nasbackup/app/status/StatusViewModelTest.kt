@@ -54,6 +54,9 @@ class StatusViewModelTest {
 
     private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult })
 
+    private fun count(status: BackupStatus, count: Int, path: String? = "/photo/2026/a.jpg", source: String = "media") =
+        StatusCount(status, source, path, count)
+
     private fun constraints(network: NetworkType = NetworkType.CONNECTED, charging: Boolean = false, batteryNotLow: Boolean = true) =
         Constraints.Builder()
             .setRequiredNetworkType(network)
@@ -72,7 +75,7 @@ class StatusViewModelTest {
     fun `shows counts per status and failed files`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
-        counts.value = listOf(StatusCount(BackupStatus.DONE, 10), StatusCount(BackupStatus.PENDING, 3), StatusCount(BackupStatus.FAILED, 1))
+        counts.value = listOf(count(BackupStatus.DONE, 10), count(BackupStatus.PENDING, 3, null), count(BackupStatus.FAILED, 1, null))
         val file = BackupFileEntity("media:1", "media", "u", "a.jpg", "a.jpg", 1, 1, 1, BackupStatus.FAILED, lastError = "x")
         failed.value = listOf(file)
 
@@ -81,6 +84,23 @@ class StatusViewModelTest {
         assertEquals(Triple(10, 3, 1), Triple(s.done, s.pending, s.failed))
         assertEquals(14, s.total)
         assertEquals(listOf(file), s.failedFiles)
+    }
+
+    @Test
+    fun `regression - files in another NAS folder than the one set up now are not counted as safe`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(
+            count(BackupStatus.DONE, 10), count(BackupStatus.DONE, 5, "/photo/2025/b.jpg"), count(BackupStatus.DONE, 4, "/photoB/c.jpg"),
+            count(BackupStatus.DONE, 2, "/photo/d.pdf", source = "folder:x"), count(BackupStatus.PENDING, 3, null),
+        )
+        fun shown() = vm.state.value.let { Triple(it.done, it.inOtherFolder, it.pending) }
+        assertEquals(Triple(15, 6, 3), shown())
+
+        settings.value = complete.copy(photoBaseDir = "/photoB")
+        assertEquals(Triple(4, 17, 3), shown())
+        settings.value = complete.copy(folderBaseDir = "/photo")
+        assertEquals(Triple(17, 4, 3), shown())
     }
 
     @Test
@@ -144,7 +164,7 @@ class StatusViewModelTest {
     fun `verified count includes phone gone records and excludes missing records`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
-        counts.value = listOf(StatusCount(BackupStatus.DONE, 3), StatusCount(BackupStatus.PHONE_GONE, 4))
+        counts.value = listOf(count(BackupStatus.DONE, 3), count(BackupStatus.PHONE_GONE, 4))
         assertNull(vm.state.value.onNasAtVerification)
 
         verifyResult = VerifyResult.Checked(checked = 9, missing = 2)
@@ -198,7 +218,33 @@ class StatusViewModelTest {
 
         assertEquals(listOf(complete), checkedSettings)
         assertNull(vm.state.value.onNasAtVerification)
-        assertEquals(VerifyResult.Checked(checked = 7, missing = 1), vm.state.value.verifyResult)
+        assertNull(vm.state.value.verifyResult)
+        assertFalse(vm.state.value.verifying)
+    }
+
+    @Test
+    fun `regression - the NAS check result is cleared when the NAS folder changes`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        assertEquals(VerifyResult.Checked(checked = 5, missing = 0), vm.state.value.verifyResult)
+
+        settings.value = complete.copy(photoBaseDir = "/other")
+        assertNull(vm.state.value.verifyResult)
+        assertNull(vm.state.value.onNasAtVerification)
+    }
+
+    @Test
+    fun `a check that ends after the NAS folder changed stores no result and stops running`() = runTest {
+        val answer = CompletableDeferred<VerifyResult>()
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { answer.await() })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        settings.value = complete.copy(photoBaseDir = "/other")
+        answer.complete(VerifyResult.Checked(checked = 7, missing = 1))
+
+        assertNull(vm.state.value.verifyResult)
+        assertNull(vm.state.value.onNasAtVerification)
         assertFalse(vm.state.value.verifying)
     }
 

@@ -36,7 +36,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Index existing NAS photos**: scan the configured photo backup root, or a folder inside it, without moving, uploading, deleting, or changing files, folders, or dates. Arbitrary subfolder layouts are kept. Extra backup roots and hidden or NAS system folders, including the database backup folder, are not included. The scan reads file contents, follows the Wi-Fi preference, and offers progress, cancel, and resume. Discard a paused unfinished scan to choose another folder; indexed results and original protection remain.
 - **Original protection**: indexed pre-existing files are protected from automatic backup moves and replacements. Older backups without proof that this app uploaded them are protected too. An explicit NAS delete still requires confirmation and fresh checks. Portable database copies retain conservative path restrictions but not index jobs, hashes, host identity, or upload provenance.
 - **Content matches**: compare phone originals by size and SHA-256, not by name. A later backup can reuse a NAS copy only after a fresh content and scope check.
-- **Phone viewer NAS status**: the full-screen phone viewer shows whether the item is on the NAS, not on the NAS, or unknown. This is the last known backup or verification status, not a new network check.
+- **Phone viewer NAS status**: the full-screen phone viewer shows whether the item is on the NAS, not on the NAS, in an earlier NAS folder, or unknown. This is the last known backup or verification status, not a new network check.
 - **Locking**: mark photos as locked to prevent accidental deletion.
 - **Sharing**: share one or more photos or videos from the phone or the NAS. NAS files are first copied to the phone; copies older than 1 day are removed at the next app start.
 - **Deletion**: explicitly delete photos from NAS using full-screen swipe left or red delete button (the app always asks first: a confirmation, or a choice for the phone copy; then undo ~5s; locked NAS items block deletion; locked or non-MediaStore phone copies block the phone-delete option only). See [Important scope note](#important-scope-note) below.
@@ -75,11 +75,12 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.
 - **On NAS (last verification)**: tracked backup records found in reachable configured base folders at the last successful NAS check, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
+- **In an earlier NAS folder**: files backed up to a NAS folder that is not set now. They have their own count, shown only when there are any, and do not count as safely on the NAS.
 - **Indexed NAS inventory**: a separate count of distinct physical NAS paths in the current photo root. It can be partial or historical and is not the tracked backup count or proof that a file is safe now.
 - **Notifications**: when backup needs attention (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable), a notification shows "Backup needs attention".
 - **Offline waits**: if wifi or charging conditions are not met, backup status shows "Waiting for wifi or charging...".
 - **Failed files list**: appears automatically in Status when any files fail to back up.
-- **Verify NAS**: check that files backed up are still there. The app categorizes missing files:
+- **Verify NAS**: check that files backed up are still there. The result also tells how many files were not checked, because they belong to another NAS folder or their folder is not there. The app categorizes missing files:
   - **On NAS, gone from phone**: can be restored to phone
   - **On phone, gone from NAS**: can be backed up again
   - **Gone from both**: only reported for awareness
@@ -105,7 +106,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Open a photo** in the Phone tab, then **swipe left** to delete it.
 - **What happens depends on your setting** (default: delete phone only if already on NAS):
   - Delete only from phone
-  - Delete from phone only if already safely on NAS (otherwise the photo stays and the app shows why: not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue). This uses the last backup and NAS check, so it also works offline.
+  - Delete from phone only if already safely on NAS (otherwise the photo stays and the app shows why: not yet safely on NAS, also when the copy is in an earlier NAS folder; changed after the backup; or a delete of its NAS copy is running or still open in the NAS delete queue). This uses the last backup and NAS check, so it also works offline.
   - Delete from both phone and NAS
   - Always ask (choose each time)
 - **When you choose "ask"**: the app offers two choices: Only from phone, or From phone and NAS. When the question does not say that the photo is not on the NAS, "Only from phone" also needs a backup of the current version.

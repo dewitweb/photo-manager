@@ -195,6 +195,8 @@
     <string name="status_not_configured">First configure the connection to your NAS.</string>
     <string name="status_go_to_settings">Go to settings</string>
     <string name="status_done">Safely on NAS</string>
+    <string name="status_other_folder">In an earlier NAS folder</string>
+    <string name="status_other_folder_explanation">These files are not in the NAS folder that is set now. The app does not count them as safe.</string>
     <string name="status_on_nas_at_verification">On NAS (last verification)</string>
     <string name="status_count_unknown">Unknown</string>
     <string name="status_pending">Still to be backed up</string>
@@ -219,6 +221,14 @@
         <item quantity="one">1 file is missing on the NAS. It will only be backed up again if you choose.</item>
         <item quantity="other">%1$d files are missing on the NAS. They will only be backed up again if you choose.</item>
     </plurals>
+    <plurals name="status_verify_present">
+        <item quantity="one">1 checked file is still on the NAS.</item>
+        <item quantity="other">%1$d checked files are still on the NAS.</item>
+    </plurals>
+    <plurals name="status_verify_not_checked">
+        <item quantity="one">1 file was not checked. It belongs to another NAS folder, or its folder is not there now.</item>
+        <item quantity="other">%1$d files were not checked. They belong to another NAS folder, or their folder is not there now.</item>
+    </plurals>
     <string name="status_missing">Deleted by another app</string>
     <string name="status_show_missing">View deleted files</string>
     <string name="status_phone_gone">Deleted from phone</string>
@@ -226,6 +236,7 @@
     <string name="missing_title">Files deleted by another app</string>
     <string name="missing_phone">Deleted from phone, still on NAS:</string>
     <string name="missing_phone_folder">Deleted from phone, still on NAS (can only be restored via NAS):</string>
+    <string name="missing_phone_outside">Removed from the phone; the copy is in an earlier NAS folder and was not checked:</string>
     <string name="missing_nas">Deleted from NAS, still on phone:</string>
     <string name="missing_both">Deleted from both phone and NAS (the app cannot restore them):</string>
     <plurals name="missing_more">

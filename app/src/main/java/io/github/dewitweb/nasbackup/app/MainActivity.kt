@@ -81,6 +81,7 @@ import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
@@ -421,6 +422,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
         val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+        val nasSettings by container.settings.settings.collectAsStateWithLifecycle<NasSettings?>(initialValue = null)
         val updates = container.updates
         val updateStored by updates.stored.collectAsStateWithLifecycle(initialValue = null)
         val updatePhase by updates.phase.collectAsStateWithLifecycle()
@@ -694,7 +696,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
-        val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
+        val missing = nasSettings?.let { MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null }, it) }
         val group = missingGroup
         if (group != null) {
             // One group of the warning; closing it, or the last item resolved, shows the warning again with fresh rows.
@@ -709,7 +711,7 @@ class MainActivity : ComponentActivity() {
                 lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { container.nasImages.takenAt(it) } },
                 videoPlayer = { source, modifier -> ExoVideoPlayer(source, container::nasVideoConnection, modifier) },
             )
-        } else if (!missing.isEmpty) {
+        } else if (missing != null && !missing.isEmpty) {
             val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows.map { it.key }) } }
             MissingFilesDialog(
                 groups = missing,
@@ -732,7 +734,7 @@ class MainActivity : ComponentActivity() {
                     missingGroupVm.open(kind, if (kind == MissingPhotoGroupKind.PHONE_GONE) missing.restorable else missing.nas)
                 },
                 onOk = {
-                    acknowledge(missing.restorable + missing.phoneOnly + missing.nas + missing.both)
+                    acknowledge(missing.restorable + missing.phoneOnly + missing.phoneOutside + missing.nas + missing.both)
                     showAllMissing = false
                 },
                 onDismiss = { if (showAllMissing) showAllMissing = false },

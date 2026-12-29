@@ -14,7 +14,7 @@ import org.junit.Test
 class DeletePolicyTest {
     private val target = PhoneTarget("media:1", "content://media/1")
     private val path = "/photo/Camera/2026/12/a.jpg"
-    private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path)
+    private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path, inNasRoot = true)
     private val phoneOnly = DeletePlan(phone = listOf(target))
     private val phoneWithBackup = phoneOnly.copy(requireBackup = true)
 
@@ -182,7 +182,8 @@ class DeletePolicyTest {
     private fun batchItem(id: Int, remote: String? = "/photo/$id.jpg", locked: Boolean = false, refs: Set<Int> = setOf(id)) = BatchPhoneFacts(
         PhoneFacts(
             PhoneTarget("media:$id", "content://media/$id"), locked,
-            status = if (remote == null) BackupStatus.PENDING else BackupStatus.DONE, remotePath = remote, nasSharedWithOthers = refs.size > 1,
+            status = if (remote == null) BackupStatus.PENDING else BackupStatus.DONE, remotePath = remote,
+            inNasRoot = remote != null, nasSharedWithOthers = refs.size > 1,
         ),
         refs.mapTo(HashSet()) { "media:$it" },
     )

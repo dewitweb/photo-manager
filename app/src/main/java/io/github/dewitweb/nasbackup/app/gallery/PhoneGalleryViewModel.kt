@@ -14,6 +14,8 @@ import io.github.dewitweb.nasbackup.app.delete.BatchSummary
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
@@ -56,12 +58,26 @@ data class PhoneItem(
     val capturedAtMillis: Long = 0,
     /** Locked against deleting from the phone. */
     val locked: Boolean = false,
+    /** Backed up, but the NAS copy is not in the NAS folder set up now. */
+    val inOtherFolder: Boolean = false,
 )
+
+/** The backup status of the phone file [key]; [inOtherFolder] as in [PhoneItem.inOtherFolder]. */
+data class PhoneBackup(val key: String, val status: BackupStatus, val inOtherFolder: Boolean)
+
+/** The backup status per phone file of [source], judged by the NAS folder in [settings]. */
+fun phoneBackups(source: String, rows: Flow<List<KeyStatus>>, settings: Flow<NasSettings>): Flow<List<PhoneBackup>> =
+    combine(rows, settings) { list, current ->
+        list.map { row ->
+            val backedUp = row.status == BackupStatus.DONE || row.status == BackupStatus.PHONE_GONE
+            PhoneBackup(row.key, row.status, backedUp && !current.isInNasRoot(source, row.remotePath))
+        }
+    }
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
 /** NAS presence from the last known backup or verification status, not a live NAS check. */
-enum class NasPresence { PRESENT, ABSENT, UNKNOWN }
+enum class NasPresence { PRESENT, ABSENT, OTHER_FOLDER, UNKNOWN }
 
 /** Where a grouped delete of the Phone-tab selection waits for the user. */
 sealed interface PhoneDeleteStep {
@@ -109,10 +125,13 @@ data class PhoneGalleryState(
     /** All items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
 
-    fun nasPresenceOf(key: String): NasPresence = when (items.firstOrNull { it.key == key }?.status) {
-        BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
-        BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
-        BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
+    fun nasPresenceOf(key: String): NasPresence {
+        val item = items.firstOrNull { it.key == key }
+        return when (item?.status) {
+            BackupStatus.DONE, BackupStatus.PHONE_GONE -> if (item.inOtherFolder) NasPresence.OTHER_FOLDER else NasPresence.PRESENT
+            BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
+            BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
+        }
     }
 
     val lockedKeys: Set<String> get() = items.filter { it.locked }.mapTo(HashSet()) { it.key }
@@ -139,7 +158,7 @@ data class PhoneGalleryState(
  */
 class PhoneGalleryViewModel(
     private val scan: suspend () -> List<ScannedFile>,
-    statuses: Flow<List<KeyStatus>>,
+    statuses: Flow<List<PhoneBackup>>,
     private val zone: ZoneId = ZoneId.systemDefault(),
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
@@ -180,13 +199,13 @@ class PhoneGalleryViewModel(
     private val tapped = MutableStateFlow(false)
     private val refreshing = MutableStateFlow(false)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { shown, keyStatuses, locked, (folders, descending), open ->
+    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { shown, backups, locked, (folders, descending), open ->
         when (val scanned = shown.scan) {
             null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
             is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
             is Scan.Files -> PhoneGalleryState(
                 loading = false,
-                months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
+                months = group(scanned.files, backups.associateBy { it.key }, locked.toSet()),
                 byFolder = folders,
                 folderSortDescending = descending,
                 openFolder = open.takeIf { folders },
@@ -454,14 +473,15 @@ class PhoneGalleryViewModel(
         }
     }
 
-    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =
+    private fun group(files: List<ScannedFile>, backups: Map<String, PhoneBackup>, locked: Set<String>): List<MonthGroup> =
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
                 MonthGroup(month, inMonth.map { PhoneItem(
-                        it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
+                        it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, backups[it.key]?.status,
                         folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
                         locked = it.key in locked,
+                        inOtherFolder = backups[it.key]?.inOtherFolder == true,
                     ) })
             }
 

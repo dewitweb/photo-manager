@@ -94,10 +94,12 @@ data class PhoneFacts(
     val locked: Boolean,
     val status: BackupStatus?,
     val remotePath: String?,
+    /** [remotePath] is in the NAS folder set up now; a copy in an earlier folder does not count as a backup. */
+    val inNasRoot: Boolean,
     val nasLocked: Boolean = false,
     val nasSharedWithOthers: Boolean = false,
 ) {
-    val onNas: Boolean get() = status == BackupStatus.DONE && remotePath != null
+    val onNas: Boolean get() = status == BackupStatus.DONE && remotePath != null && inNasRoot
 }
 
 /** A phone file whose backup is the NAS file; only MediaStore files can go to the Android trash. */

@@ -7,6 +7,9 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.settings.nasRoot
+import io.github.dewitweb.nasbackup.app.settings.nasRootOf
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -22,8 +25,12 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 sealed interface VerifyResult {
-    /** [missing] of the [checked] files with a NAS path were not on the NAS; nothing is uploaded without the user's consent. */
-    data class Checked(val checked: Int, val missing: Int) : VerifyResult
+    /**
+     * [missing] of the [checked] files with a NAS path were not on the NAS; nothing is uploaded without the user's consent.
+     * [notChecked]: files recorded as on the NAS that this check says nothing about, because their copy is not in the NAS
+     * folder set up now or that folder is not there.
+     */
+    data class Checked(val checked: Int, val missing: Int, val notChecked: Int = 0) : VerifyResult
     data object Unreachable : VerifyResult
 
     /** Wrong password or unknown/changed host key: fix it in the settings. */
@@ -38,7 +45,8 @@ sealed interface VerifyResult {
  * whose NAS file has another size than its content, or is the proven copy of other content. Only a missing file is
  * compared like this: a backed-up one was compared by content, so another size recorded for it never makes it missing.
  * A file counts as missing only when the NAS answered and its configured base folder exists: a failed connection or a
- * missing base folder (e.g. an unmounted share) never marks anything missing. Changes are compare-and-set on the status
+ * missing base folder (e.g. an unmounted share) never marks anything missing. Such a file, and one whose copy is not in
+ * the folder set up for its source now, is left as it is and told as not checked. Changes are compare-and-set on the status
  * and NAS path that were checked, under [nasLock], which NAS moves and deletes also hold.
  */
 class NasVerifier(
@@ -69,10 +77,12 @@ class NasVerifier(
 
     private suspend fun check(settings: NasSettings): Pair<VerifyResult, List<NasFact>> {
         val rows = dao.checkable()
-        val roots = listOf(settings.photoBaseDir, settings.folderBaseDir).filter { it.isNotBlank() }.map(RemotePaths::normalizeBaseDir).distinct()
+        val roots = listOfNotNull(nasRoot(settings.photoBaseDir), nasRoot(settings.folderBaseDir)).distinct()
+        var notChecked = 0
         val (present, absent) = connector(settings.sftpConfigs())().use { remote ->
             val reachable = roots.filter { remote.stat(it)?.isDirectory == true }
-            val checked = rows.filter { row -> reachable.any { row.remotePath!!.startsWith("$it/") } }
+            val (checked, unchecked) = rows.partition { it.isInNasRoot(settings) && settings.nasRootOf(it.source) in reachable }
+            notChecked = unchecked.count { !it.nasCopyMissing }
             val proven = rows.filterNot { it.nasCopyMissing }.groupBy({ it.remotePath!! }, { it.sha256 })
             val missing = checked.groupBy { RemotePaths.parent(it.remotePath!!) }.flatMap { (dir, files) ->
                 val sizes = if (remote.stat(dir)?.isDirectory == true) {
@@ -106,7 +116,7 @@ class NasVerifier(
             val now = if (to == null) row.status else to.takeIf { dao.transition(row.key, row.status, it, row.remotePath!!) == 1 }
             if (now != null) facts += NasFact(row.key, row.remotePath!!, row.sha256, now, present = true)
         }
-        return VerifyResult.Checked(present.size + absent.size, absent.size) to facts
+        return VerifyResult.Checked(present.size + absent.size, absent.size, notChecked) to facts
     }
 
     private val BackupFileEntity.nasCopyMissing: Boolean

@@ -206,6 +206,24 @@ class PhoneGalleryScreenTest {
     }
 
     @Test
+    fun a_copy_in_an_earlier_nas_folder_is_not_shown_as_safe() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, inOtherFolder = true))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+
+        compose.onNodeWithContentDescription("In een eerdere NAS-map").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Veilig op de NAS").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_phone_gone_copy_in_an_earlier_nas_folder_gets_the_same_grey_badge() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.PHONE_GONE, inOtherFolder = true))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+
+        compose.onNodeWithContentDescription("In een eerdere NAS-map").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Verwijderd van de telefoon").assertDoesNotExist()
+    }
+
+    @Test
     fun shows_no_backup_status_without_a_NAS() {
         val items = listOf(
             PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE),

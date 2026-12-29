@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
@@ -49,7 +50,7 @@ class NasVerifierTest {
     fun tearDown() = db.close()
 
     private suspend fun backedUp(key: String, remotePath: String, status: BackupStatus = BackupStatus.DONE) = db.files().upsert(
-        listOf(BackupFileEntity(key, "media", "u", remotePath.substringAfterLast('/'), "a", 1, 1, 1, status, "sha", remotePath)),
+        listOf(BackupFileEntity(key, key.substringBefore(':'), "u", remotePath.substringAfterLast('/'), "a", 1, 1, 1, status, "sha", remotePath)),
     )
 
     private fun verifier(dispatcher: CoroutineDispatcher) = NasVerifier(db.files(), { { connect() } }, dispatcher)
@@ -80,7 +81,7 @@ class NasVerifierTest {
 
         val result = verifier(StandardTestDispatcher(testScheduler)).verify(settings.copy(folderBaseDir = "/backup"))
 
-        assertEquals(VerifyResult.Checked(checked = 0, missing = 0), result)
+        assertEquals(VerifyResult.Checked(checked = 0, missing = 0, notChecked = 2), result)
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
         assertEquals(BackupStatus.DONE, db.files().get("folder:1")!!.status)
 
@@ -88,6 +89,55 @@ class NasVerifierTest {
         connect = { object : RemoteFs by nas.connect() { override fun list(path: String) = throw RemoteFsException("timeout") } }
         assertEquals(VerifyResult.Unreachable, verifier(StandardTestDispatcher(testScheduler)).verify(settings))
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    private suspend fun statuses(vararg keys: String) = keys.map { db.files().get(it)!!.status }
+
+    @Test
+    fun `regression - copies outside the NAS folder set up now are told as not checked and stay as they are`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        nas.put("/photoB/b.jpg", byteArrayOf(1))
+        backedUp("media:1", "/photo/a.jpg")
+        backedUp("media:2", "/photoB/b.jpg")
+        backedUp("media:3", "/old/c.jpg", BackupStatus.PHONE_GONE)
+        backedUp("media:4", "/old/d.jpg", BackupStatus.PHONE_GONE)
+        db.files().upsert(listOf(db.files().get("media:4")!!.copy(lastError = DELETED_IN_APP)))
+        // Already known as missing: nothing new to tell.
+        backedUp("media:5", "/old/e.jpg", BackupStatus.NAS_GONE)
+
+        val (result, facts) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings)
+
+        assertEquals(VerifyResult.Checked(checked = 1, missing = 0, notChecked = 3), result)
+        assertEquals(listOf("media:1"), facts.map { it.key })
+        assertEquals(
+            listOf(BackupStatus.DONE, BackupStatus.DONE, BackupStatus.PHONE_GONE, BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE),
+            statuses("media:1", "media:2", "media:3", "media:4", "media:5"),
+        )
+        assertEquals(DELETED_IN_APP, db.files().get("media:4")!!.lastError)
+    }
+
+    @Test
+    fun `regression - swapped NAS folders are checked per source`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        nas.put("/backup/Docs/b.pdf", byteArrayOf(1))
+        backedUp("media:1", "/photo/a.jpg")
+        backedUp("folder:1", "/backup/Docs/b.pdf")
+        val swapped = settings.copy(photoBaseDir = "/backup", folderBaseDir = "/photo")
+
+        assertEquals(VerifyResult.Checked(0, 0, notChecked = 2), verifier(StandardTestDispatcher(testScheduler)).verify(swapped))
+        assertEquals(VerifyResult.Checked(2, 0), verifier(StandardTestDispatcher(testScheduler)).verify(settings.copy(folderBaseDir = "/backup")))
+    }
+
+    @Test
+    fun `regression - files of a NAS folder that is not there or not set up are told as not checked`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        backedUp("media:1", "/photo/a.jpg")
+        backedUp("folder:1", "/backup/Docs/b.pdf")
+        for (dir in listOf("/backup", "")) {
+            val result = verifier(StandardTestDispatcher(testScheduler)).verify(settings.copy(folderBaseDir = dir))
+            assertEquals(VerifyResult.Checked(checked = 1, missing = 0, notChecked = 1), result)
+            assertEquals(listOf(BackupStatus.DONE), statuses("folder:1"))
+        }
     }
 
     @Test
@@ -136,7 +186,7 @@ class NasVerifierTest {
         backedUp("media:done", "/photo/done.jpg")
         backedUp("media:trashed", "/photo/trashed.jpg", BackupStatus.PHONE_GONE)
 
-        val (result, facts) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings)
+        val (result, facts) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings.copy(folderBaseDir = "/photo"))
 
         assertEquals(VerifyResult.Checked(checked = 6, missing = 2), result)
         assertEquals(setOf("media:other", "media:gone"), facts.filterNot { it.present }.map { it.key }.toSet())

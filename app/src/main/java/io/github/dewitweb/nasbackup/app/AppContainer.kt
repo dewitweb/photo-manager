@@ -96,6 +96,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -129,6 +130,7 @@ import io.github.dewitweb.nasbackup.app.gallery.NasNotConfiguredException
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.NasVideoConnection
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
+import io.github.dewitweb.nasbackup.app.gallery.phoneBackups
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
@@ -1434,7 +1436,8 @@ class AppContainer(private val context: Context) {
     fun phoneGalleryViewModel() = PhoneGalleryViewModel(
         scan = { withContext(Dispatchers.IO) { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) } },
         changes = MediaStoreChanges.of(context.contentResolver),
-        statuses = database.files().statuses(MediaStoreScanner.SOURCE),
+        statuses = phoneBackups(MediaStoreScanner.SOURCE, database.files().statuses(MediaStoreScanner.SOURCE), settings.settings)
+            .flowOn(Dispatchers.Default),
         locks = database.locks().locked(LockScope.PHONE),
         setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
         byFolder = settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),

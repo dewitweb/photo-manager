@@ -67,6 +67,8 @@ First fill in **Folder for selected folders** on the NAS (see [Choose backup tar
 ### Verify files on NAS
 1. Tap **Verify NAS** to check that backed up files are still there.
    **On NAS (last verification)** counts tracked backup records found in reachable configured base folders, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
+   If files belong to another NAS folder than the one that is set now, or their folder is not there, the result tells how many files were not checked.
+   **In an earlier NAS folder** is shown when files were backed up to a NAS folder that is not set now. They do not count as **Safely on NAS**. The app does not change or delete them on the NAS.
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
@@ -110,7 +112,7 @@ In the Phone or NAS tab, open an item and tap Share, or long-press, tap Select, 
 
 ### Check NAS status from the phone viewer
 1. Open the **Phone** tab and tap a photo or video.
-2. The viewer shows whether its NAS copy is present, missing or unknown. This is the last known backup or verification status, not a new NAS check.
+2. The viewer shows whether its NAS copy is present, missing, in an earlier NAS folder or unknown. This is the last known backup or verification status, not a new NAS check.
 
 To show new photos or videos at once, tap **Refresh** at the top of the **Phone** tab. The list scrolls to the top when the scan is done.
 
@@ -120,11 +122,11 @@ To show new photos or videos at once, tap **Refresh** at the top of the **Phone*
 3. **Swipe right**: locks a photo (see [Lock or unlock media](#lock-or-unlock-media) for how to unlock).
 4. Set the **swipe setting** in Settings > Synchronization > Swipe left in Phone tab. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
-   - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue).
+   - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, also when the copy is in an earlier NAS folder; changed after the backup; or a delete of its NAS copy is running or still open in the NAS delete queue).
      The app does not contact the NAS when you delete. It uses its last backup record and the last NAS check, so this also works offline. If something outside the app removed the NAS file after that check, the app does not know yet and the delete goes on; the next successful check then lists the photo as deleted from both phone and NAS. If you are not sure the NAS copy is still there, tap **Status > Verify NAS** first. The photo stays in Android's trash for 30 days.
    - **Delete from both**: removes from phone (to Android trash) and removes from NAS once the NAS can be reached. The NAS delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
    - **Always ask**: prompts you to choose delete phone only, or delete from both phone and NAS.
-5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
+5. **If the NAS copy is locked, shared with another photo, or in an earlier NAS folder**: the NAS copy is kept and the app shows why. The phone copy is still deleted.
 6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). The NAS file waits in a queue on this phone and is deleted when the NAS can be reached, also after the app restarted. Right before that the app checks it again (same NAS, same content, no other backup record refers to it, not locked); if anything changed, it is kept. Android decides the exact time: the app tries after a backup or NAS check, when you open it, and while the NAS cannot be reached again after 15 minutes, then less often (at most every 6 hours); with **Wi-Fi only** it waits for Wi-Fi. When you start a restore of the photo before that, the NAS deletion is paused; a completed restore cancels it. If the restore fails, the NAS file stays kept until you choose. A NAS deletion already sent cannot be stopped. It can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
 
 ### If you leave the app during a phone delete

@@ -399,6 +399,22 @@ class BackupDatabaseTest {
     }
 
     @Test
+    fun `status counts keep files of different NAS folders and sources apart`() = runTest {
+        val paths = listOf("/A/2026/a.jpg", "/A/2026/b_%.jpg", "/AB/2026/c.jpg", "/my_100%/d.jpg", "/myX100%/e.jpg")
+        dao.upsert(paths.mapIndexed { i, path -> scannedRow(i).copy(status = BackupStatus.DONE, sha256 = "s$i", remotePath = path) })
+        dao.upsert(listOf(scannedRow(9).copy(key = "folder:9", source = "folder", status = BackupStatus.DONE, sha256 = "s9", remotePath = "/A/2026/f.jpg")))
+
+        assertEquals(
+            setOf(
+                StatusCount(BackupStatus.DONE, "media", "/A/2026/a.jpg", 2), StatusCount(BackupStatus.DONE, "media", "/AB/2026/c.jpg", 1),
+                StatusCount(BackupStatus.DONE, "media", "/my_100%/d.jpg", 1), StatusCount(BackupStatus.DONE, "media", "/myX100%/e.jpg", 1),
+                StatusCount(BackupStatus.DONE, "folder", "/A/2026/f.jpg", 1),
+            ),
+            dao.statusCounts().first().toSet(),
+        )
+    }
+
+    @Test
     fun `excluded file is not pending and stays excluded after it changed`() = runTest {
         dao.applyScan("media", listOf(scanned(1), scanned(2)))
         dao.markDone("media:1", "abc", "/p", at = 9)

@@ -10,6 +10,11 @@
 
 ### Back-up
 - Als je de NAS of een NAS-map wijzigt tijdens een back-up, stopt die back-up en begint hij opnieuw voor het nieuwe doel. Een back-up naar de oude map loopt niet meer door.
+- Na het instellen van een andere NAS-map tellen bestanden in de eerdere map niet meer als "Veilig op de NAS". De Status-tab toont ze op een aparte regel en de Telefoon-tab markeert ze.
+- De NAS-controle meldt nu hoeveel bestanden niet zijn gecontroleerd, omdat ze bij een andere NAS-map horen of omdat hun map er niet is. De app zegt dan niet meer dat alle bestanden op de NAS staan.
+
+### Verwijderen
+- "Alleen verwijderen als op de NAS" bewaart nu een foto waarvan de NAS-kopie niet in de NAS-map staat die nu is ingesteld. Als je van beide verwijdert, blijft die NAS-kopie bewaard.
 
 ### Terugzetten
 - Als er een back-up loopt, toont het terugzetten van een database nu dat het wacht. Je kunt het wachten annuleren.

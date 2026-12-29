@@ -27,6 +27,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.gallery.NasImage
 import io.github.dewitweb.nasbackup.app.gallery.NasThumbnail
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.MissingAction
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
@@ -108,6 +109,7 @@ class MissingGroupViewerTest {
                 row("p", BackupStatus.PHONE_GONE), row("f", BackupStatus.PHONE_GONE, source = "folder"),
                 row("n", BackupStatus.NAS_GONE), row("x", BackupStatus.BOTH_GONE),
             ),
+            NasSettings(photoBaseDir = "/nas", folderBaseDir = "/nas"),
         )
         val views = mutableListOf<MissingPhotoGroupKind>()
         var ok = 0

@@ -36,17 +36,21 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status IN ('PENDING', 'FAILED') ORDER BY captured_at DESC")
     suspend fun pending(): List<BackupFileEntity>
 
-    /** Files the app trashed itself ([DELETED_IN_APP]) count as missing only when their NAS copy is missing too. */
+    /**
+     * Files the app trashed itself ([DELETED_IN_APP]) count as missing only when their NAS copy is missing too. Counted per
+     * NAS folder (the rtrim leaves the path up to its last slash), so the caller can tell which are in the folder set up now.
+     */
     @Query(
-        "SELECT status, COUNT(*) AS count FROM backup_files " +
-            "WHERE NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') GROUP BY status",
+        "SELECT status, source, MIN(remote_path) AS remotePath, COUNT(*) AS count FROM backup_files " +
+            "WHERE NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') " +
+            "GROUP BY status, source, rtrim(remote_path, replace(remote_path, '/', ''))",
     )
     fun statusCounts(): Flow<List<StatusCount>>
 
     @Query("SELECT * FROM backup_files WHERE status = 'FAILED' ORDER BY captured_at DESC")
     fun failed(): Flow<List<BackupFileEntity>>
 
-    @Query("SELECT `key`, status FROM backup_files WHERE source = :source")
+    @Query("SELECT `key`, status, remote_path AS remotePath FROM backup_files WHERE source = :source")
     fun statuses(source: String): Flow<List<KeyStatus>>
 
     @Upsert
@@ -151,9 +155,9 @@ interface BackupFileDao {
     @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND remote_path = :remotePath AND status = 'DONE')")
     suspend fun hasDoneAt(sha256: String, remotePath: String): Boolean
 
-    /** Whether another file than [key] with this content is backed up, e.g. after the row of a duplicate was resolved. */
-    @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status = 'DONE' AND remote_path IS NOT NULL)")
-    suspend fun hasOtherDone(sha256: String, key: String): Boolean
+    /** The other files than [key] with this content that are backed up, e.g. after the row of a duplicate was resolved. */
+    @Query("SELECT * FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status = 'DONE' AND remote_path IS NOT NULL")
+    suspend fun otherDone(sha256: String, key: String): List<BackupFileEntity>
 
     /** Files missing on the phone that the user was not told about yet. */
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")

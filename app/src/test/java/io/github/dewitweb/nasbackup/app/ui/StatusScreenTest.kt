@@ -3,6 +3,12 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +28,7 @@ import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
+import io.github.dewitweb.nasbackup.app.status.verifyText
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -149,6 +156,34 @@ class StatusScreenTest {
         compose.onNodeWithTag("verifyNas").performClick()
         assertEquals(listOf("verify"), clicks)
         compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.")
+    }
+
+    @Test
+    fun files_in_an_earlier_nas_folder_have_their_own_line() {
+        show(StatusUiState(configured = true, done = 3, inOtherFolder = 4))
+        compose.onNodeWithTag("countDone").assertTextEquals("3")
+        compose.onNodeWithTag("countOtherFolder").assertTextEquals("4")
+        compose.onNodeWithText("In een eerdere NAS-map").assertIsDisplayed()
+    }
+
+    @Test
+    fun no_line_for_an_earlier_nas_folder_without_such_files() {
+        show(StatusUiState(configured = true, done = 3))
+        compose.onNodeWithTag("countOtherFolder").assertDoesNotExist()
+    }
+
+    @Test
+    fun verify_result_never_says_all_files_are_there_when_some_were_not_checked() {
+        var result by mutableStateOf(VerifyResult.Checked(checked = 0, missing = 0, notChecked = 2))
+        compose.setContent { Text(verifyText(result), Modifier.testTag("text")) }
+        val notChecked = "2 bestanden zijn niet gecontroleerd. Ze horen bij een andere NAS-map, of hun map is er nu niet."
+        compose.onNodeWithTag("text").assertTextEquals(notChecked)
+        result = VerifyResult.Checked(checked = 5, missing = 0, notChecked = 2)
+        compose.onNodeWithTag("text").assertTextEquals("5 gecontroleerde bestanden staan nog op de NAS. $notChecked")
+        result = VerifyResult.Checked(checked = 5, missing = 3, notChecked = 2)
+        compose.onNodeWithTag("text").assertTextEquals("3 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest. $notChecked")
+        result = VerifyResult.Checked(checked = 5, missing = 0)
+        compose.onNodeWithTag("text").assertTextEquals("Alle 5 geback-upte bestanden staan nog op de NAS.")
     }
 
     @Test

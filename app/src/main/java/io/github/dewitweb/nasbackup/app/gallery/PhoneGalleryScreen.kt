@@ -263,7 +263,7 @@ private fun Tile(item: PhoneItem, tiles: TileActions) {
         if (item.kind == MediaKind.VIDEO) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
-        if (tiles.showStatus) StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (tiles.showStatus) StatusBadge(item.status, item.inOtherFolder, Modifier.align(Alignment.BottomEnd).padding(4.dp))
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         if (tiles.selection.active) SelectionMark(item.key in tiles.selection.keys)
     }
@@ -287,14 +287,18 @@ private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Uni
 private fun folderName(name: String) = name.ifEmpty { stringResource(R.string.gallery_phone_other_folder) }
 
 @Composable
-private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
+private fun StatusBadge(status: BackupStatus?, inOtherFolder: Boolean, modifier: Modifier) {
     val (icon, tint, label) = when (status) {
-        BackupStatus.DONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
+        BackupStatus.DONE ->
+            if (inOtherFolder) Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_other_folder)
+            else Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
         BackupStatus.FAILED -> Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, R.string.status_failed)
         BackupStatus.PENDING, null -> Triple(Icons.Default.CloudUpload, Color.Gray, R.string.status_pending)
         BackupStatus.EXCLUDED -> Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_excluded)
         BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> Triple(Icons.Default.CloudOff, MaterialTheme.colorScheme.error, R.string.status_nas_gone)
-        BackupStatus.PHONE_GONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_phone_gone)
+        BackupStatus.PHONE_GONE ->
+            if (inOtherFolder) Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_other_folder)
+            else Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_phone_gone)
     }
     Icon(
         icon,

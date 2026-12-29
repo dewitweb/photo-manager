@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,6 +28,8 @@ import kotlinx.coroutines.launch
 data class StatusUiState(
     val configured: Boolean = false,
     val done: Int = 0,
+    /** Backed-up files whose NAS copy is not in the NAS folder set up now: neither safe nor waiting. */
+    val inOtherFolder: Int = 0,
     /** Tracked backup records found on the NAS at the last successful verification. */
     val onNasAtVerification: Int? = null,
     val indexedNasPaths: Long? = null,
@@ -76,7 +79,7 @@ class StatusViewModel(
                 }
                 val previous = currentSettings.value
                 val changed = previous != null && previous.scope != scope
-                if (changed) verification.value = verification.value.copy(onNasAtVerification = null)
+                if (changed) verification.value = verification.value.copy(onNasAtVerification = null, result = null)
                 currentSettings.value = SettingsSnapshot(settings, scope, (previous?.generation ?: 0L) + if (changed) 1L else 0L)
             }
         }
@@ -89,11 +92,15 @@ class StatusViewModel(
 
     private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
         val s = snapshot?.settings
-        val byStatus = c.associate { it.status to it.count }
+        val byStatus = c.groupBy { it.status }.mapValues { (_, counts) -> counts.sumOf { it.count } }
+        // While the settings are not read yet, a file counts as neither.
+        val doneInRoot = c.filter { it.status == BackupStatus.DONE }.groupBy { s?.isInNasRoot(it.source, it.remotePath) }
+            .mapValues { (_, counts) -> counts.sumOf { it.count } }
         val running = works.firstOrNull { it.state == WorkInfo.State.RUNNING }
         StatusUiState(
             configured = s?.problems()?.isEmpty() == true,
-            done = byStatus[BackupStatus.DONE] ?: 0,
+            done = doneInRoot[true] ?: 0,
+            inOtherFolder = doneInRoot[false] ?: 0,
             onNasAtVerification = if (snapshot?.scope != null && snapshot.generation == v.generation) v.onNasAtVerification else null,
             pending = byStatus[BackupStatus.PENDING] ?: 0,
             failed = byStatus[BackupStatus.FAILED] ?: 0,
@@ -130,11 +137,12 @@ class StatusViewModel(
         viewModelScope.launch {
             val result = verifyNas(snapshot.settings)
             val current = currentSettings.value
-            val count = if (result is VerifyResult.Checked && current != null && current.scope == snapshot.scope && current.generation == snapshot.generation) {
-                result.checked - result.missing
-            } else {
-                null
+            // A check that ends after the NAS scope changed stores no result; running still ends.
+            if (current == null || current.scope != snapshot.scope || current.generation != snapshot.generation) {
+                verification.value = Verification()
+                return@launch
             }
+            val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
             verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation)
         }
     }

@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.OriginalApproval
 import io.github.dewitweb.nasbackup.app.delete.OriginalContent
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -42,7 +44,7 @@ import java.time.ZoneId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneGalleryViewModelTest {
-    private val statuses = MutableStateFlow(listOf<KeyStatus>())
+    private val statuses = MutableStateFlow(listOf<PhoneBackup>())
     private var files = listOf<ScannedFile>()
     private var permission = true
 
@@ -229,7 +231,7 @@ class PhoneGalleryViewModelTest {
             file(2, "b.mp4", "2026-12-24T10:00:00Z"),
             file(3, "c.jpg", "2026-11-20T10:00:00Z"),
         )
-        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE))
+        statuses.value = listOf(PhoneBackup("media:1", BackupStatus.DONE, inOtherFolder = false))
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
 
@@ -240,8 +242,27 @@ class PhoneGalleryViewModelTest {
         assertEquals(listOf("media:3", "media:1"), months[1].items.map { it.key })
         assertEquals(listOf(null, BackupStatus.DONE), months[1].items.map { it.status })
 
-        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE), KeyStatus("media:3", BackupStatus.FAILED))
+        statuses.value = listOf(PhoneBackup("media:1", BackupStatus.DONE, inOtherFolder = false), PhoneBackup("media:3", BackupStatus.FAILED, inOtherFolder = false))
         assertEquals(BackupStatus.FAILED, vm.state.value.months[1].items[0].status)
+    }
+
+    @Test
+    fun `regression - a copy in another NAS folder than the one set up now is not shown as on the NAS`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"), file(2, "b.jpg", "2026-11-04T10:00:00Z"), file(3, "c.jpg", "2026-11-05T10:00:00Z"))
+        val rows = listOf(
+            KeyStatus("media:1", BackupStatus.DONE, "/photo/a.jpg"), KeyStatus("media:2", BackupStatus.DONE, "/photoB/b.jpg"),
+            KeyStatus("media:3", BackupStatus.PENDING, null),
+        )
+        val settings = MutableStateFlow(NasSettings(photoBaseDir = "/photo"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { phoneBackups("media", flowOf(rows), settings).collect { statuses.value = it } }
+        fun shown() = (1..3).map { vm.state.value.nasPresenceOf("media:$it") }
+
+        assertEquals(listOf(NasPresence.PRESENT, NasPresence.OTHER_FOLDER, NasPresence.UNKNOWN), shown())
+        assertEquals(listOf("media:2"), vm.state.value.items.filter { it.inOtherFolder }.map { it.key })
+        settings.value = NasSettings(photoBaseDir = "/photoB")
+        assertEquals(listOf(NasPresence.OTHER_FOLDER, NasPresence.PRESENT, NasPresence.UNKNOWN), shown())
     }
 
     @Test
@@ -255,7 +276,7 @@ class PhoneGalleryViewModelTest {
 
         assertEquals(NasPresence.UNKNOWN, vm.state.value.nasPresenceOf(key))
         for (status in BackupStatus.entries) {
-            statuses.value = listOf(KeyStatus(key, status), KeyStatus(otherKey, BackupStatus.DONE))
+            statuses.value = listOf(PhoneBackup(key, status, inOtherFolder = false), PhoneBackup(otherKey, BackupStatus.DONE, inOtherFolder = false))
             val expected = when (status) {
                 BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
                 BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT

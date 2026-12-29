@@ -195,6 +195,8 @@
     <string name="status_not_configured">Stel eerst de verbinding met je NAS in.</string>
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>
+    <string name="status_other_folder">In een eerdere NAS-map</string>
+    <string name="status_other_folder_explanation">Deze bestanden staan niet in de NAS-map die nu is ingesteld. De app telt ze niet als veilig.</string>
     <string name="status_on_nas_at_verification">Op NAS (laatste controle)</string>
     <string name="status_count_unknown">Onbekend</string>
     <string name="status_pending">Nog te back-uppen</string>
@@ -219,6 +221,14 @@
         <item quantity="one">1 bestand ontbreekt op de NAS. Het wordt alleen opnieuw geback-upt als je dat kiest.</item>
         <item quantity="other">%1$d bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.</item>
     </plurals>
+    <plurals name="status_verify_present">
+        <item quantity="one">1 gecontroleerd bestand staat nog op de NAS.</item>
+        <item quantity="other">%1$d gecontroleerde bestanden staan nog op de NAS.</item>
+    </plurals>
+    <plurals name="status_verify_not_checked">
+        <item quantity="one">1 bestand is niet gecontroleerd. Het hoort bij een andere NAS-map, of de map is er nu niet.</item>
+        <item quantity="other">%1$d bestanden zijn niet gecontroleerd. Ze horen bij een andere NAS-map, of hun map is er nu niet.</item>
+    </plurals>
     <string name="status_missing">Verwijderd door een andere app</string>
     <string name="status_show_missing">Verwijderde bestanden bekijken</string>
     <string name="status_phone_gone">Verwijderd van de telefoon</string>
@@ -226,6 +236,7 @@
     <string name="missing_title">Bestanden verwijderd door een andere app</string>
     <string name="missing_phone">Verwijderd van de telefoon, nog op de NAS:</string>
     <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
+    <string name="missing_phone_outside">Verwijderd van de telefoon; de kopie staat in een eerdere NAS-map en is niet gecontroleerd:</string>
     <string name="missing_nas">Verwijderd van de NAS, nog op de telefoon:</string>
     <string name="missing_both">Verwijderd van de telefoon én de NAS (de app kan ze niet herstellen):</string>
     <plurals name="missing_more">
