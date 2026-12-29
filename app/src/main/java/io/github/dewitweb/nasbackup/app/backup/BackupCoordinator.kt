@@ -7,6 +7,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -20,6 +21,7 @@ import io.github.dewitweb.nasbackup.core.backup.ConflictPolicy
 import io.github.dewitweb.nasbackup.core.backup.DateTargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.LocalFile
 import io.github.dewitweb.nasbackup.core.backup.MirrorTargetStrategy
+import io.github.dewitweb.nasbackup.core.backup.OwnCopy
 import io.github.dewitweb.nasbackup.core.backup.ProtectedOriginalException
 import io.github.dewitweb.nasbackup.core.backup.Relocator
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
@@ -164,8 +166,7 @@ class BackupCoordinator(
         // The earlier NAS path per key, as it was when this run started.
         val earlier = copies.associate { it.key to it.remotePath!! }
         // A copy never replaces a file: what is at its new path may be another file or edited on the NAS, without a record.
-        val items = pending.map(::item) +
-            copies.map(::item).map { it.copy(plan = it.plan.copy(conflictPolicy = ConflictPolicy.KEEP_BOTH)) }
+        val items = pending.map { replacingOwnCopy(it, item(it)) } + copies.map(::item)
 
         var done = 0
         val listener = object : BackupListener {
@@ -216,6 +217,20 @@ class BackupCoordinator(
                 else -> BackupOutcome.NeedsUser.WrongPassword
             }
         }
+    }
+
+    /**
+     * A changed file from a chosen folder replaces its own older copy, where that was stored, also as "name (1)". Its record
+     * must still fit the name of the file and no other file may have its copy there; else both files are kept.
+     */
+    private fun replacingOwnCopy(row: BackupFileEntity, item: BackupItem): BackupItem {
+        val path = row.remotePath
+        val sha = row.sha256
+        if (row.source == MediaStoreScanner.SOURCE || !row.hasOlderCopy || path == null || sha == null ||
+            !RemotePaths.isConflictVariant(item.plan.path, path)
+        ) return item
+        val own = OwnCopy(path, sha) { dao.isOnlyAt(path, row.key) }
+        return item.copy(plan = item.plan.copy(conflictPolicy = ConflictPolicy.REPLACE, ownCopy = own))
     }
 
     private suspend fun record(settings: NasSettings, source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean) {

@@ -1999,4 +1999,16 @@ class DeleteExecutorTest {
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")?.status)
         assertEquals("/other/a.jpg", db.files().get("media:1")?.remotePath)
     }
+
+    @Test
+    fun `a NAS delete of the older copy of a changed file asks about no phone copy and leaves the file waiting`() = runTest {
+        db.files().upsert(listOf(row(1, source = "folder:x", status = BackupStatus.PENDING)))
+        nas.put(path, byteArrayOf(1))
+        assertEquals(DeleteDecision.ConfirmNas(path), executor().decide(DeleteTarget.Nas(path)))
+
+        executor().execute(planFor(DeleteTarget.Nas(path, confirmed = true)))
+
+        val after = db.files().get("folder:x:1")!!
+        assertEquals(listOf(BackupStatus.PENDING, null, null), listOf(after.status, after.sha256, after.remotePath))
+    }
 }

@@ -49,6 +49,8 @@ First fill in **Folder for selected folders** on the NAS (see [Choose backup tar
 3. Each custom folder gets its own subfolder under the **Folder for selected folders** setting. You cannot change the destination of one folder; to organize, remove the folder and add it again.
 4. Tap **Save** to store the changes.
 
+When a file in such a folder changes on the phone, the next backup replaces its own older copy on the NAS. If another file has that place, or the copy was changed on the NAS, both are kept, with a name like `report (1).pdf`. A file that you deleted and later made again with other content also gets such a name, if a backup ran in between.
+
 ## Back up your photos and videos
 
 ### Start backup

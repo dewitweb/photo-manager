@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
@@ -222,7 +223,7 @@ object DifferencesIndex {
         if (seen.isEmpty()) return emptySet()
         val maybeBackedUp = rows.filter { row ->
             row.lastError == IMPORT_UNSETTLED || row.key !in seen &&
-                (row.remotePath != null || row.status == BackupStatus.DONE || row.status == BackupStatus.NAS_GONE)
+                (row.remotePath != null && !row.hasOlderCopy || row.status == BackupStatus.DONE || row.status == BackupStatus.NAS_GONE)
         }.mapTo(HashSet(nasSizes)) { it.size }
         return rows.filter { row ->
             val now = RowFingerprint.of(row)

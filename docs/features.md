@@ -28,7 +28,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 ### Organized folder structure
 - **Photos and videos by date**: stored as `year/month/filename` on the NAS.
 - **Optional folder per app**: group by source app (Camera, WhatsApp, Screenshots) with `app/year/month/filename` (default: on; can be turned off). Changing this moves already uploaded files to the new layout.
-- **Custom folders**: selected folders from your phone are stored separately under their own target path on the NAS, with folder names as subfolders (not merged into the photos by-date structure). A changed file replaces its older NAS copy; there is no version history.
+- **Custom folders**: selected folders from your phone are stored separately under their own target path on the NAS, with folder names as subfolders (not merged into the photos by-date structure). A changed file replaces only its own older NAS copy; there is no version history. If another file has that place, or the copy was changed on the NAS, both are kept, with a name like `report (1).pdf`.
 - **Target folders on the NAS**: the configured backup folders do not have to exist beforehand. **Test connection** creates them with any missing parent folders, and uploads create missing folders when needed. The NAS user account needs permission to create folders and write in them. These are normal folders, not Synology DSM shared folders; create a shared folder in DSM first if you need one. This applies to the current SFTP connection only.
 
 ### Media management from the gallery

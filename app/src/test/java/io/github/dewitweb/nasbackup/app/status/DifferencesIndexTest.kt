@@ -331,4 +331,12 @@ class DifferencesIndexTest {
         assertEquals(false, DifferencesIndex.completeNasCheck(rows.map { if (it.key == "a") it.copy(remotePath = "/q/a.jpg") else it }, outside))
         assertEquals(false, DifferencesIndex.completeNasCheck(rows, outside.copy(facts = outside.facts - "c")))
     }
+
+    @Test
+    fun `a changed file from a chosen folder does not hide a photo of its size that is not backed up`() {
+        val pending = fresh("n")
+        val doc = fresh("d").copy(source = "folder", sha256 = "old", remotePath = "/f/a.pdf")
+        assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(pending), doc))
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), doc.copy(status = BackupStatus.DONE)))
+    }
 }

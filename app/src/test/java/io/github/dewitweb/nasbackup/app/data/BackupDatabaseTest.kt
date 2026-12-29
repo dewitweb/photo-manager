@@ -835,4 +835,53 @@ class BackupDatabaseTest {
 
         assertEquals(listOf("media:1"), phoneLocks())
     }
+
+    private suspend fun changedDoc(): BackupFileEntity {
+        val file = ScannedFile("folder:x:1", "folder:x", "content://docs/1", "a.pdf", "a.pdf", 100, 1_000, 5_000)
+        dao.applyScan("folder:x", listOf(file)) { true }
+        dao.markDone(file.key, "old", "/f/a.pdf", at = 9)
+        dao.applyScan("folder:x", listOf(file.copy(size = 200, modifiedAt = 2_000))) { true }
+        return dao.get(file.key)!!
+    }
+
+    @Test
+    fun `a changed file from a chosen folder keeps the evidence of its older copy until it is backed up, a photo does not`() = runTest {
+        val row = changedDoc()
+        assertEquals(listOf(BackupStatus.PENDING, "old", "/f/a.pdf"), listOf(row.status, row.sha256, row.remotePath))
+        val again = ScannedFile(row.key, row.source, row.uri, row.name, row.relativePath, 300, 3_000, 5_000)
+        dao.markFailed(row.key, "disk full")
+        dao.applyScan("folder:x", listOf(again)) { true }
+        assertEquals(listOf(300L, "old", "/f/a.pdf"), dao.get(row.key)!!.let { listOf(it.size, it.sha256, it.remotePath) })
+
+        backedUp(1)
+        dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))) { true }
+        assertEquals(listOf(BackupStatus.PENDING, null, null), dao.get("media:1")!!.let { listOf(it.status, it.sha256, it.remotePath) })
+    }
+
+    @Test
+    fun `other content at the path of an older copy takes that evidence and the file keeps waiting`() = runTest {
+        val row = changedDoc()
+        dao.markFailed(row.key, "disk full")
+        dao.upsert(listOf(scannedRow(9)))
+        dao.markDone("media:9", "new", "/f/a.pdf", at = 9)
+        val after = dao.get(row.key)!!
+        assertEquals(listOf(BackupStatus.FAILED, null, null, "disk full"), listOf(after.status, after.sha256, after.remotePath, after.lastError))
+    }
+
+    @Test
+    fun `regression - a waiting changed file is no phone copy of the NAS file of its older version`() = runTest {
+        val row = changedDoc()
+        assertEquals(emptyList<String>(), dao.urisFor("/f/a.pdf"))
+        dao.markFailed(row.key, "disk full")
+        assertEquals(emptyList<String>(), dao.urisFor("/f/a.pdf"))
+        dao.markDone(row.key, "new", "/f/a.pdf", at = 9)
+        assertEquals(listOf(row.uri), dao.urisFor("/f/a.pdf"))
+    }
+
+    @Test
+    fun `the hash of an older copy is not known content of this phone`() = runTest {
+        changedDoc()
+        backedUp(1)
+        assertEquals(listOf("sha1"), db.imports().knownSha256())
+    }
 }

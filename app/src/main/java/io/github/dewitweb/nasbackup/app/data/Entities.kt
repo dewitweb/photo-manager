@@ -57,6 +57,13 @@ data class BackupFileEntity(
     @ColumnInfo(name = "backed_up_at") val backedUpAt: Long? = null,
 )
 
+/**
+ * A changed file from a chosen folder that waits for its backup: [BackupFileEntity.sha256] and [BackupFileEntity.remotePath]
+ * are of the NAS copy of its older version, which only that backup may replace. They prove nothing about the file itself.
+ */
+val BackupFileEntity.hasOlderCopy: Boolean
+    get() = (status == BackupStatus.PENDING || status == BackupStatus.FAILED) && sha256 != null && remotePath != null
+
 /** Content known to be on the NAS (photos/videos only), so moved or renamed files are not uploaded twice. */
 @Entity(tableName = "content_index", indices = [Index("remote_path")])
 data class ContentIndexEntity(

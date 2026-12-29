@@ -1361,7 +1361,7 @@ class AppContainer(private val context: Context) {
                     if (path == null || snapshot.sha256 == null) return@use null
                     if (!baseThere(path)) return@use MissingBlock.UNKNOWN
                     val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
-                    // A NAS file of another size is no copy of this one either (see NasVerifier); a photo upload never overwrites it; a changed file in a chosen folder replaces its older copy.
+                    // A NAS file of another size is no copy of this one either (see NasVerifier); a new backup never overwrites it.
                     if (entry.isPresent && (snapshot.size <= 0 || entry.get().size == snapshot.size)) MissingBlock.REAPPEARED else null
                 }
                 else -> MissingBlock.CHANGED

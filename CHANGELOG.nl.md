@@ -14,6 +14,7 @@
 - De volgende back-up kopieert de bestanden die nog op de telefoon staan en in je back-up zitten vanzelf naar de nieuwe NAS-map. De bestanden in de eerdere map blijven staan. Als een bestand niet kan worden gekopieerd, krijg je een melding en probeert de volgende back-up het opnieuw.
 - De NAS-controle meldt nu hoeveel bestanden niet zijn gecontroleerd, omdat ze bij een andere NAS-map horen of omdat hun map er niet is. De app zegt dan niet meer dat alle bestanden op de NAS staan.
 - De verschillen tussen telefoon en NAS kunnen weer worden vernieuwd als er bestanden in een eerdere NAS-map staan. Die bestanden worden als niet gecontroleerd getoond.
+- Een bestand uit een extra map vervangt nu alleen zijn eigen oudere kopie op de NAS. Staat er een ander bestand op die plek, of is de kopie op de NAS gewijzigd, dan blijven beide bewaard, met een naam als "report (1).pdf". Eerder kon de NAS-kopie van een ander bestand verloren gaan.
 
 ### Verwijderen
 - "Alleen verwijderen als op de NAS" bewaart nu een foto waarvan de NAS-kopie niet in de NAS-map staat die nu is ingesteld. Als je van beide verwijdert, blijft die NAS-kopie bewaard.

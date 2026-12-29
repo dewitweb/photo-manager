@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
@@ -179,7 +180,8 @@ class DeleteExecutor(
     suspend fun nasFacts(path: String): NasFacts = NasFacts(
         path = path,
         locked = locks.isLocked(LockScope.NAS, path),
-        phoneCopies = files.byRemotePath(path).filterNot { it.status == BackupStatus.PHONE_GONE || it.status == BackupStatus.BOTH_GONE }.map {
+        // A file changed since this backup is no phone copy of it.
+        phoneCopies = files.byRemotePath(path).filterNot { it.status == BackupStatus.PHONE_GONE || it.status == BackupStatus.BOTH_GONE || it.hasOlderCopy }.map {
             PhoneCopy(PhoneTarget(it.key, it.uri), locks.isLocked(LockScope.PHONE, it.key), inMediaStore = it.source == MediaStoreScanner.SOURCE)
         },
     )
@@ -1124,6 +1126,7 @@ class DeleteExecutor(
             when {
                 // Not on the phone any more: with the NAS copy deleted on purpose, nothing is left to restore.
                 row.status == BackupStatus.PHONE_GONE || row.status == BackupStatus.BOTH_GONE -> files.delete(listOf(row.key))
+                row.hasOlderCopy -> files.forgetOlderCopy(row.key)
                 after == AfterNasDelete.EXCLUDE -> files.markExcluded(row.key)
                 else -> files.markPending(row.key)
             }

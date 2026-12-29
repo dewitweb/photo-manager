@@ -10,7 +10,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - **De app wijzigt of verwijdert niets op de NAS**, behalve wanneer de gebruiker dat expliciet vanuit de galerij doet. Uitzondering: na een wijziging van de indeling (map per app aan/uit) verplaatst de app eigen back-ups binnen de fotomap naar de nieuwe indeling, zonder iets te overschrijven, en ruimt de lege oude mappen op.
 - **Eén kopie per bestand, geen versiegeschiedenis.**
   - Foto's/video's: zelfde naam met andere inhoud = andere foto → beide bewaren (`naam (1).jpg`).
-  - Gekozen mappen: zelfde pad met nieuwe inhoud = nieuwere versie → vervangt de kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen).
+  - Gekozen mappen: een gewijzigd bestand vervangt alleen zijn eigen, bewezen oudere kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen); anders blijven beide bewaard.
 - **Geen cloud, tenzij je daar zelf voor kiest:** standaard gaan alle gegevens rechtstreeks van telefoon naar NAS. Een clouddienst als back-updoel (fase 8) is altijd een bewuste keuze van de gebruiker en staat standaard uit. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
 - **Indeling op de NAS:**
   - Foto's/video's: `<doelmap>/<app>/jaar/maand/bestand` (map per app, bijv. `Camera`, `WhatsApp`, `Screenshots`; uit te zetten → `<doelmap>/jaar/maand/bestand`).
@@ -112,7 +112,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [ ] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
   - [x] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
   - [x] Bij extra mappen zonder NAS-map het veld "Map voor gekozen mappen" noemen in de foutmelding en dat veld als fout markeren
-  - [ ] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
+  - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
 - [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
 - [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)

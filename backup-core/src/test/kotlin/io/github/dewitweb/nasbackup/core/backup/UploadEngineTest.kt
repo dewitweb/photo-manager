@@ -183,17 +183,101 @@ class UploadEngineTest {
             assertArrayEquals(file.data, nas.files[target])
         }
 
+        /** Uploads as a changed file whose older copy has the content [old]. */
+        private fun replaceDoc(file: LocalFile, old: ByteArray, fs: RemoteFs = nas.connect(), at: String = target, onlyUser: () -> Boolean = { true }) =
+            fs.use {
+                val plan = docs.plan(file).copy(conflictPolicy = ConflictPolicy.REPLACE, ownCopy = OwnCopy(at, Sha256.of(old), onlyUser))
+                engine.upload(it, file, plan)
+            }
+
+        private val previous = "/backup/Docs/Work/.nas-backup-old-${Sha256.of(target.toByteArray()).take(16)}"
+        private val variant = "/backup/Docs/Work/report (1).pdf"
+
         @Test
         fun `replaces older version with newer content and leaves no temporary files`() {
-            nas.put(target, bytes(3000, seed = 1))
+            val old = bytes(3000, seed = 1)
+            nas.put(target, old)
             val file = doc(bytes(4000, seed = 2))
 
-            val result = uploadDoc(file) as UploadResult.Uploaded
+            val result = replaceDoc(file, old) as UploadResult.Uploaded
 
             assertTrue(result.replacedPrevious)
             assertArrayEquals(file.data, nas.files[target])
+            assertEquals(setOf(target), nas.files.keys)
+        }
+
+        @Test
+        fun `regression - without a known older copy another file at the target is kept`() {
+            val other = bytes(3000, seed = 1)
+            nas.put(target, other)
+            val file = doc(bytes(4000, seed = 2))
+
+            assertEquals(variant, uploadDoc(file).remotePath)
+
+            assertArrayEquals(other, nas.files[target])
+            assertArrayEquals(file.data, nas.files[variant])
+        }
+
+        @Test
+        fun `regression - a NAS file that is not proven to be the own older copy is kept`() {
+            val old = bytes(3000, seed = 1)
+            val file = doc(bytes(3000, seed = 2))
+            val edited = bytes(3000, seed = 3)
+
+            nas.put(target, edited)
+            assertEquals(variant, replaceDoc(file, old).remotePath)
+            assertArrayEquals(edited, nas.files[target])
+            assertArrayEquals(file.data, nas.files[variant])
             assertTrue(tempFiles().isEmpty())
-            assertFalse(nas.files.keys.any { it.contains("report (1)") })
+
+            nas.files.clear()
+            nas.put(target, old)
+            assertEquals(variant, replaceDoc(file, old, onlyUser = { false }).remotePath)
+            assertArrayEquals(old, nas.files[target])
+            assertTrue(tempFiles().isEmpty())
+        }
+
+        @Test
+        fun `the own older copy is checked after the upload, right before the replace`() {
+            val old = bytes(3000, seed = 1)
+            val edited = bytes(3000, seed = 3)
+            nas.put(target, old)
+            val inner = nas.connect()
+            val editedMeanwhile = object : RemoteFs by inner {
+                override fun openWrite(path: String, offset: Long) = inner.openWrite(path, offset).also { nas.put(target, edited) }
+            }
+
+            assertEquals(variant, replaceDoc(doc(bytes(3000, seed = 2)), old, editedMeanwhile).remotePath)
+
+            assertArrayEquals(edited, nas.files[target])
+        }
+
+        @Test
+        fun `an own copy with a conflict name is replaced there, and a missing one is stored at the planned path`() {
+            val other = bytes(3000, seed = 9)
+            val old = bytes(3000, seed = 1)
+            nas.put(target, other)
+            nas.put(variant, old)
+            val file = doc(bytes(3000, seed = 2))
+
+            assertEquals(variant, replaceDoc(file, old, at = variant).remotePath)
+            assertArrayEquals(other, nas.files[target])
+            assertArrayEquals(file.data, nas.files[variant])
+
+            nas.files.clear()
+            assertEquals(target, replaceDoc(file, old, at = variant).remotePath)
+            assertEquals(setOf(target), nas.files.keys)
+        }
+
+        @Test
+        fun `content already stored next to another file is not stored twice when nothing may be replaced`() {
+            val file = doc(bytes(3000, seed = 2))
+            nas.put(target, bytes(3000, seed = 3))
+            nas.put(variant, file.data.copyOf())
+
+            assertEquals(UploadResult.AlreadyPresent(variant, Sha256.of(file.data)), replaceDoc(file, bytes(3000, seed = 1)))
+
+            assertEquals(setOf(target, variant), nas.files.keys)
         }
 
         @Test
@@ -226,30 +310,103 @@ class UploadEngineTest {
                 }
             }
 
-            assertThrows<RemoteFsException> { uploadDoc(file, failingRename) }
+            assertThrows<RemoteFsException> { replaceDoc(file, old, failingRename) }
             assertArrayEquals(old, nas.files[target], "old version must be put back")
 
-            uploadDoc(file)
+            replaceDoc(file, old)
             assertArrayEquals(file.data, nas.files[target])
             assertTrue(tempFiles().isEmpty())
         }
 
-        @Test
-        fun `regression - leftover previous version from a crash is recovered`() {
-            val old = bytes(3000, seed = 1)
-            val previous = "/backup/Docs/Work/.nas-backup-old-${Sha256.of(target.toByteArray()).take(16)}"
-            nas.put(previous, old)
-
-            val file = doc(old.copyOf())
-            assertTrue(uploadDoc(file) is UploadResult.AlreadyPresent)
-            assertArrayEquals(old, nas.files[target])
-            assertNull(nas.files[previous])
+        /** Every rename and delete from the [step]th on fails, as when the app is killed there. */
+        private fun crashingAt(step: Int): RemoteFs {
+            val inner = nas.connect()
+            var steps = 0
+            fun next() { if (++steps >= step) throw RemoteFsException("killed") }
+            return object : RemoteFs by inner {
+                override fun rename(from: String, to: String) = next().let { inner.rename(from, to) }
+                override fun delete(path: String) = next().let { inner.delete(path) }
+            }
         }
 
         @Test
-        fun `refuses to replace a directory with a file`() {
+        fun `a replace killed at any step loses nothing and the next backup leaves one file`() {
+            val old = bytes(3000, seed = 1)
+            val file = doc(bytes(3000, seed = 2))
+            for (step in 1..3) {
+                nas.files.clear()
+                nas.put(target, old)
+
+                assertThrows<RemoteFsException> { replaceDoc(file, old, crashingAt(step)) }
+                assertTrue(nas.files.values.any { it.contentEquals(old) }, "step $step")
+                assertTrue(nas.files.values.any { it.contentEquals(file.data) }, "step $step")
+
+                assertEquals(target, replaceDoc(file, old).remotePath)
+                assertEquals(setOf(target), nas.files.keys, "step $step")
+                assertArrayEquals(file.data, nas.files[target])
+            }
+        }
+
+        @Test
+        fun `a leftover own copy goes only when the new version is safe`() {
+            val old = bytes(3000, seed = 1)
+            val other = bytes(3000, seed = 3)
+            nas.put(previous, old)
+            nas.put(target, other)
+            val file = doc(bytes(200_000, seed = 2))
+            nas.dropAfterBytes = 100_000
+
+            assertThrows<RemoteFsException> { replaceDoc(file, old) }
+            assertArrayEquals(old, nas.files[previous])
+
+            assertEquals(variant, replaceDoc(file, old).remotePath)
+            assertEquals(setOf(target, variant), nas.files.keys)
+            assertArrayEquals(other, nas.files[target])
+        }
+
+        @Test
+        fun `regression - a leftover that is not the known older copy is never deleted`() {
+            val left = bytes(3000, seed = 7)
+            val old = bytes(3000, seed = 1)
+            val file = doc(bytes(3000, seed = 2))
+            val uploads = listOf<() -> UploadResult>(
+                { uploadDoc(file) }, { replaceDoc(file, old) }, { replaceDoc(file, left, onlyUser = { false }) },
+            )
+            for (upload in uploads) {
+                nas.files.clear()
+                nas.put(previous, left)
+                nas.put(target, old)
+
+                val stored = upload().remotePath
+
+                assertArrayEquals(file.data, nas.files[stored])
+                assertArrayEquals(left, nas.files[variant])
+                assertTrue(tempFiles().isEmpty())
+            }
+        }
+
+        @Test
+        fun `regression - leftover previous version from a crash is recovered, also when it is not known`() {
+            val old = bytes(3000, seed = 1)
+            nas.put(previous, old)
+            assertTrue(uploadDoc(doc(old.copyOf())) is UploadResult.AlreadyPresent)
+            assertArrayEquals(old, nas.files[target])
+            assertNull(nas.files[previous])
+
+            nas.files.clear()
+            nas.put(previous, old)
+            val file = doc(bytes(3000, seed = 2))
+            assertEquals(variant, uploadDoc(file).remotePath)
+            assertArrayEquals(old, nas.files[target])
+            assertTrue(tempFiles().isEmpty())
+        }
+
+        @Test
+        fun `a directory at the target is never replaced`() {
             nas.dirs += target
-            assertThrows<RemoteFsException> { uploadDoc(doc(bytes(10))) }
+            val file = doc(bytes(10))
+            assertEquals(variant, replaceDoc(file, bytes(10, seed = 5)).remotePath)
+            assertTrue(target in nas.dirs)
         }
     }
 

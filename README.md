@@ -1,6 +1,6 @@
 # Photo Manager
 
-Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DSM 7): foto's, video's en zelfgekozen mappen. Eén richting (telefoon → NAS); de app verwijdert nooit automatisch een back-up op de NAS. Wel verplaatst ze eigen back-ups als je "map per app" wijzigt (lege oude mappen verdwijnen) en vervangt ze in gekozen mappen de oude versie van een gewijzigd bestand.
+Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DSM 7): foto's, video's en zelfgekozen mappen. Eén richting (telefoon → NAS); de app verwijdert nooit automatisch een back-up op de NAS. Wel verplaatst ze eigen back-ups als je "map per app" wijzigt (lege oude mappen verdwijnen) en vervangt ze in gekozen mappen alleen de eigen oudere kopie van een gewijzigd bestand; anders blijven beide bewaard, met een naam als `report (1).pdf`.
 
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
 - **Buiten huis:** via een eigen VPN (OpenVPN op DSM, WireGuard) of directe SFTP-poort; geen cloud nodig.

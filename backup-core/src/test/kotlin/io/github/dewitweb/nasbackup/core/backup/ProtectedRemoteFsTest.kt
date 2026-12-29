@@ -50,7 +50,7 @@ class ProtectedRemoteFsTest {
     fun `overlapping replace fails without touching the original`() {
         nas.put(original, bytes)
         val file = TestFile("original.jpg", byteArrayOf(8, 9), capturedAt = Instant.EPOCH)
-        val plan = TargetPlan(original, ConflictPolicy.REPLACE, false)
+        val plan = TargetPlan(original, ConflictPolicy.REPLACE, false, OwnCopy(original, Sha256.of(bytes)) { true })
         guarded().use { remote ->
             assertThrows<ProtectedOriginalException> { UploadEngine().upload(remote, file, plan) }
         }
