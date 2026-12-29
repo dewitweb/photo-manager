@@ -96,6 +96,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
@@ -109,6 +110,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
@@ -754,6 +756,9 @@ class AppContainer(private val context: Context) {
     /** Why the queued NAS deletes wait now, as the last run found; null while none waits. Set by [NasDeleteWorker]. */
     val nasDeleteWait = MutableStateFlow<WaitReason?>(null)
 
+    /** NAS paths the NAS acknowledged removing in a queued delete; app-wide, so runs of any age report to the open gallery. No replay. */
+    private val nasRemovedPaths = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
     /** One run over the queued NAS deletes, each on its own new NAS connection. */
     fun nasDeleteRunner() = NasDeleteRunner(
         queue = nasDeletes,
@@ -766,6 +771,7 @@ class AppContainer(private val context: Context) {
         mediaScanLock = mediaScanLock,
         nasLock = nasLock,
         phoneStates = phoneTrash::state,
+        nasRemoved = { path -> nasRemovedPaths.tryEmit(path) },
     )
 
     /**
@@ -1477,7 +1483,10 @@ class AppContainer(private val context: Context) {
         folderSortDescending = settings.settings.map { it.folderSortDescending }.distinctUntilChanged(),
         setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
-        deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
+        deleted = merge(
+            deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
+            nasRemovedPaths,
+        ),
         startRestore = ::startRestore,
         onRestoreFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
         presence = phonePresence,

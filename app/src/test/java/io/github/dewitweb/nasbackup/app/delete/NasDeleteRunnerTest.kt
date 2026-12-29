@@ -56,6 +56,7 @@ class NasDeleteRunnerTest {
     private var settings = NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo")
     private var connect: () -> RemoteFs = { nas.connect() }
     private var removes = 0
+    private val reported = mutableListOf<String>()
     private var remove: (RemoteFs, String) -> Boolean = { remote, p -> NasDeleter().deleteSoleCopy(remote, p) {} }
     private var gateOpen = true
     private val scanLock = Mutex()
@@ -85,6 +86,7 @@ class NasDeleteRunnerTest {
                 removes++
                 remove(remote, p)
             },
+            nasRemoved = { reported += it },
             pollMs = 10, stallMs = 300, hashLimitMs = { 10_000 }, opMs = 300,
         )
     }
@@ -121,6 +123,62 @@ class NasDeleteRunnerTest {
         assertTrue(intent().sent)
         assertNull(db.files().get("media:1"))
         assertEquals(1, removes)
+    }
+
+    @Test
+    fun `an acknowledged queued remove reports its NAS path once`() = runBlocking<Unit> {
+        queued()
+
+        runner().run()
+        assertEquals(NasDeleteRun(ended = 0, wait = null), runner().run())
+
+        assertEquals(listOf(path), reported)
+    }
+
+    @Test
+    fun `a refused queued remove reports no NAS path`() = runBlocking<Unit> {
+        queued()
+        remove = { remote, p ->
+            val refusing = object : RemoteFs by remote {
+                override fun removeFile(path: String) = throw RemoveRefusedException("permission denied")
+            }
+            NasDeleter().deleteSoleCopy(refusing, p) {}
+        }
+
+        runner().run()
+
+        assertTrue(path in nas.files)
+        assertEquals(emptyList<String>(), reported)
+    }
+
+    @Test
+    fun `a queued delete the NAS cannot be reached for reports no NAS path`() = runBlocking<Unit> {
+        queued()
+        connect = { throw IOException("unreachable") }
+
+        assertEquals(NasDeleteRun(ended = 0, wait = WaitReason.OFFLINE), runner().run())
+
+        assertTrue(path in nas.files)
+        assertEquals(emptyList<String>(), reported)
+    }
+
+    @Test
+    fun `a queued remove without the NAS's answer reports no NAS path`() = runBlocking<Unit> {
+        queued()
+        remove = { remote, p ->
+            val lostAnswer = object : RemoteFs by remote {
+                override fun removeFile(path: String) {
+                    remote.removeFile(path)
+                    throw IOException("connection dropped")
+                }
+            }
+            NasDeleter().deleteSoleCopy(lostAnswer, p) {}
+        }
+
+        runner().run()
+
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intent().let { it.state to it.note })
+        assertEquals(emptyList<String>(), reported)
     }
 
     @Test
