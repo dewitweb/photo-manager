@@ -64,6 +64,9 @@ interface BackupListener {
     fun onProgress(item: BackupItem, sent: Long, total: Long) {}
     fun onItemFinished(item: BackupItem, result: UploadResult) {}
     fun onItemFailed(item: BackupItem, error: Exception, willRetry: Boolean) {}
+
+    /** The item was left out, before its first attempt or between two attempts; it did not fail. */
+    fun onItemSkipped(item: BackupItem) {}
 }
 
 /**
@@ -80,7 +83,15 @@ class BackupRunner(
     private val engine: UploadEngine,
     private val retry: RetryPolicy = RetryPolicy(),
 ) {
-    suspend fun run(items: List<BackupItem>, listener: BackupListener = object : BackupListener {}): BackupReport {
+    /**
+     * [skip] is asked before each attempt starts, also after waiting for a connection: a skipped item is not uploaded and
+     * not in the report. An upload that started is not stopped by it. When [skip] throws, the run ends with that error.
+     */
+    suspend fun run(
+        items: List<BackupItem>,
+        listener: BackupListener = object : BackupListener {},
+        skip: suspend (BackupItem) -> Boolean = { false },
+    ): BackupReport {
         val uploaded = mutableListOf<Pair<BackupItem, UploadResult.Uploaded>>()
         val present = mutableListOf<Pair<BackupItem, UploadResult.AlreadyPresent>>()
         val failed = mutableListOf<Pair<BackupItem, Exception>>()
@@ -93,21 +104,32 @@ class BackupRunner(
 
         try {
             items.forEachIndexed { index, item ->
-                listener.onItemStarted(item, index, items.size)
+                var started = false
                 var attempt = 0
                 while (true) {
                     currentCoroutineContext().ensureActive()
-                    attempt++
-                    val fs = connection ?: try {
-                        connect().also { connection = it }
-                    } catch (e: RemoteFsException) {
-                        if (needsUser(e)) return report(index, StopReason.NeedsUser(e))
-                        if (reconnects >= retry.maxReconnects) return report(index, StopReason.Unreachable(e))
-                        reconnects++
-                        delay(retry.backoff(reconnects))
-                        attempt--
+                    if (skip(item)) {
+                        listener.onItemSkipped(item)
+                        break
+                    }
+                    if (!started) {
+                        started = true
+                        listener.onItemStarted(item, index, items.size)
+                    }
+                    val fs = connection
+                    if (fs == null) {
+                        try {
+                            connection = connect()
+                        } catch (e: RemoteFsException) {
+                            if (needsUser(e)) return report(index, StopReason.NeedsUser(e))
+                            if (reconnects >= retry.maxReconnects) return report(index, StopReason.Unreachable(e))
+                            reconnects++
+                            delay(retry.backoff(reconnects))
+                        }
+                        // Connecting can take long: ask again before the upload starts.
                         continue
                     }
+                    attempt++
                     try {
                         val result = engine.upload(fs, item.file, item.plan) { sent, total ->
                             if (job?.isActive == false) throw CancellationException("Backup cancelled")

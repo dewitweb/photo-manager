@@ -208,4 +208,63 @@ class BackupRunnerTest {
     fun `retry policy backoff doubles up to the maximum`() {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 8_000L), (1..5).map(retry::backoff))
     }
+
+    @Test
+    fun `a skipped item is not started, needs no connection and does not stop the others`() = runTest {
+        val a = item("a.jpg")
+        val b = item("b.jpg")
+        val events = mutableListOf<String>()
+        val listener = object : BackupListener {
+            override fun onItemStarted(item: BackupItem, index: Int, total: Int) { events += "start ${item.file.name}" }
+            override fun onItemSkipped(item: BackupItem) { events += "skip ${item.file.name}" }
+        }
+        val none = runner.run(listOf(a), listener) { true }
+        assertEquals(0, nas.connects)
+        assertTrue(none.isComplete)
+
+        val report = runner.run(listOf(a, b), listener) { it == a }
+        assertEquals(listOf(b), report.uploaded.map { it.first })
+        assertEquals(listOf("skip a.jpg", "skip a.jpg", "start b.jpg"), events)
+        assertNull(stored(a))
+    }
+
+    @Test
+    fun `an item skipped while the NAS cannot be reached is not uploaded once it can`() = runTest {
+        val a = item("a.jpg")
+        nas.failConnects = 1
+        val report = runner.run(listOf(a, item("b.jpg")), skip = { it == a && currentTime >= 500 })
+        assertEquals(listOf("b.jpg"), report.uploaded.map { it.first.file.name })
+        assertTrue(report.failed.isEmpty())
+        assertNull(stored(a))
+    }
+
+    @Test
+    fun `an item skipped while the connection is made is not uploaded`() = runTest {
+        val a = item("a.jpg")
+        var skip = false
+        val connect = { nas.connect().also { skip = true } }
+        val report = BackupRunner(connect, UploadEngine(), retry).run(listOf(a), skip = { skip })
+        assertTrue(report.isComplete && report.uploaded.isEmpty())
+        assertNull(stored(a))
+    }
+
+    @Test
+    fun `an item skipped before its retry is not failed, and a started upload finishes`() = runTest {
+        val big = item("video.mp4", size = 400_000)
+        nas.dropAfterBytes = 150_000
+        val finals = mutableListOf<Boolean>()
+        val listener = object : BackupListener {
+            override fun onItemFailed(item: BackupItem, error: Exception, willRetry: Boolean) { finals += willRetry }
+        }
+        val report = runner.run(listOf(big), listener) { currentTime >= 500 }
+        assertEquals(listOf(true), finals)
+        assertTrue(report.isComplete && report.uploaded.isEmpty())
+        assertNull(stored(big))
+
+        var sent = false
+        val progress = object : BackupListener {
+            override fun onProgress(item: BackupItem, sent_: Long, total: Long) { sent = true }
+        }
+        assertEquals(1, runner.run(listOf(item("s.jpg")), progress) { sent }.uploaded.size)
+    }
 }
