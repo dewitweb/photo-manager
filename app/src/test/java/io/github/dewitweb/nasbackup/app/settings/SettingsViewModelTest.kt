@@ -10,7 +10,6 @@ import androidx.lifecycle.ViewModelStore
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
-import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -126,21 +125,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `saving the form keeps the media exclusions`() = scope.runTest {
-        val exclusions = MediaExclusions(folders = setOf("DCIM/Camera"), apps = setOf("WhatsApp"), keys = setOf("media:12"))
-        repository.update { it.copy(exclusions = exclusions) }
-        val vm = viewModel()
-        vm.state.first { it.loaded }
-        vm.fillComplete()
-        vm.save()
-        vm.awaitSaved()
-
-        assertEquals(exclusions, repository.current().exclusions)
-    }
-
-    @Test
     fun `regression - settings stored while a save waits for the folder lock are kept`() = scope.runTest {
-        val exclusions = MediaExclusions(folders = setOf("DCIM/Camera"), apps = setOf("WhatsApp"), keys = setOf("media:12"))
         val grants = FolderGrants(repository)
         val vm = SettingsViewModel(repository, { nextResult }, { saved += it }, dispatcher, grants)
         vm.state.first { it.loaded }
@@ -150,7 +135,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         vm.save()
         advanceUntilIdle()
-        repository.update { it.copy(exclusions = exclusions) }
+        repository.update { it.copy(phoneByFolder = true) }
         repository.update { it.copy(nasContinuous = true) }
         assertTrue(vm.state.value.dirty)
         gate.complete(Unit)
@@ -158,7 +143,7 @@ class SettingsViewModelTest {
         vm.awaitSaved()
 
         val stored = repository.current()
-        assertEquals(exclusions, stored.exclusions)
+        assertTrue(stored.phoneByFolder)
         assertTrue(stored.nasContinuous)
         assertEquals("user", stored.username)
         assertEquals("secret", stored.password)

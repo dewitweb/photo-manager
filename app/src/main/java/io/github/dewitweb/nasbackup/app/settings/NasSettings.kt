@@ -4,7 +4,6 @@
 package io.github.dewitweb.nasbackup.app.settings
 
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
-import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 
@@ -86,8 +85,6 @@ data class NasSettings(
      * for them until the user picks a folder for each; see [io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore].
      */
     val pendingFolders: List<String> = emptyList(),
-    /** Phone photos and videos left out of the backup; kept across restarts. */
-    val exclusions: MediaExclusions = MediaExclusions(),
     /**
      * A stored password exists but could not be decrypted when these settings were read (e.g. a Keystore hiccup). Not
      * stored itself: an empty [password] then keeps the stored one while the NAS account stays the same.
@@ -133,8 +130,7 @@ data class NasSettings(
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
             "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
             "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders, " +
-            "dbBackupEnabled=$dbBackupEnabled, configBackupEnabled=$configBackupEnabled, pendingFolders=$pendingFolders, " +
-            "exclusions=(folders=${exclusions.folders.size}, apps=${exclusions.apps.size}, keys=${exclusions.keys.size}))"
+            "dbBackupEnabled=$dbBackupEnabled, configBackupEnabled=$configBackupEnabled, pendingFolders=$pendingFolders)"
 
     private companion object {
         fun isValidDir(dir: String): Boolean =

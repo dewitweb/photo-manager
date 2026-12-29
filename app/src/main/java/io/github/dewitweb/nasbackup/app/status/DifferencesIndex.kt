@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
 /** Which copies of one photo/video a refresh in this process proved; UNKNOWN whenever that proof is missing, old or for other content. */
@@ -37,7 +38,13 @@ data class DiffEntry(
     val deletedInApp: Boolean,
     val intentId: String?,
     val viewOnly: Boolean = false,
-)
+    /** The user excluded this file from the backup. Display only: it changes no [side], proof or saved comparison. */
+    val excluded: Boolean = false,
+) {
+    /** [reason] as told to the user: a file without a NAS copy that the user excluded is not reported as a problem. */
+    val shownReason: DiffReason?
+        get() = reason.takeUnless { excluded && (it == DiffReason.NOT_BACKED_UP || it == DiffReason.BACKUP_FAILED || it == DiffReason.NAS_MISSING) }
+}
 
 /**
  * The comparison of the tracked files. [checkedAt] and [scannedAt]: the NAS check and phone scan of this process used,
@@ -58,6 +65,12 @@ data class DiffSnapshot(
 
     val intentionalNasOnly: Int get() = entries.count { it.side == DiffSide.NAS_ONLY && it.deletedInApp }
 }
+
+/** This snapshot with the files that [exclusions] leave out of the backup marked. */
+fun DiffSnapshot.marked(exclusions: MediaExclusions): DiffSnapshot =
+    if (exclusions.isEmpty) this else copy(
+        entries = entries.map { entry -> if (entry.row != null && exclusions.excludes(entry.row)) entry.copy(excluded = true) else entry },
+    )
 
 /** A refresh running, or why the last one did not check the NAS. */
 data class DiffRefresh(val running: Boolean = false, val error: VerifyResult? = null, val phoneFailed: Boolean = false)

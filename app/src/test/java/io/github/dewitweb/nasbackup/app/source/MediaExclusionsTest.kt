@@ -3,6 +3,8 @@
 
 package io.github.dewitweb.nasbackup.app.source
 
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,10 +73,57 @@ class MediaExclusionsTest {
     }
 
     @Test
-    fun `key matches exactly`() {
-        val rules = MediaExclusions(keys = setOf("media:12"))
-        assertTrue(rules.excludes("media:12", "DCIM/Camera/a.jpg"))
-        assertFalse(rules.excludes("media:1", "DCIM/Camera/a.jpg"))
-        assertFalse(rules.excludes("MEDIA:12", "DCIM/Camera/a.jpg"))
+    fun `rules never apply to files of an extra chosen folder`() {
+        val inFolder = file("folder:tree:1", "DCIM/Camera/a.jpg").copy(source = "folder:tree")
+        val rules = MediaExclusions(folders = setOf("DCIM"), apps = setOf("Camera"), photos = setOf(ExcludedPhoto.of(inFolder)))
+        assertFalse(rules.excludes(inFolder))
+        assertTrue(rules.excludes(inFolder.copy(source = "media")))
     }
+
+    private val photo = file("media:12", "DCIM/Camera/a.jpg")
+    private val single = MediaExclusions(photos = setOf(ExcludedPhoto.of(photo)))
+
+    @Test
+    fun `a single photo is excluded by its own key only, as scanned and as recorded`() {
+        assertTrue(single.excludes(photo))
+        assertTrue(single.excludes(BackupFileEntity(photo.key, "media", "u", photo.name, photo.relativePath, 10, 20, 30)))
+        assertFalse(single.excludes(photo.copy(key = "media:1")))
+    }
+
+    @Test
+    fun `a single photo stays excluded when edited in place or moved unchanged`() {
+        assertTrue(single.excludes(photo.copy(size = 11, modifiedAt = 21)))
+        assertTrue(single.excludes(photo.copy(relativePath = "Pictures/Album/a.jpg")))
+    }
+
+    @Test
+    fun `regression - a photo without a capture date stays excluded when edited in place`() {
+        val undated = photo.copy(modifiedAt = 20, capturedAt = 20)
+        val rules = MediaExclusions(photos = setOf(ExcludedPhoto.of(undated)))
+        assertTrue(rules.excludes(undated.copy(size = 11, modifiedAt = 25, capturedAt = 25)))
+        assertFalse(rules.excludes(undated.copy(size = 11, modifiedAt = 25, capturedAt = 24)))
+        assertFalse(rules.excludes(file("media:12", "DCIM/Camera/b.jpg").copy(modifiedAt = 25, capturedAt = 25)))
+    }
+
+    @Test
+    fun `a damaged photo entry keeps out only the photo with its key`() {
+        val rules = MediaExclusions(damagedPhotos = setOf("media:12"))
+        assertFalse(rules.isEmpty)
+        assertTrue(rules.excludes(photo))
+        assertFalse(rules.excludes(photo.copy(key = "media:1")))
+        assertFalse(rules.excludes(photo.copy(source = "folder:x")))
+    }
+
+    @Test
+    fun `a key that MediaStore gave to another file does not exclude that file`() {
+        assertFalse(single.excludes(file("media:12", "DCIM/Camera/b.jpg")))
+        assertFalse(single.excludes(photo.copy(capturedAt = 31)))
+        assertFalse(single.excludes(photo.copy(relativePath = "Pictures/a.jpg", size = 11)))
+        assertFalse(single.excludes(photo.copy(relativePath = "Pictures/a.jpg", modifiedAt = 21)))
+    }
+
+    private fun file(key: String, path: String) =
+        ScannedFile(key, "media", "u", path.substringAfterLast('/'), path, size = 10, modifiedAt = 20, capturedAt = 30)
+
+    private fun MediaExclusions.excludes(key: String, path: String) = excludes(file(key, path))
 }

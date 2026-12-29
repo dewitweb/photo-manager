@@ -151,7 +151,8 @@ class BackupDatabaseTest {
 
         val settled = dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
 
-        assertEquals(Settled(listOf("media:1" to "media:100")), settled)
+        assertEquals(listOf("media:1" to "media:100"), settled.moved)
+        assertEquals(listOf("media:1" to "media:100"), settled.movedRows.map { it.old.key to it.found.key })
         assertNull(dao.get("media:1"))
         val moved = dao.get("media:100")!!
         assertEquals(BackupStatus.DONE, moved.status)

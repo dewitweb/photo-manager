@@ -28,6 +28,7 @@ import io.github.dewitweb.nasbackup.app.gallery.SaveResult
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
+import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
@@ -38,6 +39,7 @@ import io.github.dewitweb.nasbackup.app.status.DifferencesCache
 import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
 import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
+import io.github.dewitweb.nasbackup.app.status.marked
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
 import io.github.dewitweb.nasbackup.app.status.MissingGroupActions
 import io.github.dewitweb.nasbackup.app.status.NasEvidence
@@ -48,6 +50,7 @@ import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingRestore
 import io.github.dewitweb.nasbackup.app.status.NasPreview
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.app.status.excludedMissing
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
@@ -95,6 +98,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
@@ -148,7 +152,9 @@ import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
+import io.github.dewitweb.nasbackup.app.source.ExclusionCarrier
 import io.github.dewitweb.nasbackup.app.source.FolderScanner
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreChanges
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.SafDocNode
@@ -182,6 +188,35 @@ class AppContainer(private val context: Context) {
 
     val settings: SettingsRepository by lazy {
         SettingsRepository(context.settingsStore, SecretCipher(AndroidKeystoreKeyProvider()))
+    }
+
+    /** What the user left out of the backup; see [ExclusionStore]. */
+    val exclusionStore: ExclusionStore by lazy { ExclusionStore(context.settingsStore) }
+
+    private val exclusionCarrier: ExclusionCarrier by lazy {
+        ExclusionCarrier(exclusionStore, known = { database.files().bySource(MediaStoreScanner.SOURCE) }, warn = { Log.w(MISSING_TAG, it) })
+    }
+
+    /** The exclusions for the screens: when they cannot be read, every file is shown as if none is excluded. */
+    private val shownExclusions: Flow<MediaExclusions>
+        get() = exclusionStore.exclusions.catch { e ->
+            if (e !is IOException) throw e
+            Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}")
+            emit(MediaExclusions())
+        }
+
+    /** For actions that end in an upload: the exclusions now, or null when they cannot be read; nothing is uploaded then. */
+    private suspend fun exclusionsNow(): MediaExclusions? = try {
+        exclusionStore.exclusions.first()
+    } catch (e: IOException) {
+        Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** Why no backup of [row] may be asked now; null when it may. */
+    private suspend fun exclusionBlock(row: BackupFileEntity): MissingBlock? {
+        val rules = exclusionsNow() ?: return MissingBlock.FAILED
+        return if (rules.excludes(row)) MissingBlock.EXCLUDED else null
     }
 
     /** Held while the media scan is applied and while a restored photo is published and recorded. */
@@ -223,6 +258,7 @@ class AppContainer(private val context: Context) {
                 mountedVolumes = { MediaStore.getExternalVolumeNames(context) },
                 onSettled = ::onSettled,
                 mediaScanLock = mediaScanLock,
+                beforeScan = { scanned, covers -> exclusionCarrier.beforeScan(scanned, covers) },
             ),
             operations = operations,
             language = { LanguageStore.load(context) },
@@ -296,6 +332,8 @@ class AppContainer(private val context: Context) {
             mediaScanLock = mediaScanLock,
             nasLock = nasLock,
             onSettled = ::onSettled,
+            exclusions = { exclusionStore.exclusions.first() },
+            beforeMediaScan = { scanned, covers -> exclusionCarrier.beforeScan(scanned, covers) },
             guardRemote = { _, remote ->
                 if (database.nasOriginals().hasRestrictions()) {
                     io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs(remote) { path, descendants ->
@@ -332,9 +370,10 @@ class AppContainer(private val context: Context) {
         return { entity -> ContentLocalFile(context.contentResolver, entity, requireOriginal) }
     }
 
-    /** Locks follow photos/videos found under a new key; unreadable new files are logged (they stay held, see [settleMoves]). */
+    /** Locks and exclusions follow photos/videos found under a new key; unreadable new files are logged (they stay held, see [settleMoves]). */
     private suspend fun onSettled(settled: Settled) {
         settled.moved.forEach { (from, to) -> database.locks().move(LockScope.PHONE, from, to) }
+        exclusionCarrier.afterSettled(settled)
         if (settled.unreadable > 0) Log.w(MISSING_TAG, "Cannot compare ${settled.unreadable} new file(s) with missing backups")
     }
 
@@ -475,6 +514,7 @@ class AppContainer(private val context: Context) {
             },
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
+            excluded = { row -> exclusionsNow()?.excludes(row) ?: true },
         )
     }
 
@@ -568,7 +608,7 @@ class AppContainer(private val context: Context) {
             } else {
                 DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
             }
-        }.catch { e ->
+        }.combine(shownExclusions) { snapshot, rules -> snapshot.marked(rules) }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
         }.stateIn(appScope, SharingStarted.Eagerly, DiffSnapshot(null, null, emptyList()))
     }
@@ -678,6 +718,7 @@ class AppContainer(private val context: Context) {
     }
 
     suspend fun backupDifference(proof: DifferenceProof): MissingBlock? = withContext(Dispatchers.IO) {
+        exclusionBlock(proof.row)?.let { return@withContext it }
         val queued = mediaScanLock.withLock {
             database.withTransaction {
                 checkDifferenceLocked(proof) && database.files().rebackup(listOf(proof.row.key)) == 1
@@ -912,8 +953,15 @@ class AppContainer(private val context: Context) {
 
     fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
-    /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. */
-    val goneFiles: Flow<List<BackupFileEntity>> get() = database.files().gone().map { rows -> rows.filter { it.lastError != IMPORT_UNSETTLED } }
+    /**
+     * Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. A file the
+     * user excluded that is still on the phone needs no NAS copy, so it is left out; once the phone file is gone it is not.
+     */
+    val goneFiles: Flow<List<BackupFileEntity>> by lazy {
+        combine(database.files().gone(), shownExclusions) { rows, rules ->
+            rows.filter { it.lastError != IMPORT_UNSETTLED && !(it.status == BackupStatus.NAS_GONE && rules.excludes(it)) }
+        }.flowOn(Dispatchers.Default)
+    }
 
     /**
      * Looks for photos/videos that another app removed from the phone and, with [nas] or when the phone misses files
@@ -1140,6 +1188,7 @@ class AppContainer(private val context: Context) {
                 val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
                 val keys = scanned.mapTo(HashSet()) { it.key }
                 val covers = mediaScope(current.includeVideos)
+                if (!exclusionCarrier.beforeScan(scanned, covers)) throw IOException("Photo exclusions not updated")
                 dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
                 scanEpoch++
                 val open = openLocal()
@@ -1190,9 +1239,16 @@ class AppContainer(private val context: Context) {
         keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeGone(it) }
     }
 
-    /** With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued. */
+    /**
+     * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued. Files the
+     * user excluded are left alone: queuing drops their NAS path, and no upload would follow.
+     */
     suspend fun backUpMissingAgain(keys: List<String>): Int = withContext(Dispatchers.IO) {
-        keys.chunked(MAX_KEYS).sumOf { database.files().rebackup(it) }
+        val rules = exclusionsNow() ?: return@withContext 0
+        keys.chunked(MAX_KEYS).sumOf { chunk ->
+            val allowed = if (rules.isEmpty) chunk else chunk.filterNot { key -> database.files().get(key)?.let(rules::excludes) == true }
+            database.files().rebackup(allowed)
+        }
     }
 
     /**
@@ -1277,13 +1333,12 @@ class AppContainer(private val context: Context) {
     }
 
     /** Queues the phone file of [row] for a new backup and starts it with [startBackup]; null when queued. */
-    private suspend fun backUpAgain(row: BackupFileEntity, startBackup: (NasSettings) -> Unit): MissingBlock? =
-        if (backUpMissingAgain(listOf(row.key)) > 0) {
-            startBackup(settings.current())
-            null
-        } else {
-            MissingBlock.CHANGED
-        }
+    private suspend fun backUpAgain(row: BackupFileEntity, startBackup: (NasSettings) -> Unit): MissingBlock? {
+        exclusionBlock(row)?.let { return it }
+        if (backUpMissingAgain(listOf(row.key)) == 0) return MissingBlock.CHANGED
+        startBackup(settings.current())
+        return null
+    }
 
     private fun observeRows(keys: List<String>): Flow<List<BackupFileEntity>> {
         val parts = keys.chunked(MAX_KEYS).map { database.files().observe(it) }
@@ -1432,6 +1487,7 @@ class AppContainer(private val context: Context) {
             withContext(Dispatchers.IO) { plan.plans.any { it.nasPath?.let { path -> database.nasOriginals().blocks(path, false) } == true } }
         },
         approveOriginal = deleteExecutor::approveOriginal,
+        exclusions = shownExclusions,
     )
 
     /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */
@@ -1569,6 +1625,11 @@ class AppContainer(private val context: Context) {
                 database.nasIndex().observeCount(binding.first, binding.second),
             ) { run, count -> if (run == null) null else binding.first to count }
         }
+        // The rows are only read while something is excluded.
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val excluded = shownExclusions.flatMapLatest { rules ->
+            if (rules.isEmpty) flowOf(emptyList()) else dao.withoutBackup(MediaStoreScanner.SOURCE).map { rows -> rows.filter(rules::excludes) }
+        }.flowOn(Dispatchers.Default)
         return StatusViewModel(
             settings = settings.settings,
             counts = dao.statusCounts(),
@@ -1576,8 +1637,12 @@ class AppContainer(private val context: Context) {
             workInfos = WorkManager.getInstance(context).getWorkInfosByTagFlow(BackupScheduler.TAG),
             startBackup = scheduler::runNow,
             retryFailed = dao::retryFailed,
-            verifyNas = nasVerifier()::verify,
+            verifyNas = { value ->
+                val (result, facts) = nasVerifier().verifyWithFacts(value)
+                result to if (facts.any { !it.present }) excludedMissing(facts, excluded.first()) else 0
+            },
             inventory = inventory,
+            excluded = excluded,
         )
     }
 

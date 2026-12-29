@@ -15,6 +15,7 @@
     <string name="attention_host_key_changed">De NAS heeft zich met een andere sleutel gemeld dan eerder. De backup is gestopt; controleer of dit klopt voordat je verdergaat.</string>
     <string name="attention_no_media_permission">De app heeft geen toegang tot foto\'s en video\'s. Geef toestemming in de app.</string>
     <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
+    <string name="attention_exclusions_unreadable">De app kan niet lezen welke foto\'s en video\'s zijn uitgesloten. De back-up van foto\'s en video\'s is gestopt.</string>
     <string name="attention_media_unreadable">De foto\'s en video\'s konden niet worden gelezen. Er is niets van geback-upt; de app probeert het later opnieuw.</string>
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
 
@@ -198,6 +199,8 @@
     <string name="status_pending">Nog te back-uppen</string>
     <string name="status_failed">Mislukt</string>
     <string name="status_excluded">Niet meer back-uppen</string>
+    <string name="status_excluded_no_backup">Uitgesloten, geen back-up</string>
+    <string name="excluded_from_backup">Uitgesloten van de back-up</string>
     <string name="status_running">Bezig: %1$d van %2$d</string>
     <string name="status_waiting">Wacht op wifi of opladen…</string>
     <string name="status_backup_now">Nu back-uppen</string>
@@ -260,6 +263,7 @@
     <string name="missing_block_not_on_nas">Je verwijderinstelling staat verwijderen van de telefoon alleen toe als het bestand op de NAS staat. Er is niets gedaan.</string>
     <string name="missing_block_unsupported">De app kan dit bestand hier niet verwijderen. Er is niets gedaan.</string>
     <string name="missing_block_failed">Dit is niet gelukt. Er is niets gedaan.</string>
+    <string name="missing_block_excluded">Je hebt dit bestand uitgesloten van de back-up. Er is niets gedaan.</string>
     <string name="status_show_differences">Verschillen telefoon en NAS</string>
     <string name="diff_title">Verschillen telefoon en NAS</string>
     <string name="diff_close">Sluiten</string>

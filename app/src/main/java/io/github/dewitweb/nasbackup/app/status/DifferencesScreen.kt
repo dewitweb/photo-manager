@@ -176,9 +176,12 @@ private fun EntryRow(
     val base = Modifier.fillMaxWidth().testTag("diffEntry:${entry.id}")
     Column(if (row != null && !entry.viewOnly) base.clickable { onOpen(entry.side, entry.id) } else base) {
         Text(row?.relativePath ?: entry.nasPath ?: entry.id)
-        val reason = entry.reason?.let { stringResource(it.text) }
+        val reason = entry.shownReason?.let { stringResource(it.text) }
         Text(listOfNotNull(stringResource(entry.side.label), reason).joinToString(": "), style = MaterialTheme.typography.bodySmall)
         if (entry.deletedInApp) Text(stringResource(R.string.diff_deleted_in_app), style = MaterialTheme.typography.bodySmall)
+        if (entry.excluded) {
+            Text(stringResource(R.string.excluded_from_backup), Modifier.testTag("diffExcluded:${entry.id}"), style = MaterialTheme.typography.bodySmall)
+        }
         if (row == null || entry.viewOnly) {
             Text(stringResource(if (entry.viewOnly) R.string.diff_index_match_viewonly else R.string.diff_untracked), style = MaterialTheme.typography.bodySmall)
             if (entry.viewOnly) entry.nasPath?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -314,10 +317,11 @@ private fun Banner(state: DifferenceGroupState, intents: List<PendingNasDelete>,
             state.checkedAt?.let { Text(stringResource(R.string.diff_last_checked, formatTime(it)), color = Color.White) }
             state.scannedAt?.let { Text(stringResource(R.string.diff_last_scanned, formatTime(it)), color = Color.White) }
         }
-        item.entry.reason?.let {
+        item.entry.shownReason?.let {
             Text(stringResource(it.text), color = Color.White, modifier = Modifier.testTag("diffGroupReason:${item.id}"))
         }
         if (item.entry.deletedInApp) Text(stringResource(R.string.diff_deleted_in_app), color = Color.White)
+        if (item.entry.excluded) Text(stringResource(R.string.excluded_from_backup), color = Color.White, modifier = Modifier.testTag("diffGroupExcluded:${item.id}"))
         intents.firstOrNull { !it.state.terminal && it.nasPath == item.row.remotePath }?.let {
             Text(stringResource(it.state.text), color = Color.White, modifier = Modifier.testTag("diffGroupIntent:${item.id}"))
         }

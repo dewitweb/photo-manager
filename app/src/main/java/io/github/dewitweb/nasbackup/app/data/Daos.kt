@@ -44,6 +44,10 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status = 'FAILED' ORDER BY captured_at DESC")
     fun failed(): Flow<List<BackupFileEntity>>
 
+    /** Phone files on the phone without a known NAS copy: waiting, failed or gone from the NAS. */
+    @Query("SELECT * FROM backup_files WHERE source = :source AND status IN ('PENDING', 'FAILED', 'NAS_GONE')")
+    fun withoutBackup(source: String): Flow<List<BackupFileEntity>>
+
     @Query("SELECT `key`, status FROM backup_files WHERE source = :source")
     fun statuses(source: String): Flow<List<KeyStatus>>
 
@@ -363,8 +367,15 @@ interface BackupFileDao {
 /** A missing file ([old]) and a new file of the same content ([found]), as read before settling. */
 data class Move(val old: BackupFileEntity, val found: BackupFileEntity)
 
-/** What [settleMoves] did: the moved keys (old to new) and how many new files could not be read to compare. */
-data class Settled(val moved: List<Pair<String, String>> = emptyList(), val unreadable: Int = 0)
+/**
+ * What [settleMoves] did: the moved keys (old to new), how many new files could not be read to compare, and the rows of
+ * the moved keys as they were before.
+ */
+data class Settled(
+    val moved: List<Pair<String, String>> = emptyList(),
+    val unreadable: Int = 0,
+    val movedRows: List<Move> = emptyList(),
+)
 
 /**
  * Finishes [applyScan] for files it held: a missing file with a backup while the scan found a new file of the same size,
@@ -408,7 +419,9 @@ suspend fun BackupFileDao.settleMoves(
             sameSize.all { hashes[it.key] != null } -> gone += old
         }
     }
-    return Settled(settle(moves, gone), hashes.values.count { it == null })
+    val moved = settle(moves, gone)
+    val movedKeys = moved.toSet()
+    return Settled(moved, hashes.values.count { it == null }, moves.filter { (old, found) -> (old.key to found.key) in movedKeys })
 }
 
 /** A file the scan found that has no backup yet: a missing file of the same content may be this file under a new key. */

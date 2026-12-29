@@ -10,6 +10,8 @@ import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.ExclusionCarrier
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.BackupItem
 import io.github.dewitweb.nasbackup.core.backup.BackupListener
@@ -54,6 +56,8 @@ sealed interface BackupOutcome {
         val relocated: Int = 0,
         /** MediaStore did not answer: no photos/videos were backed up and none were found missing. */
         val mediaUnreadable: Boolean = false,
+        /** The user's exclusions could not be read or kept up to date: from then on no photo or video was uploaded or marked. */
+        val exclusionsUnreadable: Boolean = false,
     ) : BackupOutcome
 
     /** NAS not reachable; [remaining] files are still pending and should be retried later. */
@@ -100,6 +104,10 @@ class BackupCoordinator(
     private val guardRemote: (NasSettings, RemoteFs) -> RemoteFs = { _, remote -> remote },
     private val recordUpload: (NasSettings, String, String, Long, Long) -> Unit = { _, _, _, _, _ -> },
     private val moveUpload: (NasSettings, String, String) -> Unit = { _, _, _ -> },
+    /** What the user left out of the backup, read again before each upload attempt; an [IOException] ends the photo uploads. */
+    private val exclusions: suspend () -> MediaExclusions = { MediaExclusions() },
+    /** Called with a media scan before it is applied; false when it may not be applied and no photo uploaded ([ExclusionCarrier.beforeScan]). */
+    private val beforeMediaScan: suspend (List<ScannedFile>, (BackupFileEntity) -> Boolean) -> Boolean = { _, _ -> true },
 ) {
     /** [held]: waiting files not to upload in this run (see [io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler.held]). */
     suspend fun run(
@@ -112,11 +120,17 @@ class BackupCoordinator(
         // Only files this run found and may read are backed up: waiting rows outside the scan stay untouched.
         val seen = HashSet<String>()
         var mediaUnreadable = false
+        var exclusionsUnreadable = false
         try {
             mediaScanLock.withLock {
                 val scanned = scanMedia(settings.includeVideos)
-                record(MediaStoreScanner.SOURCE, scanned, mediaScope(settings.includeVideos))
-                scanned.mapTo(seen) { it.key }
+                val covers = mediaScope(settings.includeVideos)
+                if (beforeMediaScan(scanned, covers)) {
+                    record(MediaStoreScanner.SOURCE, scanned, covers)
+                    scanned.mapTo(seen) { it.key }
+                } else {
+                    exclusionsUnreadable = true
+                }
             }
         } catch (_: SecurityException) {
             return BackupOutcome.NoMediaPermission
@@ -141,7 +155,28 @@ class BackupCoordinator(
             put(MediaStoreScanner.SOURCE, mediaStrategy)
             settings.folders.forEach { put(it.source, MirrorTargetStrategy(settings.folderBaseDir, it.name)) }
         }
-        val pending = dao.pending().filter { it.key in seen && it.source in strategies && !held(it) }
+        // The rows and their evidence stay as they are: an exclusion only keeps a file out of the uploads.
+        // They are only about photos and videos, so extra folders are backed up also when they cannot be read.
+        suspend fun leftOut(row: BackupFileEntity): Boolean {
+            if (row.source != MediaStoreScanner.SOURCE) return false
+            if (!exclusionsUnreadable) {
+                try {
+                    return exclusions().excludes(row)
+                } catch (_: IOException) {
+                    exclusionsUnreadable = true
+                }
+            }
+            return true
+        }
+        val waiting = dao.pending().filter { it.key in seen && it.source in strategies && !held(it) }
+        val rules = try {
+            exclusions()
+        } catch (_: IOException) {
+            exclusionsUnreadable = true
+            MediaExclusions()
+        }
+        val pending = waiting.filter { it.source != MediaStoreScanner.SOURCE || !exclusionsUnreadable && !rules.excludes(it) }
+        val pendingByKey = pending.associateBy { it.key }
         val items = pending.map { entity ->
             val file = openFile(entity)
             BackupItem(file, strategies.getValue(entity.source).plan(file))
@@ -170,15 +205,23 @@ class BackupCoordinator(
                     dao.markFailed(item.file.id, error.message ?: error.javaClass.simpleName)
                 }
             }
+
+            override fun onItemSkipped(item: BackupItem) {
+                done++
+                progress.update(done, items.size, null, 0, 0)
+            }
         }
 
         val runner = BackupRunner({ guardedConnect(settings) }, UploadEngine(index), retry)
-        val report = nasLock.withLock { runner.run(items, listener) }
+        val report = nasLock.withLock {
+            runner.run(items, listener) { item -> leftOut(pendingByKey.getValue(item.file.id)) }
+        }
 
         return when (val stop = report.stopReason) {
             null -> BackupOutcome.Finished(
                 report.uploaded.size, report.alreadyPresent.size, report.failed.size, unreadable,
                 relocated = relocateMedia(settings, mediaStrategy), mediaUnreadable = mediaUnreadable,
+                exclusionsUnreadable = exclusionsUnreadable,
             )
             is StopReason.Unreachable -> BackupOutcome.Unreachable(report.notProcessed.size, report.uploaded.size)
             is StopReason.NeedsUser -> when (val e = stop.error) {

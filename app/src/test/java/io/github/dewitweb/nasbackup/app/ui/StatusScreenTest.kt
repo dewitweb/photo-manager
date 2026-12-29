@@ -155,4 +155,12 @@ class StatusScreenTest {
         show(StatusUiState(configured = true, verifying = true))
         compose.onNodeWithTag("verifyNas").assertIsNotEnabled()
     }
+
+    @Test
+    fun excluded_files_have_their_own_count_and_are_not_reported_missing() {
+        show(StatusUiState(configured = true, excluded = 4, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyExcluded = 2))
+        compose.onNodeWithTag("countExcluded").assertTextEquals("4")
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
+        compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 8 geback-upte bestanden staan nog op de NAS.")
+    }
 }

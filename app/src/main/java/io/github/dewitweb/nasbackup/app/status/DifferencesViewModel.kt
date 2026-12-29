@@ -144,7 +144,8 @@ data class DifferenceGroupState(
 
     /**
      * The actions offered for [item]. Unknown items are never deleted; an item already queued is not queued again; a file
-     * on the phone only goes through the usual phone delete, which decides about the NAS copy itself.
+     * on the phone only goes through the usual phone delete, which decides about the NAS copy itself. A file the user
+     * excluded cannot be backed up again: that would drop its record while no upload follows.
      */
     fun actions(item: DifferenceItem): List<DiffAction> {
         if (!currentProof(item)) return listOf(DiffAction.KEEP)
@@ -153,7 +154,7 @@ data class DifferenceGroupState(
         val phone = DiffAction.DELETE_PHONE.takeIf { item.row.source == MediaStoreScanner.SOURCE }
         return when (group.side) {
             DiffSide.NAS_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.RESTORE, DiffAction.QUEUE_NAS_DELETE.takeUnless { queued })
-            DiffSide.PHONE_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.BACK_UP, phone)
+            DiffSide.PHONE_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.BACK_UP.takeUnless { item.entry.excluded }, phone)
             DiffSide.BOTH -> listOfNotNull(DiffAction.KEEP, phone)
             DiffSide.UNKNOWN -> listOf(DiffAction.KEEP)
         }

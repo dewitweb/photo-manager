@@ -197,4 +197,5 @@ internal val MissingBlock.text: Int
         MissingBlock.NOT_ON_NAS -> R.string.missing_block_not_on_nas
         MissingBlock.UNSUPPORTED -> R.string.missing_block_unsupported
         MissingBlock.FAILED -> R.string.missing_block_failed
+        MissingBlock.EXCLUDED -> R.string.missing_block_excluded
     }

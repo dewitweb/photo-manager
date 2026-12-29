@@ -50,7 +50,7 @@ class StatusViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult })
+    private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 })
 
     private fun work(state: WorkInfo.State, tags: Set<String> = setOf(BackupScheduler.TAG), progress: Data = Data.EMPTY) =
         WorkInfo(UUID.randomUUID(), state, tags, progress = progress)
@@ -174,7 +174,7 @@ class StatusViewModelTest {
         val checkedSettings = mutableListOf<NasSettings>()
         val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, {
             checkedSettings += it
-            answer.await()
+            answer.await() to 0
         })
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         vm.verifyNas()
@@ -187,5 +187,44 @@ class StatusViewModelTest {
         assertNull(vm.state.value.onNasAtVerification)
         assertEquals(VerifyResult.Checked(checked = 7, missing = 1), vm.state.value.verifyResult)
         assertFalse(vm.state.value.verifying)
+    }
+
+    @Test
+    fun `excluded files are left out of the counts, the failed files and the reported missing files`() = runTest {
+        fun row(id: Int, status: BackupStatus) = BackupFileEntity("media:$id", "media", "u", "$id.jpg", "$id.jpg", 1, 1, 1, status)
+        val excluded = MutableStateFlow(listOf(row(1, BackupStatus.PENDING), row(2, BackupStatus.FAILED), row(3, BackupStatus.NAS_GONE)))
+        val vm = StatusViewModel(
+            settings, counts, failed, works, { started += it }, { retried++ }, { VerifyResult.Checked(checked = 9, missing = 3) to 1 },
+            excluded = excluded,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(
+            StatusCount(BackupStatus.DONE, 6), StatusCount(BackupStatus.PENDING, 4), StatusCount(BackupStatus.FAILED, 2),
+            StatusCount(BackupStatus.NAS_GONE, 1), StatusCount(BackupStatus.BOTH_GONE, 2),
+        )
+        failed.value = listOf(row(2, BackupStatus.FAILED), row(4, BackupStatus.FAILED))
+        vm.verifyNas()
+
+        val s = vm.state.value
+        assertEquals(listOf(6, 3, 1, 2, 3), listOf(s.done, s.pending, s.failed, s.missing, s.excluded))
+        assertEquals(listOf("media:4"), s.failedFiles.map { it.key })
+        assertEquals(1, s.verifyExcluded)
+        assertEquals(6, s.onNasAtVerification)
+
+        excluded.value = emptyList()
+        assertEquals(listOf(4, 2, 3, 0), vm.state.value.run { listOf(pending, this.failed, missing, this.excluded) })
+    }
+
+    @Test
+    fun `regression - only excluded files that this check found missing are taken out of its missing files`() {
+        fun row(id: Int, status: BackupStatus) =
+            BackupFileEntity("media:$id", "media", "u", "$id.jpg", "$id.jpg", 1, 1, 1, status, "s", "/photo/$id.jpg")
+        fun fact(id: Int, status: BackupStatus, present: Boolean) = NasFact("media:$id", "/photo/$id.jpg", "s", status, present)
+        val facts = listOf(
+            fact(1, BackupStatus.NAS_GONE, false), fact(2, BackupStatus.NAS_GONE, false),
+            fact(3, BackupStatus.BOTH_GONE, false), fact(4, BackupStatus.DONE, true),
+        )
+        // 1 is excluded and missing, 5 was missing before and is in a folder this check did not reach.
+        assertEquals(1, excludedMissing(facts, listOf(row(1, BackupStatus.NAS_GONE), row(5, BackupStatus.NAS_GONE), row(6, BackupStatus.PENDING))))
     }
 }

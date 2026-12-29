@@ -62,6 +62,7 @@ class BackupWorkerTest {
         )
         assertTrue(folderText!!.contains("WhatsApp"))
         assertNotNull(BackupWorker.attentionText(context, BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true)))
+        assertNotNull(BackupWorker.attentionText(context, BackupOutcome.Finished(1, 0, 0, exclusionsUnreadable = true)))
     }
 
     private fun worker(factory: WorkerFactory? = null): BackupWorker {

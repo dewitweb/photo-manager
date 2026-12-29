@@ -177,16 +177,18 @@ fun PhoneCopiesDialog(
     bin: RecycleBin,
     onChoose: (PhoneCopyChoice) -> Unit,
     onDismiss: () -> Unit,
+    canBackUpAgain: Boolean = true,
 ) {
     ChoiceDialog(
         title = stringResource(R.string.delete_phone_copies_title),
         message = stringResource(R.string.delete_phone_copies),
-        choices = listOf(
+        choices = listOfNotNull(
             DialogChoice(stringResource(R.string.delete_phone_copies_delete), "choiceDeleteFromPhone", enabled = canDeleteFromPhone) {
                 onChoose(PhoneCopyChoice.DELETE_FROM_PHONE)
             },
             DialogChoice(stringResource(R.string.delete_phone_copies_exclude), "choiceExclude") { onChoose(PhoneCopyChoice.KEEP_EXCLUDED) },
-            DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) },
+            DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) }
+                .takeIf { canBackUpAgain },
         ),
         onDismiss = onDismiss,
         nasPath = path,

@@ -162,4 +162,16 @@ class DifferencesScreenTest {
         compose.onNodeWithTag("diffAct:DELETE_PHONE:b").assertTextEquals("Verwijderen").performClick()
         assertEquals(listOf("${DiffAction.DELETE_PHONE}:b"), clicks)
     }
+
+    @Test
+    fun an_excluded_file_is_shown_as_excluded_and_cannot_be_backed_up_again() {
+        val excluded = entry("x", DiffSide.PHONE_ONLY, DiffReason.NAS_MISSING).copy(excluded = true)
+        show(DifferencesUiState(snapshot = DiffSnapshot(null, null, listOf(excluded))))
+        compose.onNodeWithTag("differences").performScrollToNode(hasTestTag("diffEntry:x"))
+        compose.onNodeWithTag("diffExcluded:x", useUnmergedTree = true).assertTextEquals("Uitgesloten van de back-up")
+
+        fun actions(e: DiffEntry) = DifferenceGroupState(DifferenceGroup.of(DiffSide.PHONE_ONLY, listOf(e))!!, "nas").let { it.actions(it.group.current) }
+        assertEquals(listOf(DiffAction.KEEP, DiffAction.DELETE_PHONE), actions(excluded))
+        assertEquals(listOf(DiffAction.KEEP, DiffAction.BACK_UP, DiffAction.DELETE_PHONE), actions(excluded.copy(excluded = false)))
+    }
 }

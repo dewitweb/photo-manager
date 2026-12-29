@@ -178,4 +178,16 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithTag("selectionDelete").performClick()
         assertEquals(listOf("delete"), opened)
     }
+
+    @Test
+    fun an_excluded_photo_shows_that_unless_it_is_safe_on_the_NAS() {
+        val items = listOf(
+            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, excluded = true),
+            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.FAILED, excluded = true),
+        )
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+        compose.onNodeWithContentDescription("Veilig op de NAS").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Uitgesloten van de back-up").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Mislukt").assertDoesNotExist()
+    }
 }

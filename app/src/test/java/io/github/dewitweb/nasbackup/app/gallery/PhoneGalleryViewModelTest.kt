@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -572,5 +573,19 @@ class PhoneGalleryViewModelTest {
         assertEquals(0, scheduled)
         vm.deleteWithoutManageMedia()
         assertEquals(1, scheduled)
+    }
+
+    @Test
+    fun `excluded photos are marked and keep their backup status`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
+        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE), KeyStatus("media:2", BackupStatus.PENDING))
+        val rules = MutableStateFlow(MediaExclusions())
+        val vm = PhoneGalleryViewModel(scan = ::scan, statuses = statuses, exclusions = rules)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertTrue(vm.state.value.items.none { it.excluded })
+
+        rules.value = MediaExclusions(folders = setOf("DCIM"))
+        assertEquals(listOf("media:2" to false, "media:1" to true), vm.state.value.items.map { it.key to it.excluded })
+        assertEquals(BackupStatus.DONE, vm.state.value.items.last().status)
     }
 }

@@ -49,6 +49,8 @@ class ImportReconciler(
     private val mountedVolumes: () -> Set<String> = { setOf(PRIMARY_VOLUME) },
     private val onSettled: suspend (Settled) -> Unit = {},
     private val mediaScanLock: Mutex = Mutex(),
+    /** Called with a scan before it is applied, so the exclusions of single photos can follow their files; false: do not apply it. */
+    private val beforeScan: suspend (List<ScannedFile>, (BackupFileEntity) -> Boolean) -> Boolean = { _, _ -> true },
 ) {
     private val imports get() = database.imports()
 
@@ -72,6 +74,7 @@ class ImportReconciler(
             // Imported rows have no phone URI: a scan never covers them, so it never forgets or changes them.
             val scope = covers(includeVideos)
             val covers = { e: BackupFileEntity -> !e.key.startsWith(IMPORTED_PREFIX) && scope(e) }
+            if (!beforeScan(scanned, covers)) return result(compared)
             dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
             val settled = dao.settleMoves(MediaStoreScanner.SOURCE, present, covers, hash)
             if (settled != Settled()) onSettled(settled)

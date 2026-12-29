@@ -348,4 +348,14 @@ class DeleteDialogsTest {
         assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
         assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }
+
+    @Test
+    fun phone_copies_dialog_does_not_offer_a_new_backup_of_an_excluded_photo() {
+        compose.setContent {
+            PhoneCopiesDialog("/photo/a.jpg", canDeleteFromPhone = true, RecycleBin.UNKNOWN, onChoose = {}, onDismiss = {}, canBackUpAgain = false)
+        }
+        compose.onNodeWithTag("choiceBackUpAgain").assertDoesNotExist()
+        compose.onNodeWithTag("choiceExclude").assertExists()
+        compose.onNodeWithTag("choiceDeleteFromPhone").assertExists()
+    }
 }

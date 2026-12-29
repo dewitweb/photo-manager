@@ -10,7 +10,9 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
@@ -27,6 +29,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
+import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
@@ -51,6 +54,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -68,6 +73,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.time.Instant
 import java.time.ZoneId
@@ -100,6 +106,7 @@ class DifferencesHandoffTest {
     private lateinit var db: BackupDatabase
     private lateinit var container: AppContainer
     private lateinit var repository: SettingsRepository
+    private lateinit var exclusions: ExclusionStore
     private val settings = NasSettings(
         addresses = listOf(NasAddress("nas.local")), username = "user", password = "secret",
         photoBaseDir = "/photo", includeVideos = true,
@@ -123,6 +130,8 @@ class DifferencesHandoffTest {
         container = AppContainer(context)
         setField("database\$delegate", lazyOf(db))
         setField("settings\$delegate", lazyOf(repository))
+        exclusions = ExclusionStore(store)
+        setField("exclusionStore\$delegate", lazyOf(exclusions))
         db.files().upsert(listOf(row))
     }
 
@@ -250,6 +259,54 @@ class DifferencesHandoffTest {
         assertEquals(BackupStatus.DONE, saved.status)
         assertNotEquals(path, saved.remotePath)
         assertArrayEquals(content, nas.files[saved.remotePath])
+    }
+
+    @Test
+    fun `an excluded photo gone from the NAS keeps its record, is not told as missing and cannot be backed up again`() = runBlocking {
+        val missing = row.copy(status = BackupStatus.NAS_GONE)
+        val lostBoth = row.copy(key = "media:2", name = "b.mp4", relativePath = "DCIM/b.mp4", status = BackupStatus.BOTH_GONE)
+        val offPhone = row.copy(key = "media:3", name = "c.mp4", relativePath = "DCIM/c.mp4", status = BackupStatus.PHONE_GONE)
+        db.files().upsert(listOf(missing, lostBoth, offPhone))
+        exclusions.setFolderExcluded("DCIM", true)
+
+        assertEquals(setOf("media:2", "media:3"), container.goneFiles.first().map { it.key }.toSet())
+        assertEquals(0, container.backUpMissingAgain(listOf(row.key)))
+        assertEquals(MissingBlock.EXCLUDED, container.missingGroupActions.backUpAgain(missing))
+        val proof = DifferenceProof(settings.deleteScope(), 1, 1, DiffSide.PHONE_ONLY, missing)
+        assertEquals(MissingBlock.EXCLUDED, container.backupDifference(proof))
+        assertEquals(missing, db.files().get(row.key))
+        val copy = container.deleteExecutor.nasFacts(requireNotNull(row.remotePath)).phoneCopies.single()
+        assertTrue(copy.excluded)
+
+        exclusions.setFolderExcluded("DCIM", false)
+        assertEquals(1, container.backUpMissingAgain(listOf(row.key)))
+        assertEquals(BackupStatus.PENDING, db.files().get(row.key)!!.status)
+    }
+
+    @Test
+    fun `a phone scan keeps an exclusion up to date with an edited photo`() = runBlocking {
+        val old = row.copy(size = 2, modifiedAt = 500, status = BackupStatus.PENDING, sha256 = null, remotePath = null)
+        db.files().upsert(listOf(old))
+        exclusions.excludePhotos(listOf(ScannedFile(old.key, old.source, old.uri, old.name, old.relativePath, old.size, old.modifiedAt, old.capturedAt)))
+
+        scan(settings)
+
+        val photo = exclusions.exclusions.first().photos.single()
+        assertEquals(Triple("media:1", 3L, 1_000L), Triple(photo.key, photo.size, photo.modifiedAt))
+    }
+
+    @Test
+    fun `regression - a phone scan is not applied when the exclusions cannot follow it`() = runBlocking {
+        val old = row.copy(key = "media:9", status = BackupStatus.PENDING, sha256 = null, remotePath = null)
+        db.files().upsert(listOf(old))
+        setField("exclusionStore\$delegate", lazyOf(ExclusionStore(object : DataStore<Preferences> {
+            override val data = flow<Preferences> { throw IOException("disk") }
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = throw IOException("disk")
+        })))
+
+        assertTrue(runCatching { scan(settings) }.isFailure)
+
+        assertEquals(old, db.files().get(old.key))
     }
 
     private fun nasEvidence() = NasEvidence(

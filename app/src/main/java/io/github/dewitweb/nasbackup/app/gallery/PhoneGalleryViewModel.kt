@@ -15,6 +15,7 @@ import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
@@ -56,6 +57,8 @@ data class PhoneItem(
     val capturedAtMillis: Long = 0,
     /** Locked against deleting from the phone. */
     val locked: Boolean = false,
+    /** The user left it out of the backup; [status] still tells what is known of its NAS copy. */
+    val excluded: Boolean = false,
 )
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
@@ -160,6 +163,7 @@ class PhoneGalleryViewModel(
     private val scheduleDelete: (BatchPlan) -> Boolean = { false },
     private val hasOriginals: suspend (BatchPlan) -> Boolean = { false },
     private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
+    exclusions: Flow<MediaExclusions> = flowOf(MediaExclusions()),
 ) : ViewModel() {
     private val scanned = MutableStateFlow<Scan?>(null)
     private val removed = MutableStateFlow(emptySet<String>())
@@ -167,17 +171,18 @@ class PhoneGalleryViewModel(
         if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
     }
     private val openFolder = MutableStateFlow<String?>(null)
+    private val backup = combine(statuses, exclusions) { list, rules -> list.associate { it.key to it.status } to rules }
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
     private val selection = MutableStateFlow(Selection())
     private val scanRequests = Channel<Unit>(Channel.CONFLATED)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { scanned, keyStatuses, locked, (folders, descending), open ->
+    val state: StateFlow<PhoneGalleryState> = combine(files, backup, locks, folderView, openFolder) { scanned, (keyStatuses, rules), locked, (folders, descending), open ->
         when (scanned) {
             null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending)
             is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending)
             is Scan.Files -> PhoneGalleryState(
                 loading = false,
-                months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
+                months = group(scanned.files, keyStatuses, locked.toSet(), rules),
                 byFolder = folders,
                 folderSortDescending = descending,
                 openFolder = open.takeIf { folders },
@@ -415,14 +420,16 @@ class PhoneGalleryViewModel(
         }
     }
 
-    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =
+    private fun group(
+        files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>, exclusions: MediaExclusions,
+    ): List<MonthGroup> =
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
                 MonthGroup(month, inMonth.map { PhoneItem(
                         it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
                         folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
-                        locked = it.key in locked,
+                        locked = it.key in locked, excluded = exclusions.excludes(it),
                     ) })
             }
 

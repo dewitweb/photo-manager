@@ -91,6 +91,7 @@ fun StatusScreen(
                     }
                     Count(stringResource(R.string.status_pending), state.pending, "countPending")
                     Count(stringResource(R.string.status_failed), state.failed, "countFailed")
+                    if (state.excluded > 0) Count(stringResource(R.string.status_excluded_no_backup), state.excluded, "countExcluded")
                     if (state.missing > 0) {
                         Count(stringResource(R.string.status_missing), state.missing, "countMissing")
                         OutlinedButton(onClick = onShowMissing, modifier = Modifier.testTag("showMissing")) {
@@ -133,7 +134,7 @@ fun StatusScreen(
             ) { Text(stringResource(if (state.verifying) R.string.status_verifying else R.string.status_verify_nas)) }
         }
         state.verifyResult?.let { result ->
-            item { Text(verifyText(result), Modifier.testTag("verifyResult")) }
+            item { Text(verifyText(result, state.verifyExcluded), Modifier.testTag("verifyResult")) }
         }
         item {
             OutlinedButton(onClick = onShowDifferences, modifier = Modifier.testTag("showDifferences")) {
@@ -152,12 +153,17 @@ fun StatusScreen(
     }
 }
 
+/** [excluded] of the missing files are left out: the user excluded them, so they are not reported as missing. */
 @Composable
-internal fun verifyText(result: VerifyResult): String = when (result) {
-    is VerifyResult.Checked -> if (result.missing == 0) {
-        pluralStringResource(R.plurals.status_verify_ok, result.checked, result.checked)
-    } else {
-        pluralStringResource(R.plurals.status_verify_missing, result.missing, result.missing)
+internal fun verifyText(result: VerifyResult, excluded: Int = 0): String = when (result) {
+    is VerifyResult.Checked -> {
+        val left = excluded.coerceIn(0, result.missing)
+        val missing = result.missing - left
+        if (missing == 0) {
+            pluralStringResource(R.plurals.status_verify_ok, result.checked - left, result.checked - left)
+        } else {
+            pluralStringResource(R.plurals.status_verify_missing, missing, missing)
+        }
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)

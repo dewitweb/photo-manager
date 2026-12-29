@@ -90,6 +90,7 @@ class DbBackupServiceTest {
     private val phone = mutableListOf<ScannedFile>()
     private val content = mutableMapOf<String, String>()
     private var mediaAccess = true
+    private var exclusionsKept = true
     private var mounted = setOf("external_primary")
 
     /** Thrown when connecting, as a NAS with a wrong password or unknown host key would. */
@@ -160,6 +161,7 @@ class DbBackupServiceTest {
             hash = { e -> content[e.key] ?: throw IOException("unreadable") },
             mountedVolumes = { mounted },
             onSettled = { s -> s.moved.forEach { (from, to) -> db.locks().move(LockScope.PHONE, from, to) } },
+            beforeScan = { _, _ -> exclusionsKept },
         ),
         clock = { now },
         grants = if (settings === repo) grants else FolderGrants(settings),
@@ -290,6 +292,27 @@ class DbBackupServiceTest {
         assertEquals(0, service().reconcile(settings).waiting)
         assertEquals(BackupStatus.DONE, live.files().get("media:200")!!.status)
         assertNull(live.files().get("imported:media:3"))
+    }
+
+    @Test
+    fun `regression - a scan is not applied while the exclusions cannot follow it, and the next run compares it`() = scope.runTest {
+        oldPhone()
+        val entry = publishOld()
+        val waiting = row("media:9", 77, BackupStatus.PENDING, null)
+        live.files().upsert(listOf(waiting))
+        onPhone("media:200", 30, sha('d'))
+        exclusionsKept = false
+
+        val (_, reconciled) = service().restore(settings, entry)
+
+        assertEquals(3, reconciled.waiting)
+        assertNull(live.files().get("media:200"))
+        assertEquals(waiting, live.files().get("media:9"))
+
+        exclusionsKept = true
+        assertEquals(0, service().reconcile(settings).waiting)
+        assertEquals(BackupStatus.DONE, live.files().get("media:200")!!.status)
+        assertNull(live.files().get("media:9"))
     }
 
     @Test

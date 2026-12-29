@@ -97,6 +97,8 @@ class DeleteExecutor(
     private val originalContent: suspend (String) -> OriginalContent? = { null },
     /** Shared by all deletes of this executor. */
     private val claims: DeleteClaims = DeleteClaims(),
+    /** Whether a backup leaves this phone file out because the user excluded it. */
+    private val excluded: suspend (BackupFileEntity) -> Boolean = { false },
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
@@ -176,7 +178,10 @@ class DeleteExecutor(
         path = path,
         locked = locks.isLocked(LockScope.NAS, path),
         phoneCopies = files.byRemotePath(path).filterNot { it.status == BackupStatus.PHONE_GONE || it.status == BackupStatus.BOTH_GONE }.map {
-            PhoneCopy(PhoneTarget(it.key, it.uri), locks.isLocked(LockScope.PHONE, it.key), inMediaStore = it.source == MediaStoreScanner.SOURCE)
+            PhoneCopy(
+                PhoneTarget(it.key, it.uri), locks.isLocked(LockScope.PHONE, it.key),
+                inMediaStore = it.source == MediaStoreScanner.SOURCE, excluded = excluded(it),
+            )
         },
     )
 

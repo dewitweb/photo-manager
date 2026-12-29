@@ -33,6 +33,8 @@ data class StatusUiState(
     val failed: Int = 0,
     /** Files removed by another app from the phone, the NAS or both; see [BackupStatus.isGone]. */
     val missing: Int = 0,
+    /** Files on the phone without a backup because the user excluded them; not part of the counts above. */
+    val excluded: Int = 0,
     /** Non-null while a backup is running: files done / total in this run. */
     val running: Pair<Int, Int>? = null,
     /** A backup is queued and waiting for its conditions (e.g. Wi-Fi or charging). */
@@ -41,8 +43,19 @@ data class StatusUiState(
     val verifying: Boolean = false,
     /** Result of the last "check NAS", until the next check. */
     val verifyResult: VerifyResult? = null,
+    /** How many of the missing files of [verifyResult] the user excluded and still has on the phone. */
+    val verifyExcluded: Int = 0,
 ) {
     val total: Int get() = done + pending + failed
+}
+
+/**
+ * How many of the files that a NAS check found missing ([facts]) are on the phone and [excluded] by the user. Excluded files
+ * the check did not reach do not count: they are not among its missing files.
+ */
+internal fun excludedMissing(facts: List<NasFact>, excluded: List<BackupFileEntity>): Int {
+    val keys = excluded.mapTo(HashSet()) { it.key }
+    return facts.count { !it.present && it.status == BackupStatus.NAS_GONE && it.key in keys }
 }
 
 class StatusViewModel(
@@ -52,8 +65,11 @@ class StatusViewModel(
     workInfos: Flow<List<WorkInfo>>,
     private val startBackup: (NasSettings) -> Unit,
     private val retryFailed: suspend () -> Unit,
-    private val verifyNas: suspend (NasSettings) -> VerifyResult,
+    /** Checks the NAS; with how many of the missing files are excluded ([excludedMissing]). */
+    private val verifyNas: suspend (NasSettings) -> Pair<VerifyResult, Int>,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
+    /** The phone files without a backup that the user excluded; see [io.github.dewitweb.nasbackup.app.data.BackupFileDao.withoutBackup]. */
+    excluded: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
 ) : ViewModel() {
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
@@ -94,12 +110,28 @@ class StatusViewModel(
             failedFiles = failed,
             verifying = v.running,
             verifyResult = v.result,
+            verifyExcluded = v.excluded,
         )
     }
 
     val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings) { state, count, settings ->
         state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
+    }.combine(excluded) { state, rows -> state.without(rows) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
+
+    /** Takes the excluded [rows] out of the counts and the list; the counts can be a moment older than the rows. */
+    private fun StatusUiState.without(rows: List<BackupFileEntity>): StatusUiState {
+        if (rows.isEmpty()) return this
+        val byStatus = rows.groupingBy { it.status }.eachCount()
+        val keys = rows.mapTo(HashSet()) { it.key }
+        fun left(count: Int, status: BackupStatus) = (count - (byStatus[status] ?: 0)).coerceAtLeast(0)
+        return copy(
+            pending = left(pending, BackupStatus.PENDING),
+            failed = left(failed, BackupStatus.FAILED),
+            missing = left(missing, BackupStatus.NAS_GONE),
+            excluded = rows.size,
+            failedFiles = failedFiles.filterNot { it.key in keys },
+        )
+    }
 
     fun backupNow() {
         currentSettings.value?.settings?.takeIf { it.problems().isEmpty() }?.let(startBackup)
@@ -118,14 +150,14 @@ class StatusViewModel(
         if (verification.value.running) return
         verification.value = verification.value.copy(running = true, result = null)
         viewModelScope.launch {
-            val result = verifyNas(snapshot.settings)
+            val (result, excluded) = verifyNas(snapshot.settings)
             val current = currentSettings.value
             val count = if (result is VerifyResult.Checked && current != null && current.scope == snapshot.scope && current.generation == snapshot.generation) {
                 result.checked - result.missing
             } else {
                 null
             }
-            verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation)
+            verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation, excluded = excluded)
         }
     }
 
@@ -136,6 +168,7 @@ class StatusViewModel(
         val result: VerifyResult? = null,
         val onNasAtVerification: Int? = null,
         val generation: Long? = null,
+        val excluded: Int = 0,
     )
 
     private companion object {

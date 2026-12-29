@@ -15,6 +15,7 @@
     <string name="attention_host_key_changed">The NAS has connected with a different key than before. The backup has stopped; check that this is correct before proceeding.</string>
     <string name="attention_no_media_permission">The app does not have access to photos and videos. Grant permission in the app.</string>
     <string name="attention_not_configured">The backup is not yet fully configured.</string>
+    <string name="attention_exclusions_unreadable">The app cannot read which photos and videos are excluded. The backup of photos and videos has stopped.</string>
     <string name="attention_media_unreadable">The photos and videos could not be read. Nothing was backed up; the app will try again later.</string>
     <string name="attention_folder_unreadable">No longer have access to folder(s): %1$s. Select them again in settings.</string>
 
@@ -198,6 +199,8 @@
     <string name="status_pending">Still to be backed up</string>
     <string name="status_failed">Failed</string>
     <string name="status_excluded">Not backing up anymore</string>
+    <string name="status_excluded_no_backup">Excluded, no backup</string>
+    <string name="excluded_from_backup">Excluded from the backup</string>
     <string name="status_running">In progress: %1$d of %2$d</string>
     <string name="status_waiting">Waiting for wifi or charging...</string>
     <string name="status_backup_now">Back up now</string>
@@ -260,6 +263,7 @@
     <string name="missing_block_not_on_nas">Your delete setting allows deleting from the phone only when the file is on the NAS. Nothing was done.</string>
     <string name="missing_block_unsupported">The app cannot delete this file here. Nothing was done.</string>
     <string name="missing_block_failed">This did not succeed. Nothing was done.</string>
+    <string name="missing_block_excluded">You excluded this file from the backup. Nothing was done.</string>
     <string name="status_show_differences">Differences between phone and NAS</string>
     <string name="diff_title">Differences between phone and NAS</string>
     <string name="diff_close">Close</string>

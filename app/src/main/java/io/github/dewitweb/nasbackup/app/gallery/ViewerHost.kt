@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 /** What the deletion dialogs in the viewer are waiting for. */
 private sealed interface DeleteDialog {
     data object NotOnNas : DeleteDialog
-    data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean) : DeleteDialog
+    data class PhoneCopies(val path: String, val canDeleteFromPhone: Boolean, val canBackUpAgain: Boolean) : DeleteDialog
     data class AskPhone(val target: PhoneTarget, val question: DeleteDecision.NeedsChoice) : DeleteDialog
     data class ManageMedia(val plan: DeletePlan) : DeleteDialog
     data class ConfirmNas(val target: DeleteTarget.Nas) : DeleteDialog
@@ -105,7 +105,8 @@ fun ViewerHost(
             DeleteDecision.Locked -> snackbar.showSnackbar(lockedText)
             DeleteDecision.PhoneCopiesGone -> snackbar.showSnackbar(copiesGoneText)
             DeleteDecision.NotOnNas -> dialog = DeleteDialog.NotOnNas
-            is DeleteDecision.AskPhoneCopies -> dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone)
+            is DeleteDecision.AskPhoneCopies ->
+                dialog = DeleteDialog.PhoneCopies((target as DeleteTarget.Nas).path, decision.canDeleteFromPhone, decision.canBackUpAgain)
             is DeleteDecision.NeedsChoice -> dialog = DeleteDialog.AskPhone((target as DeleteTarget.Phone).target, decision)
             is DeleteDecision.ConfirmNas -> {
                 // One dialog: a protected original is confirmed in its own dialog only.
@@ -196,6 +197,7 @@ fun ViewerHost(
             bin = recycleBinFor(d, d.path, findRecycleBin),
             onChoose = { choice -> confirm(d, DeleteTarget.Nas(d.path, choice)) },
             onDismiss = { dialog = null },
+            canBackUpAgain = d.canBackUpAgain,
         )
         is DeleteDialog.AskPhone -> PhoneChoiceDialog(
             question = d.question,

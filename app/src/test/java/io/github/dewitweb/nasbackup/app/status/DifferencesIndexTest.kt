@@ -11,6 +11,8 @@ import io.github.dewitweb.nasbackup.app.data.IntentOrigin
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
+import io.github.dewitweb.nasbackup.app.source.ExcludedPhoto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -198,5 +200,19 @@ class DifferencesIndexTest {
 
     private companion object {
         const val SCOPE = "nas"
+    }
+
+    @Test
+    fun `an excluded file is only marked and keeps its side, reason and proof`() {
+        val snap = build()
+        val marked = snap.marked(MediaExclusions(photos = rows.filter { it.key != "a" }.mapTo(HashSet(), ExcludedPhoto::of)))
+        assertEquals(snap, marked.copy(entries = marked.entries.map { it.copy(excluded = false) }))
+        assertEquals(setOf("b", "c", "d", "e"), marked.entries.filter { it.excluded }.map { it.id }.toSet())
+        // Missing or not backed up is the user's own choice now; a file lost on both sides is still told.
+        assertNull(marked.of("b").shownReason)
+        assertNull(marked.of("d").shownReason)
+        assertEquals(DiffReason.BOTH_MISSING, marked.of("e").shownReason)
+        assertEquals(DiffReason.NAS_MISSING, snap.of("b").shownReason)
+        assertEquals(SavedComparison.of(snap), SavedComparison.of(marked))
     }
 }

@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.backup
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,24 +13,35 @@ import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.ExclusionCarrier
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.time.Instant
 import java.time.ZoneId
@@ -96,7 +108,22 @@ class BackupCoordinatorTest {
         retry = RetryPolicy(maxAttemptsPerFile = 2, maxReconnects = 1, initialBackoffMillis = 0, maxBackoffMillis = 0),
         clock = { 42 },
         onMoved = { from, to -> db.locks().move(LockScope.NAS, from, to) },
+        exclusions = { readExclusions() },
+        beforeMediaScan = { scanned, covers -> keepExclusions && carrier.beforeScan(scanned, covers) },
+        onSettled = carrier::afterSettled,
     )
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exclusionStore by lazy {
+        ExclusionStore(PreferenceDataStoreFactory.create(scope = storeScope) { tmp.root.resolve("s.preferences_pb") })
+    }
+    private val carrier by lazy { ExclusionCarrier(exclusionStore, known = { db.files().bySource("media") }) }
+    private var readExclusions: suspend () -> MediaExclusions = { exclusionStore.exclusions.first() }
+    private var keepExclusions = true
+    private val mediaOnly = settings.copy(folders = emptyList())
 
     @Before
     fun setUp() {
@@ -106,7 +133,10 @@ class BackupCoordinatorTest {
     }
 
     @After
-    fun tearDown() = db.close()
+    fun tearDown() {
+        db.close()
+        storeScope.cancel()
+    }
 
     @Test
     fun `incomplete settings are reported without scanning`() = runTest {
@@ -400,5 +430,228 @@ class BackupCoordinatorTest {
 
         assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
         assertEquals(first, db.files().get("media:1")!!.remotePath)
+    }
+
+    @Test
+    fun `excluded photos are not uploaded, stay waiting and are backed up once included again`() = runTest {
+        val single = photo(1)
+        photo(2)
+        val app = ScannedFile("media:3", "media", "u3", "w.jpg", "Pictures/WhatsApp/w.jpg", 10, 1, march).also { mediaFiles += it; localData[it.key] = byteArrayOf(3) }
+        val folder = ScannedFile("media:4", "media", "u4", "s.jpg", "Pictures/Secret/x/s.jpg", 10, 1, march).also { mediaFiles += it; localData[it.key] = byteArrayOf(4) }
+        exclusionStore.excludePhotos(listOf(single))
+        exclusionStore.setAppExcluded("WhatsApp", true)
+        exclusionStore.setFolderExcluded("Pictures/Secret", true)
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(mediaOnly))
+        assertEquals(setOf("/photo/Phone/Camera/2026/03/IMG_2.jpg"), nas.files.keys)
+        listOf(single, app, folder).forEach {
+            val row = db.files().get(it.key)!!
+            assertEquals(BackupStatus.PENDING to null, row.status to row.lastError)
+        }
+
+        exclusionStore.includePhotos(setOf("media:1"))
+        exclusionStore.setAppExcluded("WhatsApp", false)
+        exclusionStore.setFolderExcluded("Pictures/Secret", false)
+        assertEquals(BackupOutcome.Finished(uploaded = 3, alreadyPresent = 0, failed = 0), coordinator().run(mediaOnly))
+    }
+
+    @Test
+    fun `excluding only makes no connection`() = runTest {
+        exclusionStore.excludePhotos(listOf(photo(1)))
+        nas.failConnects = 10
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(mediaOnly))
+    }
+
+    @Test
+    fun `excluding a backed-up photo keeps its record and NAS copy, and including it again uploads nothing`() = runTest {
+        val photo = photo(1)
+        coordinator().run(mediaOnly)
+        val row = db.files().get("media:1")
+        val files = nas.files.keys.toSet()
+        exclusionStore.excludePhotos(listOf(photo))
+
+        coordinator().run(mediaOnly)
+        assertEquals(row, db.files().get("media:1"))
+        assertEquals(files, nas.files.keys)
+
+        val written = nas.bytesWritten
+        exclusionStore.includePhotos(setOf("media:1"))
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(mediaOnly))
+        assertEquals(row, db.files().get("media:1"))
+        assertEquals(written, nas.bytesWritten)
+    }
+
+    @Test
+    fun `an excluded backed-up photo with only a new modification time is not uploaded twice after including it`() = runTest {
+        val photo = photo(1)
+        coordinator().run(mediaOnly)
+        val written = nas.bytesWritten
+        exclusionStore.excludePhotos(listOf(photo))
+        mediaFiles[0] = photo.copy(modifiedAt = 2)
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(mediaOnly))
+        assertEquals(BackupStatus.PENDING, db.files().get("media:1")!!.status)
+        assertEquals(setOf(2L), exclusionStore.exclusions.first().photos.map { it.modifiedAt }.toSet())
+
+        exclusionStore.includePhotos(setOf("media:1"))
+        assertEquals(BackupOutcome.Finished(uploaded = 0, alreadyPresent = 1, failed = 0), coordinator().run(mediaOnly))
+        assertEquals(written, nas.bytesWritten)
+        assertEquals(1, nas.files.size)
+    }
+
+    @Test
+    fun `a MediaStore key reused by another photo is backed up, whatever the scan covers`() = runTest {
+        val photo = photo(1)
+        exclusionStore.excludePhotos(listOf(photo))
+        mediaFiles.clear()
+        mediaFiles += photo.copy(name = "new.jpg", relativePath = "DCIM/Camera/new.jpg", capturedAt = march + 1)
+
+        // Without a row of the excluded photo.
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(mediaOnly))
+
+        // With a row, on storage the scan does not cover.
+        val second = photo(2)
+        exclusionStore.excludePhotos(listOf(second))
+        coordinator().run(mediaOnly)
+        mediaFiles.removeAll { it.key == "media:2" }
+        mediaFiles += second.copy(name = "other.jpg", relativePath = "DCIM/Camera/other.jpg", modifiedAt = 5, capturedAt = march + 2)
+        val uncovered = BackupCoordinator(
+            dao = db.files(), index = RoomUploadIndex(db.contentIndex()), scanMedia = { mediaFiles.toList() }, mediaScope = { { false } },
+            scanFolder = { emptyList() },
+            openFile = { e -> TestFile(e.name, localData.getValue(e.key), Instant.ofEpochMilli(e.capturedAt), e.relativePath, e.key, "Camera") },
+            connector = { { nas.connect() } }, zone = ZoneId.of("UTC"),
+            exclusions = { readExclusions() }, beforeMediaScan = carrier::beforeScan, onSettled = carrier::afterSettled,
+        )
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), uncovered.run(mediaOnly))
+        assertTrue("/photo/Phone/Camera/2026/03/other.jpg" in nas.files)
+    }
+
+    @Test
+    fun `an excluded photo stays excluded under a new MediaStore key, backed up or not`() = runTest {
+        val waiting = photo(1)
+        val done = photo(2)
+        exclusionStore.excludePhotos(listOf(waiting))
+        coordinator().run(mediaOnly)
+        exclusionStore.excludePhotos(listOf(done))
+        mediaFiles.clear()
+        val moved = listOf(waiting.copy(key = "media:11"), done.copy(key = "media:12", name = "r.jpg", relativePath = "DCIM/Camera/r.jpg"))
+        mediaFiles += moved
+        localData["media:11"] = localData.getValue("media:1")
+        localData["media:12"] = localData.getValue("media:2")
+        val written = nas.bytesWritten
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(mediaOnly))
+
+        assertEquals(written, nas.bytesWritten)
+        assertEquals(BackupStatus.DONE, db.files().get("media:12")!!.status)
+        val rules = exclusionStore.exclusions.first()
+        moved.forEach { assertTrue(it.key, rules.excludes(it)) }
+        assertEquals(2, rules.photos.size)
+    }
+
+    @Test
+    fun `an excluded photo in an extra chosen folder is still backed up through that folder`() = runTest {
+        doc(1, "DCIM/a.jpg")
+        exclusionStore.setFolderExcluded("DCIM", true)
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(settings))
+    }
+
+    @Test
+    fun `a photo excluded during the run is skipped and the progress still ends`() = runTest {
+        photo(1)
+        photo(2)
+        val updates = mutableListOf<Pair<Int, Int>>()
+        var reads = 0
+        // Read once before the run and before each attempt; from the second photo on both are excluded.
+        readExclusions = { if (++reads <= 3) MediaExclusions() else MediaExclusions(folders = setOf("DCIM")) }
+
+        val outcome = coordinator().run(mediaOnly) { done, total, _, _, _ -> updates += done to total }
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertEquals(1, nas.files.size)
+        assertEquals(listOf(BackupStatus.DONE, BackupStatus.PENDING), db.files().bySource("media").map { it.status }.sortedByDescending { it.name == "DONE" })
+        assertEquals(2 to 2, updates.last())
+    }
+
+    @Test
+    fun `unreadable exclusions stop the photos, never the extra folders, and mark nothing failed`() = runTest {
+        photo(1)
+        doc(1, "a.pdf")
+        readExclusions = { throw java.io.IOException("damaged") }
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0, exclusionsUnreadable = true), coordinator().run(settings))
+        assertEquals(setOf("/backup/Phone/Download/a.pdf"), nas.files.keys)
+        assertEquals(BackupStatus.PENDING to 0, db.files().get("media:1")!!.let { it.status to it.attempts })
+
+        // Photos alone: nothing to connect for.
+        val connects = nas.connects
+        assertEquals(BackupOutcome.Finished(0, 0, 0, exclusionsUnreadable = true), coordinator().run(mediaOnly))
+        assertEquals(connects, nas.connects)
+    }
+
+    @Test
+    fun `exclusions that become unreadable after one upload stop the other photos only`() = runTest {
+        photo(1)
+        photo(2)
+        photo(3)
+        doc(1, "a.pdf")
+        // Unreadable once after the first photo; the photos stay stopped for this run.
+        var failed = false
+        readExclusions = {
+            if (!failed && nas.files.keys.any { it.startsWith("/photo") && it.endsWith(".jpg") }) {
+                failed = true
+                throw java.io.IOException("damaged")
+            }
+            MediaExclusions()
+        }
+        val updates = mutableListOf<Pair<Int, Int>>()
+
+        val outcome = coordinator().run(settings) { done, total, _, _, _ -> updates += done to total }
+
+        assertEquals(BackupOutcome.Finished(uploaded = 2, alreadyPresent = 0, failed = 0, exclusionsUnreadable = true), outcome)
+        assertEquals(4 to 4, updates.last())
+        assertEquals(1, nas.files.keys.count { it.startsWith("/photo") })
+        val rows = db.files().bySource("media")
+        assertEquals(1, rows.count { it.status == BackupStatus.DONE })
+        assertEquals(2, rows.count { it.status == BackupStatus.PENDING && it.attempts == 0 && it.lastError == null })
+    }
+
+    @Test
+    fun `regression - after a failed key move the scan is not applied and the next run still moves the exclusion`() = runTest {
+        val photo = photo(1)
+        exclusionStore.excludePhotos(listOf(photo))
+        coordinator().run(mediaOnly)
+        val row = db.files().get("media:1")
+        mediaFiles[0] = photo.copy(key = "media:9")
+        localData["media:9"] = localData.getValue("media:1")
+        doc(1, "a.pdf")
+
+        keepExclusions = false
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0, exclusionsUnreadable = true), coordinator().run(settings))
+        assertEquals(row, db.files().get("media:1"))
+        assertNull(db.files().get("media:9"))
+
+        keepExclusions = true
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+        assertTrue(exclusionStore.exclusions.first().excludes(mediaFiles[0]))
+        assertTrue(nas.files.keys.none { it.startsWith("/photo") })
+    }
+
+    @Test
+    fun `regression - a backed-up excluded photo stays excluded when MediaStore gives its key to another photo`() = runTest {
+        val excluded = photo(1)
+        coordinator().run(mediaOnly)
+        exclusionStore.excludePhotos(listOf(excluded))
+        mediaFiles.clear()
+        val moved = excluded.copy(key = "media:2")
+        val other = excluded.copy(name = "new.jpg", relativePath = "DCIM/Camera/new.jpg", size = 1500, modifiedAt = 5, capturedAt = march + 1)
+        mediaFiles += listOf(moved, other)
+        localData["media:2"] = localData.getValue("media:1")
+        localData["media:1"] = Random(9).nextBytes(1500)
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(mediaOnly))
+
+        val rules = exclusionStore.exclusions.first()
+        assertTrue(rules.excludes(moved))
+        assertFalse(rules.excludes(other))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
     }
 }

@@ -165,6 +165,7 @@ class BackupWorker(
             is BackupOutcome.NotConfigured -> context.getString(R.string.attention_not_configured)
             is BackupOutcome.Finished -> listOfNotNull(
                 context.getString(R.string.attention_media_unreadable).takeIf { outcome.mediaUnreadable },
+                context.getString(R.string.attention_exclusions_unreadable).takeIf { outcome.exclusionsUnreadable },
                 outcome.unreadableFolders.takeIf { it.isNotEmpty() }
                     ?.let { folders -> context.getString(R.string.attention_folder_unreadable, folders.joinToString { it.name }) },
             ).joinToString(" ").ifEmpty { null }

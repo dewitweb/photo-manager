@@ -9,6 +9,7 @@ import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeletePolicyTest {
@@ -261,5 +262,20 @@ class DeletePolicyTest {
         val plan = (DeletePolicy.phones(now, PhoneDeleteMode.ASK, PhoneChoice.PHONE_ONLY, question.shownOnNas) as BatchDecision.Delete).plan
         assertEquals(listOf(phoneOnly(2), phoneOnly(3).copy(requireBackup = true)), plan.plans)
         assertEquals(mapOf("media:1" to BatchSkip.NOT_ON_NAS, "media:4" to BatchSkip.NOT_ON_NAS), plan.skipped)
+    }
+
+    @Test
+    fun `backing up again is not offered nor accepted when the user excluded every phone copy`() {
+        val excluded = PhoneCopy(target, locked = false, excluded = true)
+        val facts = NasFacts(path, false, listOf(excluded))
+        val ask = DeleteDecision.AskPhoneCopies(canDeleteFromPhone = true, canBackUpAgain = false)
+        assertEquals(ask, DeletePolicy.nas(facts))
+        assertEquals(ask, DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_BACK_UP_AGAIN))
+        assertTrue(DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_EXCLUDED) is DeleteDecision.Delete)
+
+        // A copy that is not excluded brings the content back.
+        val mixed = facts.copy(phoneCopies = listOf(excluded, excluded.copy(excluded = false)))
+        assertEquals(ask.copy(canBackUpAgain = true), DeletePolicy.nas(mixed))
+        assertTrue(DeletePolicy.nas(mixed, PhoneCopyChoice.KEEP_BACK_UP_AGAIN) is DeleteDecision.Delete)
     }
 }
