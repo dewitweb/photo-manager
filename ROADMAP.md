@@ -105,7 +105,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] App-updates zonder app store (code): dagelijkse controle van de nieuwste GitHub-release (standaard aan, uit te zetten), melding en venster, downloaden en installeren alleen na akkoord, controle van pakket, versie en ondertekeningssleutel, geen installatie tijdens backup, terugzetten, verwijderen of database-import
 - [x] Eerste release (0.1.0, 29-12-2026) publiceren op GitHub (één APK `nas-backup-<versionName>-<versionCode>.apk`)
 - [ ] Downloadpagina publiceren
-- [ ] Versie 0.1.1:
+- [x] Versie 0.1.1 (30-12-2026):
   - [x] Na een andere NAS-map back-ups buiten de ingestelde map niet meer als "Veilig op de NAS" tellen, bij de NAS-controle melden en bij de volgende back-up automatisch naar de ingestelde map kopiëren
   - [x] Bij database terugzetten tonen dat op een lopende back-up wordt gewacht, en een back-up naar de oude map stoppen als de NAS-map wijzigt
   - [x] Vergrendeling altijd samen met de back-upregel verplaatsen bij het terugzetten van een foto, en behouden bij identieke foto's
@@ -115,7 +115,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
   - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
   - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
-  - [ ] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
+  - [x] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
 - [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
 - [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
