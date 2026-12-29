@@ -95,6 +95,9 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 4. Locked items show a lock icon in the gallery.
 
 ### Share media
+
+In the Phone or NAS tab, open an item and tap Share, or long-press, tap Select, choose more and tap Share.
+
 1. In the NAS gallery, tap a photo to view it full-screen.
 2. Tap **Share** to send the photo or video to another app.
 3. The file is temporarily fetched from the NAS to your phone, then shared.
@@ -110,7 +113,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. Open the **Phone** tab and tap a photo to view it full-screen.
 2. **Swipe left** to delete the photo. You can tap **Undo** to restore it (available for about 5 seconds).
 3. **Swipe right**: locks a photo (see [Lock or unlock media](#lock-or-unlock-media) for how to unlock).
-4. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
+4. Set the **swipe setting** in Settings > Synchronization > Swipe left in Phone tab. What happens to the NAS copy depends on your **swipe setting** (default: "delete only if on NAS"):
    - **Delete only from phone**: removes from phone (to Android trash); NAS copy stays.
    - **Delete only if on NAS**: deletes from phone only if the current version is already safely on NAS; otherwise the photo stays and the app shows why (not yet safely on NAS, changed after the backup, or a delete of its NAS copy is running or still open in the NAS delete queue).
    - **Delete from both**: removes from phone (to Android trash) and removes from NAS once the NAS can be reached. The NAS delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
@@ -124,7 +127,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 3. Your **swipe setting** applies to every selected item. With **Always ask**, choose once for the whole selection; each option shows how many items go from the phone, how many files go from the NAS, which NAS copies are kept and why, and which items are left out.
 4. Locked items, and items not yet safely on NAS with "delete only if on NAS", are left out and stay on the phone.
 5. Tap **Undo** in the notice to cancel the whole selection (available for about 5 seconds).
-6. Android may ask you to confirm. A NAS copy is queued for deletion only when every phone file that uses it is in Android's trash; it is deleted when the NAS can be reached.
+6. Android may ask you to confirm. On Android 12 or newer, grant "Manage media" to skip Android's confirmation. A NAS copy is queued for deletion only when every phone file that uses it is in Android's trash; it is deleted when the NAS can be reached.
 7. If not everything was deleted (for example you declined, an app update started, or the result is unknown), the app shows one notice with the counts. Select the remaining items again to try again.
 
 ### Delete from NAS (gallery)
@@ -282,7 +285,6 @@ No release has been published yet, so for now a check reports that there is no p
 - Scheduled restore with exclusions
 - Person, label, and place recognition
 - Alternative backup targets (OneDrive, Dropbox, Google Photos)
-- Configuration backup (planned)
 - Published APK release (planned; not yet available)
 
 See [ROADMAP.md](../ROADMAP.md) for details.
