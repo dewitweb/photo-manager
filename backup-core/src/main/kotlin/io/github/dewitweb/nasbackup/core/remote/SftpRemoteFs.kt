@@ -86,7 +86,15 @@ class SftpRemoteFs internal constructor(
         if (attrs.type == FileMode.Type.DIRECTORY) sftp.rmdir(path) else sftp.rm(path)
     }
 
-    override fun removeFile(path: String) = io("removeFile $path") { sftp.rm(path) }
+    override fun removeFile(path: String) = io("removeFile $path") {
+        try {
+            sftp.rm(path)
+        } catch (e: SFTPException) {
+            // Only these replies prove that nothing was removed; FAILURE and the others can come after a remove.
+            if (e.statusCode != Response.StatusCode.PERMISSION_DENIED && e.statusCode != Response.StatusCode.OP_UNSUPPORTED) throw e
+            throw RemoveRefusedException("SFTP removeFile $path refused: ${e.statusCode} ${e.message}", e)
+        }
+    }
 
     override fun close() {
         closeQuietly { sftp.close() }

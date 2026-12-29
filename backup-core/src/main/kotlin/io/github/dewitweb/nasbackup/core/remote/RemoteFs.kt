@@ -59,12 +59,16 @@ interface RemoteFs : AutoCloseable {
 
     /**
      * Removes the file [path] and returns only when the NAS acknowledged the remove. Throws when the file is not there,
-     * is a folder or the NAS refuses; there is no existence check first, so a remove is never assumed.
+     * is a folder or the NAS refuses; there is no existence check first, so a remove is never assumed. Only
+     * [RemoveRefusedException] tells that nothing was removed; after any other failure the NAS may still have done it.
      */
     fun removeFile(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a remove")
 }
 
 open class RemoteFsException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The NAS answered the remove itself with a refusal that proves nothing was removed: no permission, or not supported. */
+class RemoveRefusedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 
 class AuthenticationFailedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 

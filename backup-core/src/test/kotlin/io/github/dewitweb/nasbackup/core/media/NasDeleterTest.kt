@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.core.media
 
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -62,8 +63,8 @@ class NasDeleterTest {
         val dropped = RemoteFsException("connection dropped")
         nas.connect().use { base ->
             val lostAnswer = object : RemoteFs by base {
-                override fun delete(path: String) {
-                    base.delete(path)
+                override fun removeFile(path: String) {
+                    base.removeFile(path)
                     throw dropped
                 }
             }
@@ -74,6 +75,33 @@ class NasDeleterTest {
                 override fun stat(path: String) = throw dropped
             }
             assertSame(dropped, assertThrows(RemoteFsException::class.java) { NasDeleter().delete(offline, "/p/a.jpg") })
+        }
+    }
+
+    @Test
+    fun `regression - a refused remove is told apart from an unknown one`() {
+        nas.put("/p/a.jpg", byteArrayOf(1))
+        nas.connect().use { base ->
+            val refused = object : RemoteFs by base {
+                override fun removeFile(path: String) = throw RemoveRefusedException("permission denied")
+            }
+            assertThrows(RemoveRefusedException::class.java) { NasDeleter().delete(refused, "/p/a.jpg") }
+            assertThrows(RemoveRefusedException::class.java) { NasDeleter().deleteSoleCopy(refused, "/p/a.jpg") {} }
+        }
+    }
+
+    @Test
+    fun `regression - nothing is sent when the step before the remove fails, and a file already gone needs no step`() {
+        nas.put("/p/a.jpg", byteArrayOf(1))
+        val notRecorded = IllegalStateException("not recorded")
+        nas.connect().use { remote ->
+            assertSame(notRecorded, assertThrows(IllegalStateException::class.java) { NasDeleter().delete(remote, "/p/a.jpg") { throw notRecorded } })
+            assertSame(
+                notRecorded,
+                assertThrows(IllegalStateException::class.java) { NasDeleter().deleteSoleCopy(remote, "/p/a.jpg", { throw notRecorded }) {} },
+            )
+            assertTrue("/p/a.jpg" in nas.files)
+            assertFalse(NasDeleter().delete(remote, "/p/gone.jpg") { throw notRecorded })
         }
     }
 
