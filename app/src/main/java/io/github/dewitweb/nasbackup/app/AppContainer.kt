@@ -335,9 +335,8 @@ class AppContainer(private val context: Context) {
         return { entity -> ContentLocalFile(context.contentResolver, entity, requireOriginal) }
     }
 
-    /** Locks follow photos/videos found under a new key; unreadable new files are logged (they stay held, see [settleMoves]). */
-    private suspend fun onSettled(settled: Settled) {
-        settled.moved.forEach { (from, to) -> database.locks().move(LockScope.PHONE, from, to) }
+    /** Unreadable new files are logged; they stay held, see [settleMoves], which also moves the locks. */
+    private fun onSettled(settled: Settled) {
         if (settled.unreadable > 0) Log.w(MISSING_TAG, "Cannot compare ${settled.unreadable} new file(s) with missing backups")
     }
 

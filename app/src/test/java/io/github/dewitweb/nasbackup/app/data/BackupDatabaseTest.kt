@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.data
 
+import android.database.SQLException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -201,6 +203,27 @@ class BackupDatabaseTest {
         assertNull(dao.get("media:1"))
         assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
         assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
+    }
+
+    @Test
+    fun `regression - a moved file and its lock settle together or not at all`() = runTest {
+        backedUp(1)
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+        dao.applyScan("media", listOf(scanned(100)))
+        val before = dao.bySource("media")
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        val failed = runCatching { dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" } }.exceptionOrNull()
+
+        assertTrue("$failed", failed is SQLException)
+        assertEquals(before, dao.bySource("media"))
+        assertEquals(listOf("media:1"), db.locks().locked(LockScope.PHONE).first())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        assertNull(dao.get("media:1"))
+        assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
+        assertEquals(listOf("media:100"), db.locks().locked(LockScope.PHONE).first())
     }
 
     @Test

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.data.DurabilityException
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
@@ -233,6 +234,9 @@ class DbBackupViewModel(
         } catch (e: IOException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         } catch (e: SQLException) {
+            ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
+        } catch (e: DurabilityException) {
+            // From the first write of the restore, which is then rolled back: nothing was changed.
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         }
     }

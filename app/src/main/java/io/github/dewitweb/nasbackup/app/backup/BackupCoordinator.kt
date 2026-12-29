@@ -94,7 +94,7 @@ class BackupCoordinator(
     private val mediaScanLock: Mutex = Mutex(),
     /** Shared with the NAS check and NAS deletes, so they never see a NAS file half moved. */
     private val nasLock: Mutex = Mutex(),
-    /** Called after a scan found backed-up files under a new key (see [settleMoves]), so data tied to the key can follow. */
+    /** Called after a scan settled moved files (see [settleMoves]), for logging: a stop may skip it, so change no data here. */
     private val onSettled: suspend (Settled) -> Unit = {},
     /** Wraps automatic backup I/O with the current durable original restrictions, under [nasLock]. */
     private val guardRemote: (NasSettings, RemoteFs) -> RemoteFs = { _, remote -> remote },

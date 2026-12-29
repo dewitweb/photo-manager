@@ -360,7 +360,8 @@ class DbBackupService(
                 rows to NasPresence.check(remote, RemotePaths.normalizeBaseDir(settings.photoBaseDir), importer.nasChecks(rows, settings.photoBaseDir))
             }
         }
-        val result = importer.merge(rows, settings.photoBaseDir, present)
+        // Its durable transaction blocks the calling thread.
+        val result = withContext(io) { importer.merge(rows, settings.photoBaseDir, present) }
         decide(settings)
         return result to reconciler.reconcile(settings.includeVideos)
     }

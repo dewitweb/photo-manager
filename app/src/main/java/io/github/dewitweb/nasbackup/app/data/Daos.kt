@@ -9,6 +9,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 
 /** A local file as found by a scan. */
@@ -344,6 +346,7 @@ interface BackupFileDao {
     /**
      * Second step of [settleMoves]: a [Move] whose rows are unchanged since they were read hands the backup record of the
      * missing file to the found file; a missing file in [gone] that is unchanged gets its gone status.
+     * The phone locks of moved files move in the same transaction, so a stop never leaves a lock on a deleted key.
      * Returns the moved keys (old to new).
      */
     @Transaction
@@ -352,6 +355,7 @@ interface BackupFileDao {
             if (get(old.key) != old || get(found.key) != found) return@mapNotNull null
             upsert(listOf(found.takeOver(old)))
             delete(listOf(old.key))
+            movePhoneLock(old.key, found.key)
             old.key to found.key
         }
         gone.forEach { row ->
@@ -361,6 +365,10 @@ interface BackupFileDao {
         resolveStillOnPhone()
         return moved
     }
+
+    /** Only for [settle]: a phone lock follows its file to the new key. */
+    @Query("UPDATE OR REPLACE locks SET id = :to WHERE scope = 'PHONE' AND id = :from")
+    suspend fun movePhoneLock(from: String, to: String)
 }
 
 /** A missing file ([old]) and a new file of the same content ([found]), as read before settling. */
@@ -375,6 +383,8 @@ data class Settled(val moved: List<Pair<String, String>> = emptyList(), val unre
  * files with [hash] (outside a transaction) and compares with the SHA-256 of the backup. A match takes over the backup
  * record, so nothing is uploaded or reported missing; no match makes the missing file gone. While a new file of that size
  * cannot be read, the missing file stays held. Also settles files already gone whose content was found again.
+ * The user's phone locks follow the moved files in the same transaction. Between files it stops when cancelled; then
+ * nothing is settled and the next call does it again.
  * Needs no NAS. Call with the scan lock held and [present] the keys the scan found.
  */
 suspend fun BackupFileDao.settleMoves(
@@ -392,6 +402,7 @@ suspend fun BackupFileDao.settleMoves(
     if (suspects.isEmpty()) return Settled()
     val hashes = HashMap<String, String?>()
     for (row in suspects.flatMap { candidates.getValue(it.size) }.distinctBy { it.key }) {
+        currentCoroutineContext().ensureActive()
         hashes[row.key] = try {
             hash(row)
         } catch (_: java.io.IOException) {

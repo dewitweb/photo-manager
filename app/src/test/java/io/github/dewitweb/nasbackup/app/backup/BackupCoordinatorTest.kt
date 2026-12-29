@@ -144,6 +144,28 @@ class BackupCoordinatorTest {
     }
 
     @Test
+    fun `regression - a photo found under a new key keeps its lock, also when moving the lock failed first`() = runTest {
+        photo(1)
+        coordinator().run(settings)
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
+        mediaFiles = mutableListOf(mediaFiles.single().copy(key = "media:100", uri = "content://media/100"))
+        localData["media:100"] = localData.getValue("media:1")
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        val failed = runCatching { coordinator().run(settings) }.exceptionOrNull()
+
+        assertTrue("$failed", failed is android.database.SQLException)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertEquals(listOf("media:1"), db.locks().locked(LockScope.PHONE).first())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        coordinator().run(settings)
+        assertEquals(null, db.files().get("media:1"))
+        assertEquals(BackupStatus.DONE, db.files().get("media:100")!!.status)
+        assertEquals(listOf("media:100"), db.locks().locked(LockScope.PHONE).first())
+    }
+
+    @Test
     fun `second run with nothing new transfers nothing`() = runTest {
         photo(1)
         coordinator().run(settings)

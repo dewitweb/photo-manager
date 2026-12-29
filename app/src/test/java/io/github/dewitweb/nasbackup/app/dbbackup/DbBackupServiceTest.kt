@@ -4,8 +4,12 @@
 package io.github.dewitweb.nasbackup.app.dbbackup
 
 import android.content.Context
+import android.database.SQLException
+import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,11 +38,16 @@ import io.github.dewitweb.nasbackup.core.media.DB_BACKUP_DIR
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -57,9 +66,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 
 @RunWith(AndroidJUnit4::class)
@@ -90,6 +103,8 @@ class DbBackupServiceTest {
     private val phone = mutableListOf<ScannedFile>()
     private val content = mutableMapOf<String, String>()
     private var mediaAccess = true
+    private var onHash: (String) -> Unit = {}
+    private val mediaScanLock = Mutex()
     private var mounted = setOf("external_primary")
 
     /** Thrown when connecting, as a NAS with a wrong password or unknown host key would. */
@@ -145,7 +160,7 @@ class DbBackupServiceTest {
         if (content != null) this.content[key] = content
     }
 
-    private fun service(db: BackupDatabase = live, settings: SettingsRepository = repo) = DbBackupService(
+    private fun service(db: BackupDatabase = live, settings: SettingsRepository = repo, probe: ThreadProbe? = null) = DbBackupService(
         database = db,
         settings = settings,
         connector = { { connectError?.let { throw it } ?: nas.connect() } },
@@ -154,12 +169,12 @@ class DbBackupServiceTest {
         openCopy = { BackupDatabase.openCopy(context, it) },
         reconciler = ImportReconciler(
             db,
-            scan = { if (mediaAccess) phone.toList() else throw SecurityException("no access") },
+            scan = { probe?.ran("scan"); if (mediaAccess) phone.toList() else throw SecurityException("no access") },
             covers = { { true } },
             readable = { { true } },
-            hash = { e -> content[e.key] ?: throw IOException("unreadable") },
+            hash = { e -> onHash(e.key); probe?.ran("hash ${e.key}"); content[e.key] ?: throw IOException("unreadable") },
             mountedVolumes = { mounted },
-            onSettled = { s -> s.moved.forEach { (from, to) -> db.locks().move(LockScope.PHONE, from, to) } },
+            mediaScanLock = mediaScanLock,
         ),
         clock = { now },
         grants = if (settings === repo) grants else FolderGrants(settings),
@@ -818,6 +833,234 @@ class DbBackupServiceTest {
         vm.until { it.unmatched.isEmpty() }
         assertEquals(BackupStatus.PENDING, live.files().get("media:300")!!.status)
         assertFalse(service().held(emptySet())(live.files().get("media:300")!!))
+    }
+
+    /** Looks at the thread of blocking work; a scan off the main thread waits for [release], so the test can look meanwhile. */
+    private class ThreadProbe {
+        val onMain = CopyOnWriteArrayList<String>()
+        val offMain = CopyOnWriteArrayList<String>()
+        val release = CountDownLatch(1)
+
+        fun ran(work: String) {
+            val main = Looper.myLooper() == Looper.getMainLooper()
+            (if (main) onMain else offMain) += work
+            if (!main && work == "scan") release.await(10, TimeUnit.SECONDS)
+        }
+    }
+
+    /** Runs the main looper, which is this test's thread, until [done]. */
+    private fun pumpMain(done: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (done()) return
+            assertTrue("Timed out", System.nanoTime() < end)
+            Thread.sleep(5)
+        }
+    }
+
+    /** A view model on the real main looper with a database that, as in the app, refuses to work on the main thread. */
+    private fun onMainLooper(probe: ThreadProbe, test: (DbBackupViewModel, BackupDatabase) -> Unit) {
+        Dispatchers.resetMain()
+        val db = Room.databaseBuilder(context, BackupDatabase::class.java, "strict-${System.nanoTime()}.db")
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build()
+        val vm = DbBackupViewModel(service(db, probe = probe), repo, onDecided = { decided += it })
+        val collecting = CoroutineScope(Dispatchers.Main).launch { vm.state.collect {} }
+        try {
+            pumpMain { vm.state.value.configured }
+            test(vm, db)
+        } finally {
+            probe.release.countDown()
+            collecting.cancel()
+            vm.viewModelScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `regression - a restore scans and hashes off the main thread, shows busy and starts once`() {
+        val entry = runBlocking {
+            repo.save(settings)
+            oldPhone()
+            publishOld()
+        }
+        onPhone("media:100", 10, sha('a'))
+        onPhone("media:101", 40, sha('c'))
+        val probe = ThreadProbe()
+        onMainLooper(probe) { vm, db ->
+            vm.restore(entry)
+            pumpMain { probe.offMain.isNotEmpty() || probe.onMain.isNotEmpty() }
+            assertEquals(emptyList<String>(), probe.onMain)
+            // The main thread is free while the scan runs: the screen shows it, and a second restore does not start.
+            pumpMain { vm.state.value.busy }
+            vm.restore(entry)
+            probe.release.countDown()
+            pumpMain { vm.state.value.message != null && !vm.state.value.busy }
+
+            assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+            assertEquals(emptyList<String>(), probe.onMain)
+            assertEquals(listOf("scan", "hash media:100", "hash media:101"), probe.offMain)
+            assertEquals(1, decided.size)
+            runBlocking {
+                assertEquals(BackupStatus.DONE, db.files().get("media:100")!!.status)
+                assertEquals(BackupStatus.EXCLUDED, db.files().get("media:101")!!.status)
+            }
+        }
+    }
+
+    @Test
+    fun `regression - comparing any storage scans and hashes off the main thread`() {
+        onPhone("media:100", 10, sha('a'))
+        runBlocking { repo.save(settings) }
+        val probe = ThreadProbe().apply { release.countDown() }
+        onMainLooper(probe) { vm, db ->
+            val imported = row("imported:media:1", 10, BackupStatus.PHONE_GONE, sha('a'), "/photo/2026/03/a.jpg")
+                .copy(uri = ImportedStorage.REMOVABLE, lastError = IMPORT_UNSETTLED)
+            runBlocking { db.files().upsert(listOf(imported)) }
+
+            vm.compareAnyStorage()
+            pumpMain { decided.isNotEmpty() && !vm.state.value.busy }
+
+            assertEquals(emptyList<String>(), probe.onMain)
+            assertEquals(listOf("scan", "hash media:100"), probe.offMain)
+            assertEquals(BackupStatus.DONE, runBlocking { db.files().get("media:100") }!!.status)
+        }
+    }
+
+    @Test
+    fun `regression - a restore adds protected NAS originals off the main thread`() {
+        val entry = runBlocking {
+            repo.save(settings)
+            oldPhone()
+            old.nasOriginals().protect("host", "/photo", listOf("/photo/original.jpg"))
+            publishOld()
+        }
+        val probe = ThreadProbe().apply { release.countDown() }
+        onMainLooper(probe) { vm, db ->
+            // On the main thread the database refuses the durable transaction, as in the app.
+            vm.restore(entry)
+            pumpMain { vm.state.value.message != null && !vm.state.value.busy }
+
+            assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+            assertTrue(runBlocking(Dispatchers.IO) { db.nasOriginals().blocks("/photo/original.jpg", false) })
+        }
+    }
+
+    /** Two imported photos, the first one locked, with the same content on this phone under new keys; not compared yet. */
+    private suspend fun importedLocked() {
+        live.files().upsert(
+            listOf('a' to 1, 'b' to 2).map { (c, id) ->
+                row("imported:media:$id", 10, BackupStatus.PHONE_GONE, sha(c), "/photo/2026/03/$c.jpg")
+                    .copy(uri = ImportedStorage.PRIMARY, lastError = IMPORT_UNSETTLED)
+            },
+        )
+        live.locks().lock(LockEntity(LockScope.PHONE, "imported:media:1"))
+        onPhone("media:100", 10, sha('a'))
+        onPhone("media:101", 10, sha('b'))
+    }
+
+    private suspend fun assertNotCompared() {
+        assertEquals(2, live.imports().unsettled().size)
+        assertEquals(BackupStatus.PENDING, live.files().get("media:100")!!.status)
+        assertEquals(listOf("imported:media:1"), live.locks().locked(LockScope.PHONE).first())
+    }
+
+    private suspend fun assertCompared() {
+        assertTrue(live.imports().unsettled().isEmpty())
+        assertNull(live.files().get("imported:media:1"))
+        assertEquals(BackupStatus.DONE, live.files().get("media:100")!!.status)
+        assertEquals(BackupStatus.DONE, live.files().get("media:101")!!.status)
+        assertEquals(listOf("media:100"), live.locks().locked(LockScope.PHONE).first())
+    }
+
+    @Test
+    fun `regression - cancelling a compare stops after the file being read and the next compare finishes it`() = scope.runTest {
+        importedLocked()
+        val service = service()
+        val hashing = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val hashed = CopyOnWriteArrayList<String>()
+        onHash = { hashed += it; hashing.countDown(); go.await(10, TimeUnit.SECONDS) }
+        withContext(Dispatchers.Default) {
+            val compare = launch { service.reconcile(settings) }
+            assertTrue(hashing.await(10, TimeUnit.SECONDS))
+            compare.cancel()
+            go.countDown()
+            compare.join()
+            assertTrue(compare.isCancelled)
+        }
+
+        assertEquals(1, hashed.size)
+        assertNotCompared()
+        assertFalse(service.runLock.isLocked)
+        assertFalse(mediaScanLock.isLocked)
+
+        assertEquals(0, service.reconcile(settings).waiting)
+        assertCompared()
+    }
+
+    @Test
+    fun `regression - cancelling while comparing with exclusions stops after the file being read`() = scope.runTest {
+        live.files().upsert(listOf(row("imported:media:4", 40, BackupStatus.EXCLUDED, sha('c')).copy(uri = ImportedStorage.PRIMARY)))
+        onPhone("media:100", 40, sha('c'))
+        onPhone("media:101", 40, sha('d'))
+        val service = service()
+        val hashed = CopyOnWriteArrayList<String>()
+        lateinit var compare: Job
+        onHash = { hashed += it; compare.cancel() }
+        withContext(Dispatchers.Default) {
+            compare = launch(start = CoroutineStart.LAZY) { service.reconcile(settings) }
+            compare.join()
+        }
+
+        assertEquals(1, hashed.size)
+        assertEquals(1, live.imports().importedExclusions().size)
+        assertFalse(service.runLock.isLocked)
+        assertFalse(mediaScanLock.isLocked)
+
+        onHash = {}
+        service.reconcile(settings)
+        assertEquals(BackupStatus.EXCLUDED, live.files().get("media:100")!!.status)
+        assertEquals(BackupStatus.PENDING, live.files().get("media:101")!!.status)
+        assertTrue(live.imports().importedExclusions().isEmpty())
+    }
+
+    @Test
+    fun `regression - a compare moves imported photos and their locks together or not at all`() = scope.runTest {
+        importedLocked()
+        live.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        val failed = runCatching { service().reconcile(settings) }.exceptionOrNull()
+
+        assertTrue("$failed", failed is SQLException)
+        assertNotCompared()
+
+        live.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        assertEquals(0, service().reconcile(settings).waiting)
+        assertCompared()
+    }
+
+    @Test
+    fun `regression - a restore that cannot be stored durably says nothing was changed`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        old.nasOriginals().protect("host", "/photo", listOf("/photo/original.jpg"))
+        val entry = publishOld()
+        val vm = started(vm())
+        vm.until { true }
+
+        // The live database of this test is in memory, without the write-ahead log a durable transaction needs.
+        vm.restore(entry)
+        vm.until { it.message != null }
+
+        val message = vm.state.value.message
+        assertTrue("$message", message is DbBackupMessage.RestoreFailed && "journal_mode" in message.error)
+        assertTrue(live.imports().allFiles().isEmpty())
+        assertTrue(live.imports().allIndex().isEmpty())
+        assertTrue(live.imports().allLocks().isEmpty())
+        assertTrue(live.nasOriginals().all().isEmpty())
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
     }
 
     private companion object {

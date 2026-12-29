@@ -20,6 +20,8 @@ import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
@@ -42,6 +44,7 @@ import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
 import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CompletableDeferred
@@ -68,6 +71,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -250,6 +254,32 @@ class DifferencesHandoffTest {
         assertTrue(runCatching { scan(settings) }.isFailure)
         until("media:2", DiffSide.UNKNOWN)
         assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `regression - a phone scan moves a photo and its lock together or not at all`() = runBlocking {
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val found = db.files().get("media:2")!!
+        val content = ByteArray(7) { 7 }
+        shadowOf(ApplicationProvider.getApplicationContext<Application>().contentResolver)
+            .registerInputStreamSupplier(Uri.parse(found.uri)) { content.inputStream() }
+        db.files().upsert(
+            listOf(found.copy(key = "media:9", status = BackupStatus.PHONE_GONE, sha256 = Sha256.of(content), remotePath = "/photo/new.jpg")),
+        )
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:9"))
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        assertTrue(runCatching { scan(settings) }.isFailure)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:9")!!.status)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+        assertEquals(listOf("media:9"), db.locks().locked(LockScope.PHONE).first())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        scan(settings)
+        assertNull(db.files().get("media:9"))
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+        assertEquals(listOf("media:2"), db.locks().locked(LockScope.PHONE).first())
     }
 
     /** The side of the scanned photo media:2 (7 bytes), once media:3, which nothing on the NAS can be, is listed. */
