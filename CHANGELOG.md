@@ -24,6 +24,7 @@
 ### Delete
 - Every delete from the NAS gallery asks first and names the file. The question tells whether a recycle bin folder was found on the NAS.
 - Phone files go to the Android trash. You can choose to delete them only when the last backup and NAS check show that a NAS backup is safe (also offline).
+- A phone delete waits if you are still away from the app when the undo time ends. When you return, waiting deletes come back one after the other, each with its own Undo.
 - After a NAS delete without a clear answer, the app no longer counts that NAS file as a backup.
 
 ### Restore

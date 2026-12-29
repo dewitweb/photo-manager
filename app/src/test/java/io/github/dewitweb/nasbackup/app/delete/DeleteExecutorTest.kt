@@ -38,6 +38,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -818,7 +819,7 @@ class DeleteExecutorTest {
         val plan = (ex.decide(DeleteTarget.Phone(target(1))) as DeleteDecision.Delete).plan
         assertTrue(plan.requireBackup)
         val outcomes = mutableListOf<DeleteOutcome>()
-        val controller = DeletionController(backgroundScope, { p -> ex.execute(p).also { outcomes += it } }, undoMillis = 0)
+        val controller = DeletionController(backgroundScope, { p -> ex.execute(p).also { outcomes += it } }, visible = MutableStateFlow(true), phoneState = { emptyMap() }, undoMillis = 0)
         val notices = mutableListOf<DeletionNotice>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.notices.toList(notices) }
 

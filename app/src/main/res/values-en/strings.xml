@@ -49,6 +49,7 @@
     <string name="delete_failed_nas">The NAS is not reachable. The photo on the NAS is preserved.</string>
     <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
+    <string name="delete_changed_waiting">Nothing was deleted. The photo changed, is gone or could not be read while the delete waited. Check the photo and try again.</string>
     <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. Wait for the backup, then try again.</string>
     <string name="delete_nas_deleting">Not deleted. The copy of this photo on the NAS is being deleted now. Check afterwards whether the photo is still on the NAS.</string>
     <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
@@ -176,6 +177,7 @@
         <item quantity="one">%1$d delete was not recorded in the app; the next check updates this.</item>
         <item quantity="other">%1$d deletes were not recorded in the app; the next check updates this.</item>
     </plurals>
+    <string name="delete_batch_changed_waiting">Nothing was deleted. One or more items changed, are gone or could not be read while the delete waited. Check the selection and try again.</string>
     <string name="delete_batch_retry">Select them again to try again.</string>
     <string name="delete_batch_retry_after_update">An app update is being installed; try the rest again after the update.</string>
     <string name="manage_media_title">Manage media</string>

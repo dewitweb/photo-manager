@@ -843,6 +843,8 @@ class AppContainer(private val context: Context) {
             ::executeDelete,
             onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) },
             executeBatch = { plan -> deleteExecutor.executeBatch(plan) { operations.tryEnter() } },
+            visible = phoneTrash.visible,
+            phoneState = phoneTrash::state,
         )
     }
 

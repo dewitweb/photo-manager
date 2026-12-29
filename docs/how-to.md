@@ -125,6 +125,14 @@ To show new photos or videos at once, tap **Refresh** at the top of the **Phone*
 5. **If the NAS copy is locked or shared** with another photo: the NAS copy is kept and the app shows why. The phone copy is still deleted.
 6. **After the undo window** (about 5 seconds): the phone copy is in Android's trash (recoverable from there for 30 days). The NAS file waits in a queue on this phone and is deleted when the NAS can be reached, also after the app restarted. Right before that the app checks it again (same NAS, same content, no other backup record refers to it, not locked); if anything changed, it is kept. Android decides the exact time: the app tries after a backup or NAS check, when you open it, and while the NAS cannot be reached again after 15 minutes, then less often (at most every 6 hours); with **Wi-Fi only** it waits for Wi-Fi. When you start a restore of the photo before that, the NAS deletion is paused; a completed restore cancels it. If the restore fails, the NAS file stays kept until you choose. A NAS deletion already sent cannot be stopped. It can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin).
 
+### If you leave the app during a phone delete
+- If you are still away when the undo time ends (about 5 seconds), the delete waits. When you return, you get a new **Undo** (about 5 seconds). Then the delete runs. This applies to one photo, to a selection, and to **Also delete from phone** in the NAS tab.
+- If more deletes wait, they come back one after the other, each with its own **Undo**.
+- If you return before the undo time ends, nothing changes: the delete runs when that time ends, without a new **Undo**.
+- After a wait, the app checks the photos again. If a photo changed, is gone or cannot be read, the app deletes nothing of that delete, tells you so and shows the photo again.
+- If Android closes the app completely while a delete waits, the delete is dropped. The photo stays on the phone and the NAS. Delete it again if you still want to.
+- A delete only from the NAS does not wait for you to return.
+
 ### Delete a selection from phone (Phone tab)
 1. In the **Phone** tab, long-press a photo, tap **Select**, then tap other photos/videos to add them.
 2. Tap the **trash** button in the selection bar.

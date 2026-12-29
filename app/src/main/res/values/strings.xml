@@ -49,6 +49,7 @@
     <string name="delete_failed_nas">De NAS is niet bereikbaar. De foto op de NAS is bewaard.</string>
     <string name="delete_failed_after_phone">Van telefoon verwijderd. De foto op de NAS is bewaard.</string>
     <string name="delete_cancelled">Verwijderen geannuleerd.</string>
+    <string name="delete_changed_waiting">Er is niets verwijderd. De foto is veranderd, is weg of kon niet worden gelezen terwijl het verwijderen wachtte. Bekijk de foto en probeer het opnieuw.</string>
     <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Wacht op de back-up en probeer het dan opnieuw.</string>
     <string name="delete_nas_deleting">Niet verwijderd. De kopie van deze foto op de NAS wordt nu verwijderd. Controleer daarna of de foto nog op de NAS staat.</string>
     <string name="delete_nas_delete_open">Niet verwijderd. Een eerdere opdracht om de NAS-kopie van deze foto te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
@@ -176,6 +177,7 @@
         <item quantity="one">%1$d verwijdering is niet in de app vastgelegd; de volgende controle werkt dit bij.</item>
         <item quantity="other">%1$d verwijderingen zijn niet in de app vastgelegd; de volgende controle werkt dit bij.</item>
     </plurals>
+    <string name="delete_batch_changed_waiting">Er is niets verwijderd. Een of meer items zijn veranderd, zijn weg of konden niet worden gelezen terwijl het verwijderen wachtte. Controleer de selectie en probeer het opnieuw.</string>
     <string name="delete_batch_retry">Selecteer ze opnieuw om het nog eens te proberen.</string>
     <string name="delete_batch_retry_after_update">Er wordt een app-update geïnstalleerd; probeer de rest na de update opnieuw.</string>
     <string name="manage_media_title">Media beheren</string>

@@ -10,7 +10,9 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -206,5 +208,28 @@ class PhoneTrashTest {
         assertTrue(counted.onResult(request.id, true))
         assertTrue(answer.await())
         assertFalse(counted.onResult(request.id, true))
+    }
+
+    @Test
+    fun `visible only while requests are collected, also when a new activity starts before the old one stops`() = runTest {
+        assertFalse(trash.visible.value)
+        val old = launch { trash.requests.collect {} }
+        runCurrent()
+        assertTrue(trash.visible.value)
+        val new = launch { trash.requests.collect {} }
+        runCurrent()
+        old.cancelAndJoin()
+        assertTrue(trash.visible.value)
+        new.cancelAndJoin()
+        assertFalse(trash.visible.value)
+
+        // Stopped while a confirmation waits for its answer.
+        val asking = launch { trash.requests.collect { it.awaitDone() } }
+        val deleting = async { trash.trash(listOf("content://media/1")) }
+        runCurrent()
+        assertTrue(trash.visible.value)
+        asking.cancelAndJoin()
+        assertFalse(trash.visible.value)
+        assertFalse(deleting.await())
     }
 }
