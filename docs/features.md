@@ -125,7 +125,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Limits**: this protects the display, not the original files from other apps with photo access, root or an external camera. The choice stays on this phone and is not included in settings backups or changed by restoring them.
 
 ### App updates (without an app store)
-- **Status**: the code is available, but no release has been published yet, so there is nothing to install yet.
+- **Status**: 0.1.0 is the first official release. The app reports newer releases.
 - **Daily check**: after you accept the risk warning, the app asks GitHub (`api.github.com`) once a day for the newest release of this project. GitHub sees your IP address. On by default; turn it off in **Settings → App updates**.
 - **Your choice**: a new version is announced once (notification and popup). **Later** hides the popup for that version; it stays available in the settings. Nothing is downloaded or installed until you tap **Install**, and Android always asks you to confirm.
 - **Checks**: only the official release (no draft or pre-release) with exactly one APK from GitHub over HTTPS. The app checks the size, the SHA-256 when GitHub provides it, the package name, the version, the Android version and that the APK is signed with the same key as the installed app. Android does the final signature check.
@@ -156,7 +156,6 @@ Photo Manager is a management app for a **one-way backup workflow**, not a guara
 - Automatic labels (date, camera, place)
 - Subject recognition (dogs, documents, beaches)
 - Alternative cloud backup targets (OneDrive, Dropbox, Google Photos)
-- Published APK release (not yet available; will be announced when available). The update code is in the app, but it has nothing to install until a release is published.
 - VPN requirement (back up away from home only when a VPN is active) and setup guides for outside-home access.
 
 See [ROADMAP.md](../ROADMAP.md) for other planned features and phases.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-29
 
 ### Backup
 - Copies photos, videos and folders you choose from the phone to a Synology NAS over SFTP.

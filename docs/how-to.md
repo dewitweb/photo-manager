@@ -272,7 +272,7 @@ A question mark means the app cannot prove whether the phone has the file, for e
 
 ## App updates
 
-No release has been published yet, so for now a check reports that there is no published version.
+The app can update itself to a newer official release. A debug or test build cannot be updated this way.
 
 ### Install an update
 1. When a new version is found, the app shows a notification and a popup once.
@@ -297,6 +297,5 @@ No release has been published yet, so for now a check reports that there is no p
 - Scheduled restore with exclusions
 - Person, label, and place recognition
 - Alternative backup targets (OneDrive, Dropbox, Google Photos)
-- Published APK release (planned; not yet available)
 
 See [ROADMAP.md](../ROADMAP.md) for details.

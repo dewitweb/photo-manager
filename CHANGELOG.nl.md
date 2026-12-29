@@ -1,6 +1,6 @@
 # Wijzigingslog
 
-## [0.1.0] - Nog niet uitgebracht
+## [0.1.0] - 2026-12-29
 
 ### Back-up
 - Kopieert foto's, video's en gekozen mappen van de telefoon naar een Synology NAS via SFTP.
