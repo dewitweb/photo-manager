@@ -22,7 +22,7 @@ Zie [ROADMAP.md](ROADMAP.md) en [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 Maak eerst een eigen, volledige back-up van je belangrijke foto's en video's. Daarna:
 
-1. Download van de [releasepagina van Photo Manager](https://github.com/dewitweb/photo-manager/releases) precies het ene bestand `nas-backup-<versie>-<versiecode>.apk` (voor 0.1.0: `nas-backup-0.1.0-1.apk`).
+1. Download van de [releasepagina van Photo Manager](https://github.com/dewitweb/photo-manager/releases) precies het ene bestand `nas-backup-<versie>-<versiecode>.apk` (voor 0.1.1: `nas-backup-0.1.1-2.apk`).
 2. Controleer de vingerafdruk van het certificaat, zie [Een gedownloade APK controleren](#een-gedownloade-apk-controleren). Is die anders, installeer de APK dan niet.
 3. Android vraagt om toestemming om apps uit deze bron te installeren. Geef die toestemming alleen als de controle is geslaagd.
 

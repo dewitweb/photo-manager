@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.1] - Unreleased
+## [0.1.1] - 2026-12-30
 
 ### Test version
 - The test (debug) build is a separate app, Photo Manager TEST, with its own icon, so it installs next to the official release.
@@ -15,7 +15,7 @@
 - The next backup copies the files that are still on the phone and part of your backup to the new NAS folder by itself. The files in the earlier folder stay there. If a file cannot be copied, a notification tells you and the next backup tries again.
 - The NAS check now tells how many files it did not check, because they belong to another NAS folder or their folder is not there. It no longer says that all files are on the NAS in that case.
 - The differences between phone and NAS can be refreshed again when some files are in an earlier NAS folder. Those files are shown as not checked.
-- A file from an extra folder now replaces only its own older copy on the NAS. If another file has that place, or the copy was changed on the NAS, both files are kept, with a name like "report (1).pdf". Before, the NAS copy of another file could be lost.
+- A file from an extra folder now replaces only its own older copy on the NAS. If another file has that place, or the copy was changed on the NAS, both files are kept, with a name like "report (1).pdf". Before, the NAS copy of another file could be lost. A changed file that was still waiting for its backup when you update can get such a name once.
 - The app no longer closes when the phone storage is full while it looks for database backups on the NAS. It says that nothing is copied to the NAS until there is room, and looks again later.
 
 ### Delete

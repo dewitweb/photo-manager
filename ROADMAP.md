@@ -115,6 +115,9 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
   - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
   - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
+  - [ ] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
+- [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
+- [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
 - [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
 - [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
