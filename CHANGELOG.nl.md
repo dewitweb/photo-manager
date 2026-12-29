@@ -8,6 +8,13 @@
 ### Instellingen
 - Als je extra mappen kiest maar de map op de NAS leeg laat, markeert Instellingen nu dat veld en zegt wat je moet invullen.
 
+### Back-up
+- Als je de NAS of een NAS-map wijzigt tijdens een back-up, stopt die back-up en begint hij opnieuw voor het nieuwe doel. Een back-up naar de oude map loopt niet meer door.
+
+### Terugzetten
+- Als er een back-up loopt, toont het terugzetten van een database nu dat het wacht. Je kunt het wachten annuleren.
+- Als de NAS-instellingen zijn gewijzigd nadat de database-back-ups zijn opgezocht, wordt er niets teruggezet en vraagt de app je opnieuw te kiezen.
+
 ## [0.1.0] - 2026-12-29
 
 ### Back-up

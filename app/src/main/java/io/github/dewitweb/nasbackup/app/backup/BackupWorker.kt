@@ -17,7 +17,6 @@ import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
 import io.github.dewitweb.nasbackup.app.dbbackup.RestoreGate
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -43,7 +42,8 @@ class BackupWorker(
      * Without an accepted risk warning nothing starts (no foreground service, no connection) and the run is not retried;
      * the periodic backup checks again at its next run. While an app update is being installed it does not start either
      * and is retried later; see [io.github.dewitweb.nasbackup.app.update.OperationGate]. After a successful run the
-     * queued NAS deletes are started, after the backup lock is free.
+     * queued NAS deletes are started, after the backup lock is free. When the user changes the NAS or a NAS folder during
+     * the run, it stops and starts again for the new target, with the same checks; see [runForCurrentTarget].
      */
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!riskAccepted()) {
@@ -60,15 +60,18 @@ class BackupWorker(
             if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
-            val result = dbBackup.runLock.withLock { backUp(dbBackup) }
+            val result = runForCurrentTarget(
+                dbBackup.runLock, container.settings.settings,
+                // The progress of the stopped run says nothing about the new target.
+                onRestart = { showProgress(0, 0, null) },
+            ) { settings -> backUp(dbBackup, settings) }
             // The NAS was reachable: queued NAS deletes may go on now (nothing starts when none is queued).
             if (result is Result.Success) container.kickNasDeletes()
             result
         }
     }
 
-    private suspend fun backUp(dbBackup: DbBackupService): Result {
-        val settings = container.settings.current()
+    private suspend fun backUp(dbBackup: DbBackupService, settings: NasSettings): Result {
         // Checked again with the settings this run uses, before any connection: they may have changed while it waited.
         if (!conditionsMet(settings)) return conditionsNotMet()
         if (settings.problems().isEmpty()) {
@@ -96,12 +99,7 @@ class BackupWorker(
             val now = System.currentTimeMillis()
             if (now - lastUpdate >= PROGRESS_INTERVAL_MS || done == total) {
                 lastUpdate = now
-                setProgressAsync(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
-                try {
-                    setForegroundAsync(foregroundInfo(done, total, name))
-                } catch (_: IllegalStateException) {
-                    // Updating the notification is best effort; the backup itself continues.
-                }
+                showProgress(done, total, name)
             }
         }
         // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
@@ -118,6 +116,15 @@ class BackupWorker(
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0, null)
+
+    private fun showProgress(done: Int, total: Int, name: String?) {
+        setProgressAsync(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
+        try {
+            setForegroundAsync(foregroundInfo(done, total, name))
+        } catch (_: IllegalStateException) {
+            // Updating the notification is best effort; the backup itself continues.
+        }
+    }
 
     private fun conditionsNotMet() = Result.failure(workDataOf(KEY_OUTCOME to OUTCOME_CONDITIONS_NOT_MET))
 

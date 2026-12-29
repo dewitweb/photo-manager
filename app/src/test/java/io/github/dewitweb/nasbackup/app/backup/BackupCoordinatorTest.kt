@@ -22,7 +22,10 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -277,6 +280,35 @@ class BackupCoordinatorTest {
         assertEquals("/photo/Phone/Camera/2026/03/IMG_1.jpg", db.files().get("media:1")!!.remotePath)
         assertEquals(march, db.contentIndex().find(db.files().get("media:1")!!.sha256!!)!!.capturedAt)
         assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
+    }
+
+    @Test
+    fun `regression - a stop right after a move on the NAS keeps path, index and lock with the file and moves no more`() = runTest {
+        photo(1)
+        photo(2)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        val before = nas.files.keys.toSet()
+        before.forEach { db.locks().lock(LockEntity(LockScope.NAS, it)) }
+        lateinit var run: Job
+        connect = {
+            val remote = nas.connect()
+            object : RemoteFs by remote {
+                override fun rename(from: String, to: String) {
+                    remote.rename(from, to)
+                    run.cancel()
+                }
+            }
+        }
+
+        run = launch(start = CoroutineStart.LAZY) { coordinator().run(settings) }
+        run.join()
+
+        assertTrue(run.isCancelled)
+        assertEquals(1, (nas.files.keys - before).size)
+        val rows = listOf("media:1", "media:2").map { db.files().get(it)!! }
+        assertEquals(nas.files.keys, rows.map { it.remotePath }.toSet())
+        assertEquals(nas.files.keys, rows.map { db.contentIndex().find(it.sha256!!)!!.remotePath }.toSet())
+        assertEquals(nas.files.keys, db.locks().locked(LockScope.NAS).first().toSet())
     }
 
     @Test

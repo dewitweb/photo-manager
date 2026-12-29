@@ -6,12 +6,14 @@ package io.github.dewitweb.nasbackup.app.backup
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.ListenableWorker.Result
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
+import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.NasBackupApp
 import io.github.dewitweb.nasbackup.app.R
@@ -73,6 +75,8 @@ class BackupWorkerTest {
 
     private var foregroundStarts = 0
 
+    private fun done() = CallbackToFutureAdapter.getFuture<Void> { it.set(null) }
+
     @Test
     fun `without an accepted risk warning a backup starts nothing and is not retried`() {
         val factory = object : WorkerFactory() {
@@ -119,6 +123,46 @@ class BackupWorkerTest {
         assertEquals(BackupWorker.OUTCOME_CONDITIONS_NOT_MET, result.outputData.getString(BackupWorker.KEY_OUTCOME))
         assertEquals(0, foregroundStarts)
         assertFalse(operations.busy)
+    }
+
+    @Test
+    fun `regression - a run whose NAS folder changes starts again with the new settings and all checks`() {
+        val container = (context.applicationContext as NasBackupApp).container
+        // Without a password no run connects; tests have no Keystore to store one.
+        val old = NasSettings(addresses = listOf(NasAddress("127.0.0.1", 1)), username = "u", photoBaseDir = "/old")
+        runBlocking { container.settings.save(old) }
+        val checked = mutableListOf<String>()
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                BackupWorker(appContext, workerParameters, riskAccepted = { true }, conditionsMet = {
+                    checked += it.photoBaseDir
+                    if (checked.count { dir -> dir == "/old" } == 2) {
+                        // The run started: the user saves another folder, and the run gets time to notice it.
+                        runBlocking { container.settings.save(old.copy(photoBaseDir = "/new")) }
+                        Thread.sleep(1_000)
+                    }
+                    it.photoBaseDir == "/old"
+                })
+        }
+        val worker = TestListenableWorkerBuilder<BackupWorker>(context)
+            .setWorkerFactory(factory)
+            .setProgressUpdater { _, _, data ->
+                checked += "progress ${data.getInt(BackupWorker.KEY_DONE, -1)}/${data.getInt(BackupWorker.KEY_TOTAL, -1)}"
+                done()
+            }
+            .setForegroundUpdater { _, _, info ->
+                val extras = info.notification.extras
+                checked += "notification ${extras.getInt(Notification.EXTRA_PROGRESS)}/${extras.getInt(Notification.EXTRA_PROGRESS_MAX)}"
+                done()
+            }
+            .build()
+
+        val result = runBlocking { worker.doWork() }
+
+        // The progress of the stopped run is reset before the checks for the new target.
+        assertEquals(listOf("/old", "notification 0/0", "/old", "progress 0/0", "notification 0/0", "/new"), checked)
+        assertEquals(BackupWorker.OUTCOME_CONDITIONS_NOT_MET, result.outputData.getString(BackupWorker.KEY_OUTCOME))
+        assertFalse(container.dbBackup.runLock.isLocked)
     }
 
     @Test

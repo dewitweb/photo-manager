@@ -14,8 +14,10 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
+import io.github.dewitweb.nasbackup.app.backup.runForCurrentTarget
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
@@ -23,7 +25,9 @@ import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
 import io.github.dewitweb.nasbackup.app.settings.FolderAccessMissingException
@@ -38,13 +42,16 @@ import io.github.dewitweb.nasbackup.core.media.DB_BACKUP_DIR
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -180,10 +187,22 @@ class DbBackupServiceTest {
         grants = if (settings === repo) grants else FolderGrants(settings),
     )
 
+    /** Restores a backup listed with [listed], which are still the phone's settings. */
+    private suspend fun DbBackupService.restoreListed(listed: NasSettings, entry: SnapshotEntry): DbRestoreResult {
+        repo.save(listed)
+        return restore(listed.deleteScope(), entry)
+    }
+
+    /** Saves [saved] as the settings of [phone] and backs up with them. */
+    private suspend fun DbBackupService.backupSaved(saved: NasSettings, phone: SettingsRepository = repo): DbBackupResult {
+        phone.save(saved)
+        return backupNow().first
+    }
+
     /** The old phone's database, published on the NAS like a daily backup. */
     private suspend fun publishOld(): SnapshotEntry {
         oldRepo.addRestoreDecided(NasIdentity.of(settings))
-        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupNow(settings))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(settings, oldRepo))
         return service().list(settings).single()
     }
 
@@ -218,7 +237,7 @@ class DbBackupServiceTest {
         onPhone("media:103", 20, sha('b'))
 
         assertFalse(service().isDecided(settings))
-        val (result, reconciled) = service().restore(settings, entry)
+        val (result, reconciled) = service().restoreListed(settings, entry)
 
         assertEquals(ImportResult(onNas = 2, goneFromNas = 1, exclusions = 1, index = 1, locks = 2, skipped = 2), result)
         assertEquals(0, reconciled.waiting)
@@ -274,7 +293,7 @@ class DbBackupServiceTest {
         onPhone("media:101", 20, sha('b'))
         onPhone("media:102", 20, sha('d'))
 
-        service().restore(settings, entry)
+        service().restoreListed(settings, entry)
         NasVerifier(live.files(), { { nas.connect() } }).verify(settings)
 
         suspend fun status(key: String) = live.files().get(key)!!.status
@@ -290,7 +309,7 @@ class DbBackupServiceTest {
         val entry = publishOld()
         mediaAccess = false
 
-        val (_, reconciled) = service().restore(settings, entry)
+        val (_, reconciled) = service().restoreListed(settings, entry)
 
         assertEquals(3, reconciled.waiting)
         assertEquals(IMPORT_UNSETTLED, live.files().get("imported:media:3")!!.lastError)
@@ -314,7 +333,7 @@ class DbBackupServiceTest {
         onPhone("media:300", 40, sha('c'), name = "IMG_4.jpg")
         onPhone("media:301", 40, sha('d'), name = "IMG_5.jpg")
 
-        val (_, reconciled) = service().restore(settings, entry)
+        val (_, reconciled) = service().restoreListed(settings, entry)
 
         assertEquals(listOf("media:300"), reconciled.unmatchedExclusions.map { it.phone.key })
         val held = service().held(reconciled.compared)
@@ -344,7 +363,7 @@ class DbBackupServiceTest {
         nas.files[db] = nas.files.getValue(db).copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
 
         val error = try {
-            service().restore(settings, entry)
+            service().restoreListed(settings, entry)
             null
         } catch (e: InvalidSnapshotException) {
             e
@@ -384,7 +403,7 @@ class DbBackupServiceTest {
 
         val other = settings.copy(photoBaseDir = "/photo2")
         oldRepo.addRestoreDecided(NasIdentity.of(other))
-        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupNow(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(other, oldRepo))
         val elsewhere = settings.copy(photoBaseDir = "/photo2/", hostKeyFingerprint = "SHA256:y")
         val found = service().gate(elsewhere)
         assertTrue(found is RestoreGate.Found)
@@ -405,7 +424,7 @@ class DbBackupServiceTest {
     @Test
     fun `daily backups keep every version and wait for the restore choice`() = scope.runTest {
         val service = service()
-        assertEquals(DbBackupResult.NotDecided, service.backupNow(settings))
+        assertEquals(DbBackupResult.NotDecided, service.backupSaved(settings))
         assertNull(service.backupIfDueLocked(settings))
         service.decide(settings)
 
@@ -415,7 +434,7 @@ class DbBackupServiceTest {
         assertNull(service.backupIfDueLocked(settings.copy(dbBackupEnabled = false)))
         now += 1
         assertEquals(DbBackupResult.Published, service.backupIfDueLocked(settings))
-        assertEquals(DbBackupResult.Published, service.backupNow(settings))
+        assertEquals(DbBackupResult.Published, service.backupSaved(settings))
 
         val dir = "/photo/$DB_BACKUP_DIR"
         // Database, settings and manifest per backup: the settings backup is on by default.
@@ -429,7 +448,7 @@ class DbBackupServiceTest {
     fun `settings go with the database backup, or alone once a day when it is off, never as a database backup`() = scope.runTest {
         val service = service()
         service.decide(settings)
-        assertEquals(DbBackupResult.Published, service.backupNow(settings))
+        assertEquals(DbBackupResult.Published, service.backupSaved(settings))
         assertEquals(listOf(ConfigBackupEntry.Kind.PAIRED), service.listConfigs(settings).map { it.kind })
         assertEquals(now, repo.configBackupStatus.first().lastSuccessAt)
         val dbStatus = repo.dbBackupStatus.first()
@@ -441,13 +460,13 @@ class DbBackupServiceTest {
         assertEquals(DbBackupResult.ConfigPublished, service.backupIfDueLocked(configOnly))
         assertNull(service.backupIfDueLocked(configOnly))
         now += 1_000
-        assertEquals(DbBackupResult.ConfigPublished, service.backupNow(configOnly))
+        assertEquals(DbBackupResult.ConfigPublished, service.backupSaved(configOnly))
         assertEquals(now, repo.configBackupStatus.first().lastSuccessAt)
         assertEquals(dbStatus, repo.dbBackupStatus.first())
         assertEquals(1, service.list(settings).size)
 
         nas.failConnects = 1
-        assertTrue(service.backupNow(configOnly) is DbBackupResult.ConfigFailed)
+        assertTrue(service.backupSaved(configOnly) is DbBackupResult.ConfigFailed)
         assertEquals("NAS unreachable", repo.configBackupStatus.first().lastError)
         assertEquals(dbStatus, repo.dbBackupStatus.first())
 
@@ -455,12 +474,12 @@ class DbBackupServiceTest {
         assertNull(service.backupIfDueLocked(settings.copy(dbBackupEnabled = false, configBackupEnabled = false)))
         val files = nas.files.keys.toSet()
         connectError = IOException("must not connect")
-        assertEquals(DbBackupResult.Disabled, service.backupNow(settings.copy(dbBackupEnabled = false, configBackupEnabled = false)))
+        assertEquals(DbBackupResult.Disabled, service.backupSaved(settings.copy(dbBackupEnabled = false, configBackupEnabled = false)))
         assertEquals(files, nas.files.keys.toSet())
         assertEquals(dbStatus, repo.dbBackupStatus.first())
         connectError = null
         now += 1_000
-        assertEquals(DbBackupResult.Published, service.backupNow(settings.copy(configBackupEnabled = false)))
+        assertEquals(DbBackupResult.Published, service.backupSaved(settings.copy(configBackupEnabled = false)))
         val versions = service.list(settings).sortedBy { it.createdAt }
         assertEquals(listOf(true, false), versions.map { it.manifest?.config != null })
         assertEquals(
@@ -589,7 +608,7 @@ class DbBackupServiceTest {
         service().decide(settings)
         nas.failConnects = 1
 
-        val result = service().backupNow(settings)
+        val result = service().backupSaved(settings)
 
         assertTrue(result is DbBackupResult.Failed)
         assertEquals("NAS unreachable", repo.dbBackupStatus.first().lastError)
@@ -600,7 +619,7 @@ class DbBackupServiceTest {
     @Test
     fun `the NAS folder lists only complete backups and never overwrites one`() = scope.runTest {
         service().decide(settings)
-        service().backupNow(settings)
+        service().backupSaved(settings)
         val store = SnapshotStore("/photo")
         val good = service().list(settings).single()
         val dir = "/photo/$DB_BACKUP_DIR"
@@ -642,7 +661,7 @@ class DbBackupServiceTest {
         nas.put("/photo/2026/03/b.jpg", ByteArray(20))
         val entry = publishOld()
 
-        val (_, reconciled) = service().restore(settings, entry)
+        val (_, reconciled) = service().restoreListed(settings, entry)
 
         // The phone file is not on the phone's own storage: missing. The SD card file waits, hidden.
         assertNull(live.files().get("imported:media:2")!!.lastError)
@@ -667,7 +686,7 @@ class DbBackupServiceTest {
         old.files().upsert(listOf(row("media:1", 10, BackupStatus.DONE, sha('a'), "/photo/2026/03/a.jpg", volume = "1234-abcd")))
         nas.put("/photo/2026/03/a.jpg", ByteArray(10))
         val entry = publishOld()
-        service().restore(settings, entry)
+        service().restoreListed(settings, entry)
         assertEquals(1, service().unsettledCount().first())
 
         assertEquals(0, service().compareAnyStorage(settings).waiting)
@@ -693,13 +712,13 @@ class DbBackupServiceTest {
 
         assertTrue(service().gate(settings) is RestoreGate.Found)
         assertFalse(service().isDecided(settings))
-        assertEquals(DbBackupResult.NotDecided, service().backupNow(settings))
+        assertEquals(DbBackupResult.NotDecided, service().backupSaved(settings))
         assertTrue(decided.isEmpty())
 
         // After a choice this installation publishes its own backup; with the host key confirmed again it is not asked.
         service().decide(settings)
         now += 1000
-        assertEquals(DbBackupResult.Published, service().backupNow(settings))
+        assertEquals(DbBackupResult.Published, service().backupSaved(settings))
         val repinned = settings.copy(hostKeyFingerprint = "SHA256:new")
         assertFalse(service().isDecided(repinned))
         assertEquals(RestoreGate.Decided, service().gate(repinned))
@@ -711,7 +730,7 @@ class DbBackupServiceTest {
         publishOld()
         service().decide(settings)
         now += 1000
-        service().backupNow(settings)
+        service().backupSaved(settings)
 
         val origins = service().list(settings).map { it.manifest!!.origin }
 
@@ -817,13 +836,246 @@ class DbBackupServiceTest {
         assertEquals(listOf(settings), decided)
     }
 
+    /** As [until], also while an action is busy. */
+    private suspend fun DbBackupViewModel.untilBusy(done: (DbBackupUiState) -> Boolean) = withContext(Dispatchers.Default) {
+        withTimeout(10_000) { while (!state.value.let { it.busy && done(it) }) delay(10) }
+    }
+
+    private suspend fun assertNothingRestored(target: NasSettings) {
+        assertTrue(live.imports().allFiles().isEmpty())
+        assertFalse(service().isDecided(target))
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+    }
+
+    @Test
+    fun `a restore shows that it waits for a backup, and cancelling the wait changes nothing`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        val service = service()
+        val vm = started(DbBackupViewModel(service, repo, onDecided = { decided += it }))
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        val choice = vm.state.value.choice!!
+
+        service.runLock.lock()
+        vm.restore(choice.snapshots.single())
+        vm.untilBusy { it.waiting }
+        vm.cancelRestoreWait()
+        vm.until { !it.waiting }
+
+        assertEquals(choice, vm.state.value.choice)
+        assertNull(vm.state.value.message)
+        assertNothingRestored(settings)
+
+        // The cancelled wait left the lock usable: the next restore waits and then runs by itself.
+        vm.restore(choice.snapshots.single())
+        vm.untilBusy { it.waiting }
+        service.runLock.unlock()
+        vm.until { it.message != null }
+        assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+        assertFalse(vm.state.value.waiting)
+        assertFalse(service.runLock.isLocked)
+        assertEquals(listOf(settings), decided)
+    }
+
+    @Test
+    fun `regression - a restore that runs finishes completely, also when it is cancelled`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        val entry = publishOld()
+        onPhone("media:100", 10, sha('a'))
+        onPhone("media:101", 40, sha('c'))
+        val service = service()
+        lateinit var restore: Job
+        onHash = { restore.cancel() }
+        withContext(Dispatchers.Default) {
+            restore = launch(start = CoroutineStart.LAZY) { service.restore(settings.deleteScope(), entry) }
+            restore.join()
+        }
+
+        assertEquals(BackupStatus.DONE, live.files().get("media:100")!!.status)
+        assertEquals(BackupStatus.EXCLUDED, live.files().get("media:101")!!.status)
+        assertTrue(service.isDecided(settings))
+        assertFalse(service.runLock.isLocked)
+    }
+
+    @Test
+    fun `regression - when the NAS folder changes while a restore waits, nothing is restored or decided and the new folder is offered`() = scope.runTest {
+        val other = settings.copy(photoBaseDir = "/other")
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        oldRepo.addRestoreDecided(NasIdentity.of(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(other, oldRepo))
+        val service = service()
+        val vm = started(DbBackupViewModel(service, repo, onDecided = { decided += it }))
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+
+        service.runLock.lock()
+        vm.restore(vm.state.value.choice!!.snapshots.single())
+        vm.untilBusy { it.waiting }
+        repo.save(other)
+        service.runLock.unlock()
+        vm.until { it.choice?.scope == other.deleteScope() }
+
+        assertEquals(DbBackupMessage.RestoreTargetChanged, vm.state.value.message)
+        assertFalse(vm.state.value.waiting)
+        assertFalse(service.runLock.isLocked)
+        assertNothingRestored(other)
+    }
+
+    @Test
+    fun `regression - looking for backups while a restore waits runs once after the cancelled wait`() = scope.runTest {
+        val other = settings.copy(photoBaseDir = "/other")
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        oldRepo.addRestoreDecided(NasIdentity.of(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(other, oldRepo))
+        val service = service()
+        val vm = started(DbBackupViewModel(service, repo, onDecided = { decided += it }))
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+
+        service.runLock.lock()
+        vm.restore(vm.state.value.choice!!.snapshots.single())
+        vm.untilBusy { it.waiting }
+        repo.save(other)
+        val connects = nas.connects
+        repeat(3) { vm.checkOffer() }
+        vm.cancelRestoreWait()
+        vm.until { it.choice?.scope == other.deleteScope() }
+
+        assertTrue(vm.state.value.choice!!.offer)
+        assertTrue(vm.state.value.undecided)
+        assertEquals(connects + 1, nas.connects)
+        assertNothingRestored(other)
+        service.runLock.unlock()
+    }
+
+    @Test
+    fun `regression - a manual backup that waited uses the settings of that moment, also for its message`() = scope.runTest {
+        val other = settings.copy(photoBaseDir = "/other", configBackupEnabled = false)
+        repo.save(settings)
+        val service = service()
+        service.decide(settings)
+        service.decide(other)
+        val vm = started(DbBackupViewModel(service, repo))
+        vm.until { true }
+
+        service.runLock.lock()
+        vm.backupNow()
+        vm.untilBusy { true }
+        repo.save(other)
+        service.runLock.unlock()
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.BackedUp, vm.state.value.message)
+        assertTrue(nas.files.isNotEmpty())
+        assertTrue("${nas.files.keys}", nas.files.keys.all { it.startsWith("/other/") })
+    }
+
+    @Test
+    fun `regression - a manual backup whose settings became incomplete while it waited saves nothing and says so`() = scope.runTest {
+        repo.save(settings)
+        val service = service()
+        service.decide(settings)
+        val vm = started(DbBackupViewModel(service, repo))
+        vm.until { true }
+
+        service.runLock.lock()
+        vm.backupNow()
+        vm.untilBusy { true }
+        repo.save(settings.copy(password = ""))
+        service.runLock.unlock()
+        withContext(Dispatchers.Default) {
+            withTimeout(10_000) { while (vm.state.value.let { it.busy || it.message == null }) delay(10) }
+        }
+
+        assertEquals(DbBackupMessage.NotConfigured, vm.state.value.message)
+        assertTrue(nas.files.isEmpty())
+        assertEquals(DbBackupStatus(), repo.dbBackupStatus.first())
+        assertFalse(service.runLock.isLocked)
+    }
+
+    @Test
+    fun `regression - declining an offer of another NAS folder decides nothing`() = scope.runTest {
+        val other = settings.copy(photoBaseDir = "/other")
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        oldRepo.addRestoreDecided(NasIdentity.of(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(other, oldRepo))
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+
+        repo.save(other)
+        vm.decline()
+        vm.until { it.choice?.scope == other.deleteScope() }
+
+        assertEquals(DbBackupMessage.RestoreTargetChanged, vm.state.value.message)
+        assertNothingRestored(other)
+    }
+
+    @Test
+    fun `regression - a NAS folder changed during an upload stops it, and the new folder uploads nothing before the choice`() = scope.runTest {
+        val other = settings.copy(photoBaseDir = "/other")
+        repo.save(settings)
+        publishOld()
+        oldRepo.addRestoreDecided(NasIdentity.of(other))
+        assertEquals(DbBackupResult.Published, service(old, oldRepo).backupSaved(other, oldRepo))
+        val service = service()
+        service.decide(settings)
+        val data = ByteArray(400_000) { it.toByte() }
+        onPhone("media:1", data.size.toLong(), null)
+        val coordinator = BackupCoordinator(
+            dao = live.files(), index = RoomUploadIndex(live.contentIndex()), scanMedia = { phone.toList() }, scanFolder = { emptyList() },
+            openFile = { TestFile(it.name, data, Instant.ofEpochMilli(it.capturedAt), it.relativePath, it.key) }, connector = { nas::connect },
+        )
+        val before = nas.files.keys.toSet()
+        val gates = CopyOnWriteArrayList<Pair<String, RestoreGate>>()
+
+        withContext(Dispatchers.Default) {
+            runForCurrentTarget(service.runLock, repo.settings) { used ->
+                val gate = service.gate(used)
+                gates += used.photoBaseDir to gate
+                if (gate != RestoreGate.Decided) return@runForCurrentTarget gate
+                val job = currentCoroutineContext().job
+                var saved = false
+                coordinator.run(used) { _, _, _, sent, _ ->
+                    if (sent > 0 && !saved) {
+                        saved = true
+                        runBlocking { repo.save(other) }
+                        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (job.isActive && System.nanoTime() < end) Thread.sleep(5)
+                    }
+                }
+            }
+        }
+
+        assertEquals(listOf("/photo", "/other"), gates.map { it.first })
+        assertTrue(gates.last().second is RestoreGate.Found)
+        val added = nas.files.keys - before
+        assertTrue("$added", added.single().let { it.startsWith("/photo/") && it.endsWith(".part") })
+        assertEquals(BackupStatus.PENDING, live.files().get("media:1")!!.status)
+        assertFalse(service.runLock.isLocked)
+    }
+
     @Test
     fun `files that may be excluded are asked about again after a restart`() = scope.runTest {
         repo.save(settings)
         old.files().upsert(listOf(row("media:4", 40, BackupStatus.EXCLUDED, null, name = "IMG_4.jpg")))
         val entry = publishOld()
         onPhone("media:300", 40, sha('c'), name = "IMG_4.jpg")
-        service().restore(settings, entry)
+        service().restoreListed(settings, entry)
 
         val vm = started(vm())
         vm.until { it.unmatched.isNotEmpty() }
@@ -859,6 +1111,11 @@ class DbBackupServiceTest {
         }
     }
 
+    private fun pumpChoice(vm: DbBackupViewModel) {
+        vm.chooseBackup()
+        pumpMain { vm.state.value.choice != null && !vm.state.value.busy }
+    }
+
     /** A view model on the real main looper with a database that, as in the app, refuses to work on the main thread. */
     private fun onMainLooper(probe: ThreadProbe, test: (DbBackupViewModel, BackupDatabase) -> Unit) {
         Dispatchers.resetMain()
@@ -888,6 +1145,7 @@ class DbBackupServiceTest {
         onPhone("media:101", 40, sha('c'))
         val probe = ThreadProbe()
         onMainLooper(probe) { vm, db ->
+            pumpChoice(vm)
             vm.restore(entry)
             pumpMain { probe.offMain.isNotEmpty() || probe.onMain.isNotEmpty() }
             assertEquals(emptyList<String>(), probe.onMain)
@@ -937,6 +1195,7 @@ class DbBackupServiceTest {
         }
         val probe = ThreadProbe().apply { release.countDown() }
         onMainLooper(probe) { vm, db ->
+            pumpChoice(vm)
             // On the main thread the database refuses the durable transaction, as in the app.
             vm.restore(entry)
             pumpMain { vm.state.value.message != null && !vm.state.value.busy }
@@ -1048,6 +1307,8 @@ class DbBackupServiceTest {
         val entry = publishOld()
         val vm = started(vm())
         vm.until { true }
+        vm.chooseBackup()
+        vm.until { it.choice != null }
 
         // The live database of this test is in memory, without the write-ahead log a durable transaction needs.
         vm.restore(entry)

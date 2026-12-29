@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.dbbackup
 
 import android.database.SQLException
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.hasScope
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
@@ -21,6 +22,7 @@ import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -83,6 +85,9 @@ sealed interface DbBackupResult {
 
     /** Database and settings backup are both off: nothing was saved and the NAS was not contacted. */
     data object Disabled : DbBackupResult
+
+    /** The NAS settings are not complete: nothing was saved and the NAS was not contacted. */
+    data object NotConfigured : DbBackupResult
     data class Failed(val error: Exception) : DbBackupResult
 }
 
@@ -100,6 +105,12 @@ data class ConfigImportResult(
 
 /** A backup or restore kept running too long; the saved settings were not restored. */
 class ConfigImportBusyException : IOException("A backup is running")
+
+/** What a database restore did, and the [settings] it used; see [DbBackupService.restore]. */
+data class DbRestoreResult(val imported: ImportResult, val reconciled: ReconcileResult, val settings: NasSettings)
+
+/** The NAS, account or a NAS folder changed after the database backups were listed; nothing was restored. */
+class RestoreTargetChangedException : IOException("The NAS settings were changed meanwhile")
 
 /**
  * Database backups on the NAS: making them, finding them when connecting, and restoring one. Backups and restores run
@@ -156,7 +167,12 @@ class DbBackupService(
         connector(settings.sftpConfigs())().use { SnapshotStore(settings.photoBaseDir).list(it) }
     }
 
-    suspend fun backupNow(settings: NasSettings): DbBackupResult = runLock.withLock { backupLocked(settings) }
+    /** Waits for a running backup, then uses the settings as they are at that time; returns them with the result. */
+    suspend fun backupNow(): Pair<DbBackupResult, NasSettings> = runLock.withLock {
+        val current = settings.current()
+        val result = if (current.problems().isEmpty()) backupLocked(current) else DbBackupResult.NotConfigured
+        result to current
+    }
 
     /**
      * At most once a day; only call with [runLock] held. Null when not due. With the database backup on, the settings go
@@ -336,11 +352,32 @@ class DbBackupService(
      * Restores [entry]: downloads and checks it, migrates a private copy, adds its rows to the live database (which is
      * never replaced) and compares them with this phone. Nothing is transferred: restores and new backups are offered.
      * Throws on any problem; then the live database is unchanged.
+     *
+     * Waits for a running backup as long as it takes: [onWaiting] tells when the wait starts and ends. Cancelling stops
+     * only that wait; once it runs, a restore always finishes. [listedFor] is the scope ([hasScope]) [entry] was listed
+     * for: when the settings after the wait have another one, it fails with [RestoreTargetChangedException].
      */
-    suspend fun restore(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
+    suspend fun restore(listedFor: String, entry: SnapshotEntry, onWaiting: (Boolean) -> Unit = {}): DbRestoreResult {
         val ticket = operations?.let { it.tryEnter() ?: throw UpdatePendingException() }
         return try {
-            runLock.withLock { restoreLocked(settings, entry) }
+            if (!runLock.tryLock()) {
+                onWaiting(true)
+                try {
+                    runLock.lock()
+                } finally {
+                    onWaiting(false)
+                }
+            }
+            try {
+                val current = settings.current()
+                if (!current.hasScope(listedFor)) throw RestoreTargetChangedException()
+                withContext(NonCancellable) {
+                    val (imported, reconciled) = restoreLocked(current, entry)
+                    DbRestoreResult(imported, reconciled, current)
+                }
+            } finally {
+                runLock.unlock()
+            }
         } finally {
             ticket?.close()
         }

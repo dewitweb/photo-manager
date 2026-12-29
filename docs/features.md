@@ -18,6 +18,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Verified copies**: every file is checked (size and SHA-256 hash) to confirm it arrived correctly.
 - **Conflict handling**: if a photo with the same name exists, the app keeps both: `photo.jpg` and `photo (1).jpg`.
 - **Conditions**: configure backup to run only on wifi (default: yes) and only while charging (default: no). Both conditions are independent; charging is NOT required unless you explicitly enable **Only while charging**.
+- **Changed target**: if you change the NAS, account or a NAS folder during a backup, that backup stops and starts again for the new target. Other settings do not stop a running backup.
 
 ### Outside-home connections
 - **Multiple NAS addresses**: the app tries the addresses in the order you entered them (for example the home IP first, then an external or VPN address).
@@ -61,7 +62,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 ### Database backup and restore
 - **Automatic daily snapshots**: the app saves its own database (what is on the NAS, exclusions, locked status) once daily to `photomanager backup` folder on the NAS (maximum once per day, only after a successful backup).
 - **Manual backup**: button to back up the database immediately.
-- **Restore from NAS**: on first connection to a NAS with existing backups, the app offers to restore one; nothing uploads until you choose.
+- **Restore from NAS**: on first connection to a NAS with existing backups, the app offers to restore one; nothing uploads until you choose. While a backup runs, the restore waits for it and says so; you can cancel the wait. If the NAS settings changed after the list was made, nothing is restored and you choose again.
 - **Additive restore**: restored data is merged by SHA-256 hash with current app data; nothing is overwritten. Files matching excluded files from the backup offer a choice: keep excluded or back up anyway.
 
 ### Settings backup and restore

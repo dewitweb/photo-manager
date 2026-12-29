@@ -37,7 +37,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
    - **Only over wifi** (default: on): only back up when connected to wifi
    - **Only while charging** (default: off): only back up while the phone is charging
    - **Include videos** (default: on): also back up videos from the phone's photo library
-6. Tap **Save** to store the changes.
+6. Tap **Save** to store the changes. If a backup runs and you changed the NAS or a NAS folder, that backup stops and starts again for the new target.
 
 ### Add custom folders
 First fill in **Folder for selected folders** on the NAS (see [Choose backup target](#choose-backup-target)). Without it, Settings asks you to enter that folder.
@@ -225,7 +225,7 @@ A question mark means the app cannot prove whether the phone has the file, for e
 ### Restore database
 1. When first connecting to a NAS with existing database backups, the app offers to restore one.
 2. In Settings > **Backup**, tap **Restore database...** to choose a snapshot.
-3. Select a date and tap **Restore**.
+3. Select a date and tap **Restore database...**, then confirm. If a backup runs, the app says so and the restore starts by itself when that backup is done. Tap **Cancel** to stop waiting; nothing is restored then. If the NAS settings changed after the list was made, nothing is restored and you choose again.
 4. The app merges the data by SHA-256 hash: nothing is overwritten; exclusions and locked status from the backup are restored.
 5. If files have the same name and size as excluded files from the backup (but no SHA match), the app shows an **Excluded files?** dialog. Choose:
    - **Keep excluded**: keep those files excluded from uploads.

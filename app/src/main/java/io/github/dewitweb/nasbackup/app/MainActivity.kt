@@ -652,6 +652,7 @@ class MainActivity : ComponentActivity() {
             onReviewConfig = dbVm::reviewConfig,
             onRestoreConfig = dbVm::restoreConfig,
             onCloseConfig = dbVm::closeConfig,
+            onCancelRestoreWait = dbVm::cancelRestoreWait,
         )
         if (showDifferences) {
             // Followed only while shown; the comparison is not built in the background for it.

@@ -8,6 +8,13 @@
 ### Settings
 - If you add extra folders but leave the NAS folder empty, Settings now marks that field and says what to fill in.
 
+### Backup
+- If you change the NAS or a NAS folder during a backup, that backup stops and starts again for the new target. A backup to the old folder no longer goes on.
+
+### Restore
+- If a backup is running, restoring a database now shows that it waits. You can cancel the wait.
+- If the NAS settings changed after the database backups were listed, nothing is restored and the app asks you to choose again.
+
 ## [0.1.0] - 2026-12-29
 
 ### Backup

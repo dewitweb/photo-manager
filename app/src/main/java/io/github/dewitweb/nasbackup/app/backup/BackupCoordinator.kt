@@ -32,8 +32,12 @@ import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.ZoneId
 
@@ -208,7 +212,8 @@ class BackupCoordinator(
      * nothing is overwritten. Only the category part of the path changes: a file keeps its year/month folder, and a file
      * without one is not moved (the phone's date may be wrong, e.g. for a restored photo). A file that is not found stays
      * where it was recorded; the NAS check decides whether it is missing.
-     * Best effort: on connection problems it stops and continues in the next run. Returns the number of moved files.
+     * Best effort: on connection problems it stops and continues in the next run. A stop takes effect between two files,
+     * so a moved file, its record and its lock always stay together. Returns the number of moved files.
      */
     private suspend fun relocateMedia(settings: NasSettings, strategy: TargetStrategy): Int = nasLock.withLock {
         val base = RemotePaths.normalizeBaseDir(settings.photoBaseDir)
@@ -230,16 +235,20 @@ class BackupCoordinator(
         try {
             guardedConnect(settings).use { remote ->
                 for ((owners, from, to) in moves) {
-                    val target = try {
-                        relocator.move(remote, from, to)
-                    } catch (_: ProtectedOriginalException) {
-                        continue
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        val target = try {
+                            relocator.move(remote, from, to)
+                        } catch (_: ProtectedOriginalException) {
+                            null
+                        } ?: return@withContext null
+                        dao.moveRemotePath(from, target)
+                        moveUpload(settings, from, target)
+                        onMoved(from, target)
+                        // The size the index already has is that of the upload; the phone may report another one.
+                        owners.first().sha256?.let { index.record(it, target, dao.indexedSize(it) ?: owners.first().size, owners.first().capturedAt) }
+                        target
                     } ?: continue
-                    dao.moveRemotePath(from, target)
-                    moveUpload(settings, from, target)
-                    onMoved(from, target)
-                    // The size the index already has is that of the upload; the phone may report another one.
-                    owners.first().sha256?.let { index.record(it, target, dao.indexedSize(it) ?: owners.first().size, owners.first().capturedAt) }
                     emptied += RemotePaths.parent(from)
                     moved++
                 }
