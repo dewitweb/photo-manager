@@ -448,6 +448,7 @@
     <string name="gallery_sort_ascending">Sort folders: 0-9, a-z</string>
     <string name="gallery_sort_descending">Sort folders: z-a, 9-0</string>
     <string name="gallery_phone_other_folder">Other</string>
+    <string name="gallery_phone_refresh">Refresh</string>
     <string name="settings_addresses">NAS addresses</string>
     <string name="settings_addresses_help">One per line, in order to try. For example 192.168.1.10 and then your external address or VPN address (optionally with :port).</string>
     <string name="settings_invalid_addresses">Invalid address: %1$s</string>

@@ -110,6 +110,8 @@ In the Phone or NAS tab, open an item and tap Share, or long-press, tap Select, 
 1. Open the **Phone** tab and tap a photo or video.
 2. The viewer shows whether its NAS copy is present, missing or unknown. This is the last known backup or verification status, not a new NAS check.
 
+To show new photos or videos at once, tap **Refresh** at the top of the **Phone** tab. The list scrolls to the top when the scan is done.
+
 ### Delete from phone (swipe in Phone tab)
 1. Open the **Phone** tab and tap a photo to view it full-screen.
 2. **Swipe left** to delete the photo. You can tap **Undo** to restore it (available for about 5 seconds).

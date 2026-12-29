@@ -30,10 +30,12 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -63,8 +65,15 @@ class PhoneGalleryViewModelTest {
     private var pauseNextScan: CompletableDeferred<Unit>? = null
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    /** When set, the next scan fails like a MediaStore that does not answer. */
+    private var failNextScan = false
+
     private suspend fun scan(): List<ScannedFile> {
         if (!permission) throw SecurityException("denied")
+        if (failNextScan) {
+            failNextScan = false
+            throw IOException("MediaStore did not answer")
+        }
         val found = files
         scans++
         maxScansRunning = maxOf(maxScansRunning, ++scansRunning)
@@ -85,7 +94,9 @@ class PhoneGalleryViewModelTest {
         askManageMedia: suspend () -> Boolean = { false },
         hasOriginals: suspend (BatchPlan) -> Boolean = { false },
         approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
+        warn: (String, Exception) -> Unit = { _, _ -> },
     ) = PhoneGalleryViewModel(
+        warn = warn,
         scan = ::scan,
         statuses = statuses,
         zone = ZoneId.of("Europe/Amsterdam"),
@@ -278,6 +289,140 @@ class PhoneGalleryViewModelTest {
     }
 
     @Test
+    fun `a tap scans again and shows a new photo, and the refresh flag goes on and off around the scan`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertFalse(vm.state.value.refreshing)
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        files = files + file(2, "new.jpg", "2026-11-04T10:00:00Z")
+        vm.refresh()
+        assertTrue(vm.state.value.refreshing)
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+
+        slow.complete(Unit)
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+    }
+
+    @Test
+    fun `showing the gallery again rescans without the refresh flag and shows new photos`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        val scansBefore = scans
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        files = files + file(2, "new.jpg", "2026-11-04T10:00:00Z")
+        vm.onShown()
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+
+        slow.complete(Unit)
+        assertEquals(scansBefore + 1, scans)
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+        assertEquals(0, vm.state.value.refreshCount)
+    }
+
+    @Test
+    fun `each scan asked for by a tap counts once when it ends, and a shown-again scan does not count`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        vm.refresh()
+        assertEquals(1, vm.state.value.refreshCount)
+        vm.onShown()
+        assertEquals(1, vm.state.value.refreshCount)
+    }
+
+    @Test
+    fun `a failed scan is logged as a warning with the exception, and the scan stays shown`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val warnings = mutableListOf<Pair<String, Exception>>()
+        val vm = vm(warn = { message, cause -> warnings += message to cause })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        failNextScan = true
+        vm.refresh()
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+
+        permission = false
+        vm.refresh()
+
+        assertEquals(2, warnings.size)
+        assertTrue(warnings[0].second is IOException)
+        assertTrue(warnings[1].second is SecurityException)
+        assertTrue(warnings.none { it.first.contains("a.jpg") || it.first.contains("content://") })
+        assertTrue(vm.state.value.noPermission)
+    }
+
+    @Test
+    fun `a failed tap scan ends the refresh and keeps the last scan shown`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        failNextScan = true
+        files = files + file(2, "new.jpg", "2026-11-04T10:00:00Z")
+        vm.refresh()
+
+        assertFalse(vm.state.value.refreshing)
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+    }
+
+    @Test
+    fun `a denied tap scan ends the refresh and reports the missing access`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        permission = false
+        vm.refresh()
+
+        assertFalse(vm.state.value.refreshing)
+        assertTrue(vm.state.value.noPermission)
+    }
+
+    @Test
+    fun `taps during a slow scan keep the refresh flag until the last queued scan ends`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        vm.refresh()
+        vm.refresh()
+        assertTrue(vm.state.value.refreshing)
+
+        slow.complete(Unit)
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(1, maxScansRunning)
+    }
+
+    @Test
+    fun `a scan that is not asked for by a tap does not show the refresh flag`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        files = files + file(2, "restored.jpg", "2026-11-04T10:00:00Z")
+        changes.emit(Unit)
+        advanceTimeBy(1_000)
+        assertFalse(vm.state.value.refreshing)
+        slow.complete(Unit)
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+    }
+
+    @Test
     fun `locking and unlocking a photo shows on its item`() = runTest {
         files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
         val vm = vm()
@@ -331,6 +476,25 @@ class PhoneGalleryViewModelTest {
         vm.toggleFolderSort()
         assertTrue(folderSortDesc.value)
         assertEquals(listOf("whatsApp", "Camera", "2026", "9", ""), vm.state.value.folders.map { it.name })
+    }
+
+    @Test
+    fun `regression - no state shows the new refresh count with the old items`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-11-03T10:00:00Z"))
+        val vm = vm()
+        val seen = mutableListOf<PhoneGalleryState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
+
+        val slow = CompletableDeferred<Unit>()
+        pauseNextScan = slow
+        files = files + file(2, "new.jpg", "2026-11-04T10:00:00Z")
+        vm.refresh()
+        slow.complete(Unit)
+
+        assertEquals(1, vm.state.value.refreshCount)
+        val counted = seen.filter { it.refreshCount == 1 }
+        assertTrue(counted.isNotEmpty())
+        counted.forEach { assertEquals(listOf("media:2", "media:1"), it.items.map { item -> item.key }) }
     }
 
     @Test

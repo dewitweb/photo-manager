@@ -14,6 +14,7 @@
 
 ### Galerij
 - Toont foto's en video's van de telefoon in een tijdlijn, met de back-upstatus per item.
+- Vernieuwknop bovenaan de Telefoon-tab om nieuwe foto's en video's direct te tonen.
 - Bladert door foto's en video's op de NAS per jaar en maand, en opent ze op volledig scherm.
 - Toont bij elk NAS-bestand of het op de telefoon staat, ontbreekt of onbekend is.
 - Deelt foto's en video's van de telefoon of de NAS met andere apps.

@@ -101,6 +101,10 @@ data class PhoneGalleryState(
     val openFolder: String? = null,
     /** Items picked for sharing, by key. */
     val selection: Selection = Selection(),
+    /** A scan asked for by the refresh button runs; the shown items stay until it ends. */
+    val refreshing: Boolean = false,
+    /** How many scans asked for by the refresh button have ended; the screen scrolls to the top once per new value. */
+    val refreshCount: Int = 0,
 ) {
     /** All items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
@@ -160,59 +164,94 @@ class PhoneGalleryViewModel(
     private val scheduleDelete: (BatchPlan) -> Boolean = { false },
     private val hasOriginals: suspend (BatchPlan) -> Boolean = { false },
     private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
+    /** Logs a scan that failed; the message holds no file names or paths. */
+    private val warn: (message: String, cause: Exception) -> Unit = { _, _ -> },
 ) : ViewModel() {
-    private val scanned = MutableStateFlow<Scan?>(null)
+    private val scanned = MutableStateFlow(Scanned(null, 0))
     private val removed = MutableStateFlow(emptySet<String>())
-    private val files = combine(scanned, hidden, removed) { scan, h, r ->
-        if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
+    private val files = combine(scanned, hidden, removed) { shown, h, r ->
+        val scan = shown.scan
+        if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) shown.copy(scan = Scan.Files(scan.files.filter { it.key !in h && it.key !in r })) else shown
     }
     private val openFolder = MutableStateFlow<String?>(null)
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
     private val selection = MutableStateFlow(Selection())
     private val scanRequests = Channel<Unit>(Channel.CONFLATED)
+    private val tapped = MutableStateFlow(false)
+    private val refreshing = MutableStateFlow(false)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { scanned, keyStatuses, locked, (folders, descending), open ->
-        when (scanned) {
-            null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending)
-            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending)
+    val state: StateFlow<PhoneGalleryState> = combine(files, statuses, locks, folderView, openFolder) { shown, keyStatuses, locked, (folders, descending), open ->
+        when (val scanned = shown.scan) {
+            null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
+            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
             is Scan.Files -> PhoneGalleryState(
                 loading = false,
                 months = group(scanned.files, keyStatuses.associate { it.key to it.status }, locked.toSet()),
                 byFolder = folders,
                 folderSortDescending = descending,
                 openFolder = open.takeIf { folders },
+                refreshCount = shown.refreshCount,
             )
         }
     }.combine(selection) { s, picked -> s.copy(selection = picked.within(s.items.mapTo(HashSet()) { it.key })) }
+        .combine(refreshing) { s, busy -> s.copy(refreshing = busy) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
     init {
         // A request during a scan queues one more scan, so an older scan never replaces a newer result.
-        viewModelScope.launch { for (request in scanRequests) scanNow() }
-        refresh()
+        viewModelScope.launch {
+            for (request in scanRequests) {
+                val tap = tapped.value
+                tapped.value = false
+                refreshing.value = tap
+                try {
+                    scanNow(tap)
+                } finally {
+                    refreshing.value = false
+                }
+            }
+        }
+        rescan()
         viewModelScope.launch {
             trashed.collect { keys ->
                 removed.update { it + keys }
-                refresh()
+                rescan()
             }
         }
         viewModelScope.launch { watchChanges() }
     }
 
+    /** The refresh button: scans again. A tap during a scan queues one more, which then also shows [PhoneGalleryState.refreshing]. */
     fun refresh() {
+        tapped.value = true
+        refreshing.value = true
         scanRequests.trySend(Unit)
     }
 
-    private suspend fun scanNow() {
+    /** Called each time the gallery is started again: scans without the refresh indicator or a scroll. */
+    fun onShown() {
+        rescan()
+    }
+
+    private fun rescan() {
+        scanRequests.trySend(Unit)
+    }
+
+    /** Publishes the result and, for a scan asked for by a tap, the new count in the same value, so they reach the state together. */
+    private suspend fun scanNow(tap: Boolean) {
         val trashedBefore = removed.value
-        scanned.value = try {
+        val before = scanned.value
+        val result = try {
             Scan.Files(scan())
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            warn("Phone media access denied", e)
             Scan.NoPermission
-        } catch (_: IOException) {
+        } catch (e: IOException) {
             // MediaStore did not answer: keep showing the last scan.
-            scanned.value
+            warn("Phone media scan failed; the last scan stays shown", e)
+            before.scan
         }
+        scanned.value = Scanned(result, before.refreshCount + if (tap) 1 else 0)
         removed.update { it - trashedBefore }
     }
 
@@ -222,9 +261,9 @@ class PhoneGalleryViewModel(
         var shownBefore = false
         scanned.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { shown ->
             if (!shown) return@collectLatest
-            if (shownBefore) refresh()
+            if (shownBefore) rescan()
             shownBefore = true
-            changes.debounce(CHANGE_DEBOUNCE_MS).collect { refresh() }
+            changes.debounce(CHANGE_DEBOUNCE_MS).collect { rescan() }
         }
     }
 
@@ -430,6 +469,9 @@ class PhoneGalleryViewModel(
         data class Files(val files: List<ScannedFile>) : Scan
         data object NoPermission : Scan
     }
+
+    /** The last scan (null until the first one ends) with how many tapped scans have ended. */
+    private data class Scanned(val scan: Scan?, val refreshCount: Int)
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L

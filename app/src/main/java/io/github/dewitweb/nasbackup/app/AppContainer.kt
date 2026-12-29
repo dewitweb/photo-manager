@@ -1433,6 +1433,7 @@ class AppContainer(private val context: Context) {
             withContext(Dispatchers.IO) { plan.plans.any { it.nasPath?.let { path -> database.nasOriginals().blocks(path, false) } == true } }
         },
         approveOriginal = deleteExecutor::approveOriginal,
+        warn = { message, cause -> Log.w(PHONE_GALLERY_TAG, message, cause) },
     )
 
     /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */
@@ -1586,6 +1587,7 @@ class AppContainer(private val context: Context) {
     private companion object {
         const val RESTORE_TAG = "NasBackupRestore"
         const val MISSING_TAG = "NasBackupMissing"
+        const val PHONE_GALLERY_TAG = "NasBackupPhoneGallery"
 
         const val MISSING_DEBOUNCE_MS = 1_000L
         const val MAX_KEYS = 500

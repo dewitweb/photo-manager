@@ -14,6 +14,7 @@
 
 ### Gallery
 - Shows phone photos and videos in a timeline, with the backup status of each item.
+- Refresh button at the top of the Phone tab to show new photos and videos at once.
 - Browses NAS photos and videos by year and month, and opens them full screen.
 - Shows for each NAS item whether it is on the phone, missing from the phone, or unknown.
 - Shares photos and videos from the phone or the NAS with other apps.

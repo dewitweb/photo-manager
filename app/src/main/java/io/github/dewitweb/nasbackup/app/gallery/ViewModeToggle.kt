@@ -23,12 +23,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 
-/** The view switch and, in the per-folder view, the folder order button; at the top of the gallery tabs. */
+/** The view switch and, in the per-folder view, the folder order button; at the top of the gallery tabs. [trailing] adds a button at the end. */
 @Composable
-fun ViewModeBar(byFolder: Boolean, onChange: (byFolder: Boolean) -> Unit, folderSortDescending: Boolean, onToggleSort: () -> Unit) {
+fun ViewModeBar(
+    byFolder: Boolean,
+    onChange: (byFolder: Boolean) -> Unit,
+    folderSortDescending: Boolean,
+    onToggleSort: () -> Unit,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ViewModeToggle(byFolder, onChange, Modifier.weight(1f))
         if (byFolder) FolderSortButton(folderSortDescending, onToggleSort, Modifier.padding(end = 12.dp))
+        trailing()
     }
 }
 

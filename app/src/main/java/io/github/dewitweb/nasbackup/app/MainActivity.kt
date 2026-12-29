@@ -260,6 +260,13 @@ class MainActivity : ComponentActivity() {
         }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
+        // The first start is scanned by the view model already; each later start rescans, as the phone's media may have changed meanwhile.
+        LaunchedEffect(Unit) {
+            var firstStart = true
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                if (firstStart) firstStart = false else phoneVm.onShown()
+            }
+        }
         val nasVm = viewModel { container.nasGalleryViewModel() }
         val nasIndexVm = viewModel {
             io.github.dewitweb.nasbackup.app.indexing.NasIndexViewModel(
@@ -482,6 +489,7 @@ class MainActivity : ComponentActivity() {
                             phoneVm.clearSelection()
                         },
                         onCancelSelection = phoneVm::clearSelection,
+                        onRefresh = phoneVm::refresh,
                         modifier = modifier,
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,

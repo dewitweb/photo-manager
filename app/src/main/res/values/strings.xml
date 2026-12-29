@@ -450,6 +450,7 @@
     <string name="gallery_sort_ascending">Mappen sorteren: 0-9, a-z</string>
     <string name="gallery_sort_descending">Mappen sorteren: z-a, 9-0</string>
     <string name="gallery_phone_other_folder">Overig</string>
+    <string name="gallery_phone_refresh">Vernieuwen</string>
     <string name="settings_addresses">NAS-adressen</string>
     <string name="settings_addresses_help">Eén per regel, in volgorde van proberen. Bijv. 192.168.1.10 en daarna je externe adres of VPN-adres (eventueel met :poort).</string>
     <string name="settings_invalid_addresses">Ongeldig adres: %1$s</string>
