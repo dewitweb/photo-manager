@@ -26,6 +26,7 @@
 
     <!-- Status -->
     <string name="gallery_phone_empty">No photos or videos found on the phone.</string>
+    <string name="gallery_all_excluded">All photos and videos on the phone are excluded from the app.</string>
     <string name="gallery_lock">Lock</string>
     <string name="gallery_unlock">Unlock</string>
     <string name="gallery_locked">Locked</string>
@@ -35,6 +36,20 @@
     <string name="gallery_selected_count">%1$d selected</string>
     <string name="gallery_share">Share</string>
     <string name="gallery_restore">Restore to phone</string>
+    <string name="gallery_exclude">Exclude from the app</string>
+    <string name="gallery_exclude_title">Exclude from the app?</string>
+    <string name="gallery_exclude_message">No backup is made anymore of these photos and videos. Nothing is deleted from the phone or the NAS, and existing backups stay. Files in a chosen extra folder are still backed up through that folder. An upload that is already running is finished. You can undo this in Settings.</string>
+    <string name="gallery_exclude_confirm">Exclude</string>
+    <plurals name="gallery_excluded_snackbar">
+        <item quantity="one">%1$d item excluded from the app</item>
+        <item quantity="other">%1$d items excluded from the app</item>
+    </plurals>
+    <string name="gallery_exclude_failed">Excluding failed. Nothing is hidden.</string>
+    <string name="gallery_exclude_undo_failed">Undo failed. The photos and videos stay excluded.</string>
+    <plurals name="gallery_excluded_hidden">
+        <item quantity="one">%1$d excluded item hidden</item>
+        <item quantity="other">%1$d excluded items hidden</item>
+    </plurals>
     <string name="share_downloading">Fetching files from NAS</string>
     <string name="share_progress">%1$s of %2$s</string>
     <string name="share_failed">Sharing failed. Check your connection to the NAS.</string>

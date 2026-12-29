@@ -73,6 +73,7 @@ import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.NasImage
 import io.github.dewitweb.nasbackup.app.gallery.PhoneDeleteDialogs
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
+import io.github.dewitweb.nasbackup.app.gallery.showExcludeNotices
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
 import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
@@ -407,6 +408,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             showBatchNotices(container.deletions.batchNotices, snackbar, resources) { container.deletions.undo(it) }
         }
+        LaunchedEffect(phoneVm) {
+            showExcludeNotices(phoneVm.excludeNotices, snackbar, resources) { phoneVm.undoExclude(it) }
+        }
         // Files removed by another app: watched on the phone while the app is shown, on the NAS when its tab opens.
         LaunchedEffect(hasMediaPermission, target) {
             if (!hasMediaPermission || target == null || target == BackupTargetState.NONE) return@LaunchedEffect
@@ -485,6 +489,7 @@ class MainActivity : ComponentActivity() {
                         modifier = modifier,
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
+                        onExcludeSelected = phoneVm::excludeSelected,
                     )
                     Tab.NAS -> NasGalleryScreen(
                         state = nasVm.state.collectAsStateWithLifecycle().value,

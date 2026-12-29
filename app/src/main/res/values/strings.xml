@@ -26,6 +26,7 @@
 
     <!-- Status -->
     <string name="gallery_phone_empty">Geen foto\'s of video\'s gevonden op de telefoon.</string>
+    <string name="gallery_all_excluded">Alle foto\'s en video\'s op de telefoon zijn uitgesloten van de app.</string>
     <string name="gallery_lock">Vergrendelen</string>
     <string name="gallery_unlock">Ontgrendelen</string>
     <string name="gallery_locked">Vergrendeld</string>
@@ -35,6 +36,20 @@
     <string name="gallery_selected_count">%1$d geselecteerd</string>
     <string name="gallery_share">Delen</string>
     <string name="gallery_restore">Terugzetten naar telefoon</string>
+    <string name="gallery_exclude">Uitsluiten van de app</string>
+    <string name="gallery_exclude_title">Uitsluiten van de app?</string>
+    <string name="gallery_exclude_message">Er wordt geen back-up meer gemaakt van deze foto\'s en video\'s. Er wordt niets verwijderd van de telefoon of de NAS, en bestaande back-ups blijven staan. Bestanden in een gekozen extra map worden nog steeds via die map back-up gemaakt. Een upload die al loopt, wordt afgemaakt. Je kunt dit ongedaan maken in Instellingen.</string>
+    <string name="gallery_exclude_confirm">Uitsluiten</string>
+    <plurals name="gallery_excluded_snackbar">
+        <item quantity="one">%1$d item uitgesloten van de app</item>
+        <item quantity="other">%1$d items uitgesloten van de app</item>
+    </plurals>
+    <string name="gallery_exclude_failed">Uitsluiten is niet gelukt. Er is niets verborgen.</string>
+    <string name="gallery_exclude_undo_failed">Ongedaan maken is niet gelukt. De foto\'s en video\'s blijven uitgesloten.</string>
+    <plurals name="gallery_excluded_hidden">
+        <item quantity="one">%1$d uitgesloten item verborgen</item>
+        <item quantity="other">%1$d uitgesloten items verborgen</item>
+    </plurals>
     <string name="share_downloading">Bestanden ophalen van de NAS</string>
     <string name="share_progress">%1$s van %2$s</string>
     <string name="share_failed">Delen is mislukt. Controleer de verbinding met de NAS.</string>

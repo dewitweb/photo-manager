@@ -1488,6 +1488,8 @@ class AppContainer(private val context: Context) {
         },
         approveOriginal = deleteExecutor::approveOriginal,
         exclusions = shownExclusions,
+        excludePhotos = { files -> exclusionStore.excludePhotos(files) },
+        includePhotos = { keys -> exclusionStore.includePhotos(keys) },
     )
 
     /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */

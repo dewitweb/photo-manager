@@ -38,13 +38,18 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -82,6 +87,8 @@ fun PhoneGalleryScreen(
     showStatus: Boolean = true,
     /** Deletes the selected items as one group; no trash can in the selection bar when null. */
     onDeleteSelected: (() -> Unit)? = null,
+    /** Leaves the selected items out of the app, once the user confirmed it. */
+    onExcludeSelected: () -> Unit = {},
 ) {
     BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
     BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
@@ -92,13 +99,33 @@ fun PhoneGalleryScreen(
         onSelect = onStartSelection,
         showStatus = showStatus,
     )
+    var confirmExclude by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
-            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onDelete = onDeleteSelected)
+            SelectionBar(
+                state.selection.count, onShareSelected, onCancelSelection, onDelete = onDeleteSelected,
+                onExclude = { confirmExclude = true },
+            )
         } else {
             ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
         }
+        if (state.hiddenCount > 0) {
+            Text(
+                pluralStringResource(R.plurals.gallery_excluded_hidden, state.hiddenCount, state.hiddenCount),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("phoneExcludedHidden"),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         PhoneContent(state, hasMediaPermission, onRequestPermission, tiles, onOpenFolder, onCloseFolder, Modifier.weight(1f))
+    }
+    if (confirmExclude) {
+        ExcludeFromAppDialog(
+            onConfirm = {
+                confirmExclude = false
+                onExcludeSelected()
+            },
+            onDismiss = { confirmExclude = false },
+        )
     }
 }
 
@@ -130,7 +157,10 @@ private fun PhoneContent(
             Button(onClick = onRequestPermission) { Text(stringResource(R.string.status_grant_permission)) }
         }
         state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        state.months.isEmpty() -> Text(stringResource(R.string.gallery_phone_empty), modifier.padding(16.dp))
+        state.months.isEmpty() -> Text(
+            stringResource(if (state.hiddenCount > 0) R.string.gallery_all_excluded else R.string.gallery_phone_empty),
+            modifier.padding(16.dp),
+        )
         state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder, modifier)
         state.byFolder -> Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +216,7 @@ private fun Tile(item: PhoneItem, tiles: TileActions) {
         if (item.kind == MediaKind.VIDEO) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
-        if (tiles.showStatus) StatusBadge(item.status, item.excluded, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (tiles.showStatus) StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         if (tiles.selection.active) SelectionMark(item.key in tiles.selection.keys)
     }
@@ -210,10 +240,8 @@ private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Uni
 private fun folderName(name: String) = name.ifEmpty { stringResource(R.string.gallery_phone_other_folder) }
 
 @Composable
-private fun StatusBadge(status: BackupStatus?, excluded: Boolean, modifier: Modifier) {
-    val (icon, tint, label) = if (excluded && status != BackupStatus.DONE) {
-        Triple(Icons.Default.CloudOff, Color.Gray, R.string.excluded_from_backup)
-    } else when (status) {
+private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
+    val (icon, tint, label) = when (status) {
         BackupStatus.DONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
         BackupStatus.FAILED -> Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, R.string.status_failed)
         BackupStatus.PENDING, null -> Triple(Icons.Default.CloudUpload, Color.Gray, R.string.status_pending)

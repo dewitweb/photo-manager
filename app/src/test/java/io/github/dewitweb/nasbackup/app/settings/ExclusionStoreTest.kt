@@ -157,6 +157,16 @@ class ExclusionStoreTest {
     }
 
     @Test
+    fun `excludePhotos returns only the keys it added, so undo never takes back an earlier exclusion`() = scope.runTest {
+        exclusions.excludePhotos(listOf(photo(1)))
+
+        assertEquals(setOf("media:2"), exclusions.excludePhotos(listOf(photo(1), photo(2))))
+        exclusions.includePhotos(setOf("media:2"))
+
+        assertEquals(setOf(ExcludedPhoto.of(photo(1))), now().photos)
+    }
+
+    @Test
     fun `regression - moving a key while the password cannot be decrypted keeps the password`() = scope.runTest {
         SettingsRepository(store, SecretCipher { key }).save(NasSettings(listOf(NasAddress("nas")), "user", "secret"))
         val password = stringPreferencesKey("password_encrypted")

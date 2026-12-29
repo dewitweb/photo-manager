@@ -65,10 +65,18 @@ class ExclusionStore(private val store: DataStore<Preferences>) {
         edit(APPS) { old -> old.filterNotTo(HashSet()) { it.equals(category, ignoreCase = true) }.also { if (excluded) it += category } }
     }
 
-    /** Excludes single photos and videos, as the phone scan found them. */
-    suspend fun excludePhotos(files: Collection<ScannedFile>) {
-        val added = files.filter { it.source == MediaStoreScanner.SOURCE }.map(ExcludedPhoto::of).associateBy { it.key }
-        edit(PHOTOS) { old -> old.filterTo(HashSet()) { keyOf(it) !in added }.also { it += added.values.map(::encode) } }
+    /**
+     * Excludes single photos and videos, as the phone scan found them. Returns the keys that were not excluded before,
+     * read in the same step as the write; a key that was already excluded is not in it.
+     */
+    suspend fun excludePhotos(files: Collection<ScannedFile>): Set<String> {
+        val picked = files.filter { it.source == MediaStoreScanner.SOURCE }.map(ExcludedPhoto::of).associateBy { it.key }
+        var added: Set<String> = emptySet()
+        store.edit { p ->
+            added = picked.keys - p[PHOTOS].orEmpty().mapTo(HashSet(), ::keyOf)
+            p.change(PHOTOS) { old -> old.filterTo(HashSet()) { keyOf(it) !in picked }.also { it += picked.values.map(::encode) } }
+        }
+        return added
     }
 
     /** Ends the exclusion of the single photos and videos with these [keys]; a folder or app rule still applies to them. */

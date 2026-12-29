@@ -20,6 +20,8 @@ import io.github.dewitweb.nasbackup.core.media.FolderOrder
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -30,6 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -37,6 +41,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,8 +63,6 @@ data class PhoneItem(
     val capturedAtMillis: Long = 0,
     /** Locked against deleting from the phone. */
     val locked: Boolean = false,
-    /** The user left it out of the backup; [status] still tells what is known of its NAS copy. */
-    val excluded: Boolean = false,
 )
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
@@ -91,6 +95,13 @@ sealed interface PhoneDeleteStep {
 /** An app folder on the phone (Camera, WhatsApp, …) with its items, newest first. */
 data class PhoneFolder(val name: String, val items: List<PhoneItem>)
 
+/** What an exclude from the app did, for the snackbar. */
+sealed interface ExcludeNotice {
+    data class Excluded(val keys: Set<String>) : ExcludeNotice
+    data object Failed : ExcludeNotice
+    data object UndoFailed : ExcludeNotice
+}
+
 data class PhoneGalleryState(
     val loading: Boolean = true,
     val months: List<MonthGroup> = emptyList(),
@@ -104,11 +115,15 @@ data class PhoneGalleryState(
     val openFolder: String? = null,
     /** Items picked for sharing, by key. */
     val selection: Selection = Selection(),
+    /** Photos and videos left out of the app by the user; they are not in [months]. */
+    val hiddenCount: Int = 0,
+    /** Backup status of every phone file, shown or hidden, so the NAS tab still knows what is on the phone. */
+    val statusByKey: Map<String, BackupStatus?> = emptyMap(),
 ) {
-    /** All items newest first. */
+    /** The shown items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
 
-    fun nasPresenceOf(key: String): NasPresence = when (items.firstOrNull { it.key == key }?.status) {
+    fun nasPresenceOf(key: String): NasPresence = when (statusByKey[key]) {
         BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
         BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
         BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
@@ -164,6 +179,12 @@ class PhoneGalleryViewModel(
     private val hasOriginals: suspend (BatchPlan) -> Boolean = { false },
     private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
     exclusions: Flow<MediaExclusions> = flowOf(MediaExclusions()),
+    /** Leaves these phone files out of the app; nothing is deleted. Returns the keys that were not excluded before. */
+    private val excludePhotos: suspend (Collection<ScannedFile>) -> Set<String> = { emptySet() },
+    /** Ends the exclusion of the single photos and videos with these keys. */
+    private val includePhotos: suspend (Set<String>) -> Unit = {},
+    /** Runs the filtering, sorting and grouping of the phone files; tests replace it to stay deterministic. */
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val scanned = MutableStateFlow<Scan?>(null)
     private val removed = MutableStateFlow(emptySet<String>())
@@ -171,24 +192,41 @@ class PhoneGalleryViewModel(
         if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
     }
     private val openFolder = MutableStateFlow<String?>(null)
-    private val backup = combine(statuses, exclusions) { list, rules -> list.associate { it.key to it.status } to rules }
+    /** Unreadable exclusions hide nothing: every file is shown. */
+    private val readableExclusions = exclusions.catch { e ->
+        if (e !is IOException) throw e
+        emit(MediaExclusions())
+    }
+    private val backup = combine(statuses, readableExclusions) { list, rules -> list.associate { it.key to it.status } to rules }
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
     private val selection = MutableStateFlow(Selection())
     private val scanRequests = Channel<Unit>(Channel.CONFLATED)
+    private val exclusionNotices = Channel<ExcludeNotice>(Channel.BUFFERED)
+
+    /** The results of [excludeSelected] and [undoExclude], for a snackbar. */
+    val excludeNotices: Flow<ExcludeNotice> = exclusionNotices.receiveAsFlow()
 
     val state: StateFlow<PhoneGalleryState> = combine(files, backup, locks, folderView, openFolder) { scanned, (keyStatuses, rules), locked, (folders, descending), open ->
         when (scanned) {
             null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending)
             is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending)
-            is Scan.Files -> PhoneGalleryState(
-                loading = false,
-                months = group(scanned.files, keyStatuses, locked.toSet(), rules),
-                byFolder = folders,
-                folderSortDescending = descending,
-                openFolder = open.takeIf { folders },
-            )
+            is Scan.Files -> {
+                val (shown, excluded) = scanned.files.partition { !rules.excludes(it) }
+                PhoneGalleryState(
+                    loading = false,
+                    months = group(shown, keyStatuses, locked.toSet()),
+                    byFolder = folders,
+                    folderSortDescending = descending,
+                    openFolder = open.takeIf { folders },
+                    hiddenCount = excluded.size,
+                    statusByKey = scanned.files.associate { it.key to keyStatuses[it.key] },
+                )
+            }
         }
-    }.combine(selection) { s, picked -> s.copy(selection = picked.within(s.items.mapTo(HashSet()) { it.key })) }
+    }.flowOn(computeDispatcher)
+        .combine(selection) { s, picked -> s.copy(selection = picked.within(s.items.mapTo(HashSet()) { it.key })) }
+        // Items that left the list (hidden, deleted, trashed) also leave the selection, so they come back unselected.
+        .onEach { s -> selection.update { it.within(s.items.mapTo(HashSet()) { item -> item.key }) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
     init {
@@ -276,6 +314,40 @@ class PhoneGalleryViewModel(
 
     fun toggleLock(key: String) {
         state.value.items.firstOrNull { it.key == key }?.let(::toggleLock)
+    }
+
+    /**
+     * Leaves the selected photos and videos out of the app. Nothing is deleted. The selection ends once they are
+     * excluded; on an error nothing is hidden and the selection stays.
+     */
+    fun excludeSelected() {
+        val keys = state.value.selectedItems.mapTo(HashSet()) { it.key }
+        val files = (scanned.value as? Scan.Files)?.files.orEmpty().filter { it.key in keys }
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val added = excludePhotos(files)
+                clearSelection()
+                if (added.isNotEmpty()) exclusionNotices.send(ExcludeNotice.Excluded(added))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                exclusionNotices.send(ExcludeNotice.Failed)
+            }
+        }
+    }
+
+    /** Takes back the exclusion that [excludeSelected] added for [keys]. */
+    fun undoExclude(keys: Set<String>) {
+        viewModelScope.launch {
+            try {
+                includePhotos(keys)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                exclusionNotices.send(ExcludeNotice.UndoFailed)
+            }
+        }
     }
 
     private val _deleteStep = MutableStateFlow<PhoneDeleteStep?>(null)
@@ -420,16 +492,14 @@ class PhoneGalleryViewModel(
         }
     }
 
-    private fun group(
-        files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>, exclusions: MediaExclusions,
-    ): List<MonthGroup> =
+    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
                 MonthGroup(month, inMonth.map { PhoneItem(
                         it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
                         folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
-                        locked = it.key in locked, excluded = exclusions.excludes(it),
+                        locked = it.key in locked,
                     ) })
             }
 

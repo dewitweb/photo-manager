@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -180,14 +181,42 @@ class PhoneGalleryScreenTest {
     }
 
     @Test
-    fun an_excluded_photo_shows_that_unless_it_is_safe_on_the_NAS() {
-        val items = listOf(
-            PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, excluded = true),
-            PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.FAILED, excluded = true),
-        )
+    fun the_count_line_tells_how_many_excluded_items_are_hidden() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), hiddenCount = 2))
+        compose.onNodeWithTag("phoneExcludedHidden").assertTextEquals("2 uitgesloten items verborgen")
+    }
+
+    @Test
+    fun the_count_line_is_gone_when_nothing_is_hidden() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE))
         show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
-        compose.onNodeWithContentDescription("Veilig op de NAS").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Uitgesloten van de back-up").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Mislukt").assertDoesNotExist()
+        compose.onNodeWithTag("phoneExcludedHidden").assertDoesNotExist()
+    }
+
+    @Test
+    fun when_every_photo_is_excluded_the_phone_tab_says_so_instead_of_nothing_found() {
+        show(PhoneGalleryState(loading = false, hiddenCount = 3))
+        compose.onNodeWithText("Alle foto's en video's op de telefoon zijn uitgesloten van de app.").assertIsDisplayed()
+        compose.onNodeWithText("Geen foto's of video's gevonden op de telefoon.").assertDoesNotExist()
+    }
+
+    @Test
+    fun the_selection_bar_exclude_button_asks_first_and_then_excludes_the_selection() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE))
+        val state = PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items)), selection = Selection().start("media:1"))
+        compose.setContent {
+            PhoneGalleryScreen(
+                state, true, onRequestPermission = {}, onOpen = {},
+                onStartSelection = {}, onToggleSelected = {}, onShareSelected = {}, onCancelSelection = {},
+                onExcludeSelected = { opened += "exclude" },
+            )
+        }
+        compose.onNodeWithTag("selectionExclude").performClick()
+        compose.onNodeWithText("Uitsluiten van de app?").assertIsDisplayed()
+        assertEquals(emptyList<String>(), opened)
+
+        compose.onNodeWithTag("excludeConfirm").performClick()
+        assertEquals(listOf("exclude"), opened)
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,7 +35,7 @@ import io.github.dewitweb.nasbackup.app.R
 
 /**
  * Top bar of a gallery tab in select mode: the count, "Annuleren", "Terugzetten" when [onRestore] is set, a trash can when
- * [onDelete] is set, and "Delen".
+ * [onDelete] is set, "Uitsluiten van de app" when [onExclude] is set, and "Delen".
  */
 @Composable
 fun SelectionBar(
@@ -44,6 +45,7 @@ fun SelectionBar(
     onRestore: (() -> Unit)? = null,
     restoreEnabled: Boolean = true,
     onDelete: (() -> Unit)? = null,
+    onExclude: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("selectionBar"),
@@ -60,6 +62,11 @@ fun SelectionBar(
         if (onDelete != null) {
             IconButton(onClick = onDelete, enabled = count > 0, modifier = Modifier.testTag("selectionDelete")) {
                 Icon(Icons.Default.Delete, stringResource(R.string.gallery_delete))
+            }
+        }
+        if (onExclude != null) {
+            IconButton(onClick = onExclude, enabled = count > 0, modifier = Modifier.testTag("selectionExclude")) {
+                Icon(Icons.Default.VisibilityOff, stringResource(R.string.gallery_exclude))
             }
         }
         Button(onClick = onShare, enabled = count > 0, modifier = Modifier.testTag("selectionShare")) {

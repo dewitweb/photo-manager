@@ -22,19 +22,30 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import io.github.dewitweb.nasbackup.app.source.ExcludedPhoto
+import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
 import io.github.dewitweb.nasbackup.app.source.MediaExclusions
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -44,6 +55,9 @@ class PhoneGalleryViewModelTest {
     private val statuses = MutableStateFlow(listOf<KeyStatus>())
     private var files = listOf<ScannedFile>()
     private var permission = true
+
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -86,11 +100,18 @@ class PhoneGalleryViewModelTest {
         askManageMedia: suspend () -> Boolean = { false },
         hasOriginals: suspend (BatchPlan) -> Boolean = { false },
         approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
+        exclusions: Flow<MediaExclusions> = flowOf(MediaExclusions()),
+        excludePhotos: suspend (Collection<ScannedFile>) -> Set<String> = { emptySet() },
+        includePhotos: suspend (Set<String>) -> Unit = {},
     ) = PhoneGalleryViewModel(
         scan = ::scan,
         statuses = statuses,
         zone = ZoneId.of("Europe/Amsterdam"),
         locks = locks,
+        exclusions = exclusions,
+        excludePhotos = excludePhotos,
+        includePhotos = includePhotos,
+        computeDispatcher = UnconfinedTestDispatcher(),
         setLocked = { key, locked -> locks.value = if (locked) locks.value + key else locks.value - key },
         byFolder = byFolder,
         setByFolder = { byFolder.value = it },
@@ -575,17 +596,194 @@ class PhoneGalleryViewModelTest {
         assertEquals(1, scheduled)
     }
 
-    @Test
-    fun `excluded photos are marked and keep their backup status`() = runTest {
-        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
-        statuses.value = listOf(KeyStatus("media:1", BackupStatus.DONE), KeyStatus("media:2", BackupStatus.PENDING))
-        val rules = MutableStateFlow(MediaExclusions())
-        val vm = PhoneGalleryViewModel(scan = ::scan, statuses = statuses, exclusions = rules)
+    private fun TestScope.excludedVm(
+        rules: Flow<MediaExclusions>,
+        excludePhotos: suspend (Collection<ScannedFile>) -> Set<String> = { emptySet() },
+        includePhotos: suspend (Set<String>) -> Unit = {},
+    ) = vm(exclusions = rules, excludePhotos = excludePhotos, includePhotos = includePhotos).also { vm ->
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
-        assertTrue(vm.state.value.items.none { it.excluded })
+    }
 
-        rules.value = MediaExclusions(folders = setOf("DCIM"))
-        assertEquals(listOf("media:2" to false, "media:1" to true), vm.state.value.items.map { it.key to it.excluded })
-        assertEquals(BackupStatus.DONE, vm.state.value.items.last().status)
+    @Test
+    fun `excluded folder, app and single photos are hidden from the timeline, folders and the viewer`() = runTest {
+        val single = file(3, "c.jpg", "2026-12-03T10:00:00Z")
+        files = listOf(
+            file(1, "a.jpg", "2026-12-01T10:00:00Z"),
+            file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"),
+            single,
+            file(4, "d.jpg", "2026-12-04T10:00:00Z", folder = "WhatsApp/Media"),
+        )
+        val rules = MutableStateFlow(MediaExclusions(folders = setOf("Pictures"), apps = setOf("WhatsApp"), photos = setOf(ExcludedPhoto.of(single))))
+        val vm = excludedVm(rules)
+
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+        assertEquals(3, vm.state.value.hiddenCount)
+        assertEquals(listOf("media:1"), vm.state.value.viewerRequest(vm.state.value.items.single()).items.map { it.id })
+
+        vm.showByFolder(true)
+        assertEquals(listOf("Camera"), vm.state.value.folders.map { it.name })
+        vm.openFolder("Camera")
+        assertEquals(listOf("media:1"), vm.state.value.shownItems.map { it.key })
+    }
+
+    @Test
+    fun `an app rule alone hides the files of that app folder`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z", folder = "WhatsApp/Media"), file(2, "b.jpg", "2026-12-02T10:00:00Z"))
+        val vm = excludedVm(MutableStateFlow(MediaExclusions(apps = setOf("WhatsApp"))))
+
+        assertEquals(listOf("media:2"), vm.state.value.items.map { it.key })
+        assertEquals(1, vm.state.value.hiddenCount)
+    }
+
+    @Test
+    fun `removing the rule shows the photos again`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
+        val rules = MutableStateFlow(MediaExclusions(folders = setOf("Pictures")))
+        val vm = excludedVm(rules)
+        assertEquals(listOf("media:1"), vm.state.value.items.map { it.key })
+
+        rules.value = MediaExclusions()
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+        assertEquals(0, vm.state.value.hiddenCount)
+    }
+
+    @Test
+    fun `unreadable exclusions show every photo and change no status`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
+        statuses.value = listOf(KeyStatus("media:2", BackupStatus.DONE))
+        val vm = excludedVm(flow<MediaExclusions> { throw IOException("unreadable") })
+
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+        assertEquals(0, vm.state.value.hiddenCount)
+        assertEquals(BackupStatus.DONE, vm.state.value.items.first().status)
+    }
+
+    @Test
+    fun `hidden photos keep their NAS presence for the NAS tab`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
+        statuses.value = listOf(KeyStatus("media:2", BackupStatus.DONE))
+        val vm = excludedVm(MutableStateFlow(MediaExclusions(folders = setOf("Pictures"))))
+
+        assertTrue(vm.state.value.items.none { it.key == "media:2" })
+        assertEquals(NasPresence.PRESENT, vm.state.value.nasPresenceOf("media:2"))
+    }
+
+    @Test
+    fun `selection drops hidden photos and does not pick them again when they are shown`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z", folder = "Pictures"))
+        val rules = MutableStateFlow(MediaExclusions())
+        val vm = excludedVm(rules)
+        vm.startSelection("media:1")
+        vm.toggleSelected("media:2")
+        assertEquals(2, vm.state.value.selection.count)
+
+        rules.value = MediaExclusions(folders = setOf("Pictures"))
+        assertEquals(1, vm.state.value.selection.count)
+        assertEquals(listOf("media:1"), vm.state.value.selectedItems.map { it.key })
+
+        rules.value = MediaExclusions()
+        assertEquals(listOf("media:1"), vm.state.value.selectedItems.map { it.key })
+    }
+
+    @Test
+    fun `exclude selected leaves exactly those photos out, ends the selection and undo takes them back`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z"), file(3, "c.jpg", "2026-12-03T10:00:00Z"))
+        val rules = MutableStateFlow(MediaExclusions())
+        val excludedKeys = mutableListOf<Set<String>>()
+        val includedKeys = mutableListOf<Set<String>>()
+        val vm = excludedVm(
+            rules,
+            excludePhotos = { picked ->
+                val added = picked.map { it.key }.filter { key -> rules.value.photos.none { it.key == key } }.toSet()
+                excludedKeys += picked.mapTo(HashSet()) { it.key }
+                rules.value = MediaExclusions(photos = picked.mapTo(HashSet()) { ExcludedPhoto.of(it) })
+                added
+            },
+            includePhotos = { keys ->
+                includedKeys += keys
+                rules.value = MediaExclusions(photos = rules.value.photos.filterTo(HashSet()) { it.key !in keys })
+            },
+        )
+        val notices = mutableListOf<ExcludeNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.excludeNotices.collect { notices += it } }
+
+        vm.startSelection("media:1")
+        vm.toggleSelected("media:2")
+        vm.excludeSelected()
+
+        assertEquals(listOf(setOf("media:1", "media:2")), excludedKeys)
+        assertEquals(listOf(ExcludeNotice.Excluded(setOf("media:1", "media:2"))), notices)
+        assertEquals(listOf("media:3"), vm.state.value.items.map { it.key })
+        assertEquals(false, vm.state.value.selection.active)
+
+        vm.undoExclude(notices.filterIsInstance<ExcludeNotice.Excluded>().single().keys)
+        assertEquals(listOf(setOf("media:1", "media:2")), includedKeys)
+        assertEquals(listOf("media:3", "media:2", "media:1"), vm.state.value.items.map { it.key })
+    }
+
+    @Test
+    fun `a failed exclude hides nothing, keeps the selection and reports it`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z"))
+        val vm = excludedVm(MutableStateFlow(MediaExclusions()), excludePhotos = { throw IOException("disk full") })
+        val notices = mutableListOf<ExcludeNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.excludeNotices.collect { notices += it } }
+
+        vm.startSelection("media:1")
+        vm.excludeSelected()
+
+        assertEquals(listOf(ExcludeNotice.Failed), notices)
+        assertEquals(listOf("media:2", "media:1"), vm.state.value.items.map { it.key })
+        assertEquals(listOf("media:1"), vm.state.value.selectedItems.map { it.key })
+    }
+
+    @Test
+    fun `a failed undo reports it and keeps the photos excluded`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"))
+        val vm = excludedVm(MutableStateFlow(MediaExclusions(photos = setOf(ExcludedPhoto.of(files.single())))), includePhotos = { throw IOException("disk full") })
+        val notices = mutableListOf<ExcludeNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.excludeNotices.collect { notices += it } }
+
+        vm.undoExclude(setOf("media:1"))
+
+        assertEquals(listOf(ExcludeNotice.UndoFailed), notices)
+    }
+
+    @Test
+    fun `undo keeps an exclusion that existed before, also when the read failed for a moment`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"), file(2, "b.jpg", "2026-12-02T10:00:00Z"))
+        val store = ExclusionStore(PreferenceDataStoreFactory.create(scope = backgroundScope) { tmp.root.resolve("s.preferences_pb") })
+        store.excludePhotos(listOf(files[0]))
+        // The read fails, so the gallery shows media:1 again while the store still excludes it.
+        val vm = excludedVm(
+            flow<MediaExclusions> { throw IOException("temporary read failure") },
+            excludePhotos = { store.excludePhotos(it) },
+            includePhotos = { store.includePhotos(it) },
+        )
+        vm.startSelection("media:1")
+        vm.toggleSelected("media:2")
+        vm.excludeSelected()
+        // The store writes on its own IO, so wait for the notice and then for the undo to be written.
+        val excluded = vm.excludeNotices.first() as ExcludeNotice.Excluded
+        assertEquals(setOf("media:2"), excluded.keys)
+
+        vm.undoExclude(excluded.keys)
+        assertEquals(setOf(ExcludedPhoto.of(files[0])), store.exclusions.first { it.photos.size != 2 }.photos)
+    }
+
+    @Test
+    fun `excluding only photos that were already excluded reports nothing to undo`() = runTest {
+        files = listOf(file(1, "a.jpg", "2026-12-01T10:00:00Z"))
+        val vm = excludedVm(
+            flow<MediaExclusions> { throw IOException("temporary read failure") },
+            excludePhotos = { emptySet() },
+            includePhotos = { throw AssertionError("nothing to undo") },
+        )
+        val notices = mutableListOf<ExcludeNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.excludeNotices.collect { notices += it } }
+
+        vm.startSelection("media:1")
+        vm.excludeSelected()
+
+        assertEquals(emptyList<ExcludeNotice>(), notices)
     }
 }
