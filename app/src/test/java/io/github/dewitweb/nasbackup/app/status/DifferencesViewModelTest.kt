@@ -260,6 +260,34 @@ class DifferencesViewModelTest {
     }
 
     @Test
+    fun `files not backed up only offer keep and show only the phone file`() {
+        val pending = row("n").copy(status = BackupStatus.PENDING, remotePath = null, sha256 = null)
+        // A NAS path cannot occur here; even then nothing more is offered.
+        val odd = row("o").copy(status = BackupStatus.PENDING)
+        snapshots.value = snapshot(
+            entry("n", DiffSide.NOT_BACKED_UP, row = pending).copy(nasPath = null, reason = null), entry("o", DiffSide.NOT_BACKED_UP, row = odd),
+        )
+        val vm = vm()
+        listOf("n", "o").forEach { id ->
+            vm.open(DiffSide.NOT_BACKED_UP, id)
+            val state = vm.group.value!!
+            val item = state.group.current
+            assertEquals(id, item.id)
+            assertFalse(state.currentProof(item))
+            assertEquals(listOf(DiffAction.KEEP), state.actions(item))
+            assertFalse(state.canSwitch(item))
+            assertEquals(ViewSource.PHONE, state.source(item))
+            vm.showSource(id, ViewSource.NAS)
+            assertEquals(ViewSource.PHONE, vm.group.value!!.source(item))
+            (DiffAction.entries - DiffAction.KEEP).forEach { vm.act(id, it) }
+            assertNull(vm.group.value!!.confirm)
+            vm.act(id, DiffAction.KEEP)
+            assertEquals(DiffMark(DiffAction.KEEP), vm.group.value!!.marks[id])
+        }
+        assertTrue(previews.isEmpty() && phoneDeletes.isEmpty() && backups.isEmpty() && restored.isEmpty() && enqueued.isEmpty())
+    }
+
+    @Test
     fun `saved group stays view only even after refresh and live queue badges change`() {
         snapshots.value = snapshot(entry("a", DiffSide.NAS_ONLY)).copy(cached = true)
         val vm = vm()

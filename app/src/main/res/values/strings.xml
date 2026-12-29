@@ -285,6 +285,7 @@
     <string name="diff_side_nas_only">Alleen op NAS</string>
     <string name="diff_side_phone_only">Alleen op telefoon</string>
     <string name="diff_side_both">Op beide</string>
+    <string name="diff_side_not_backed_up">Alleen op de telefoon, nog niet geback-upt</string>
     <string name="diff_side_unknown">Onbekend</string>
     <string name="diff_reason_not_backed_up">Nog niet geback-upt: geen bekende back-up</string>
     <string name="diff_reason_backup_failed">Back-up mislukt: geen bekende back-up</string>

@@ -4,12 +4,17 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
@@ -84,8 +89,70 @@ class DifferencesScreenTest {
         compose.onNodeWithTag("diffError").assertTextEquals("De NAS is niet bereikbaar. Probeer het later opnieuw.")
         compose.onNodeWithTag("differences").performScrollToNode(hasTestTag("diffIntentional"))
         compose.onNodeWithTag("diffIntentional").assertIsDisplayed()
-        compose.onNodeWithTag("diffFilter:UNKNOWN").performClick()
+        compose.onNodeWithTag("differences").performScrollToNode(hasTestTag("diffFilter:UNKNOWN"))
+        compose.onNodeWithTag("diffFilter:UNKNOWN").performScrollTo().performClick()
         assertEquals(listOf("filter:UNKNOWN"), clicks)
+    }
+
+    private fun notBackedUp(id: String, reason: DiffReason? = null) = DiffEntry(
+        id = id, side = DiffSide.NOT_BACKED_UP, reason = reason,
+        row = row(id).copy(status = BackupStatus.PENDING, remotePath = null), nasPath = null, deletedInApp = false, intentId = null,
+    )
+
+    @Test
+    fun files_not_backed_up_have_their_own_count_filter_and_label() {
+        show(DifferencesUiState(filter = DiffSide.NOT_BACKED_UP, snapshot = DiffSnapshot(
+            checkedAt = 1, scannedAt = 1,
+            entries = listOf(notBackedUp("n"), notBackedUp("f", DiffReason.BACKUP_FAILED), entry("u", DiffSide.UNKNOWN, DiffReason.PHONE_UNKNOWN)),
+        )))
+        val list = compose.onNodeWithTag("differences")
+
+        list.performScrollToNode(hasTestTag("diffFilter:NOT_BACKED_UP"))
+        compose.onNodeWithTag("diffFilter:NOT_BACKED_UP").assertTextEquals("Alleen op de telefoon, nog niet geback-upt (2)")
+        compose.onNodeWithTag("diffFilter:UNKNOWN").assertTextEquals("Onbekend (1)")
+        compose.onNodeWithTag("diffFilter:NOT_BACKED_UP").performScrollTo().performClick()
+        assertEquals(listOf("filter:null"), clicks)
+        list.performScrollToNode(hasTestTag("diffEntry:n"))
+        compose.onNodeWithText("Alleen op de telefoon, nog niet geback-upt").assertExists()
+        list.performScrollToNode(hasTestTag("diffEntry:f"))
+        compose.onNodeWithText("Alleen op de telefoon, nog niet geback-upt: Back-up mislukt: geen bekende back-up").assertExists()
+        compose.onNodeWithTag("diffEntry:u").assertDoesNotExist()
+    }
+
+    @Test
+    fun listed_files_not_backed_up_do_not_go_with_a_phone_that_was_not_checked() {
+        var state by mutableStateOf(DifferencesUiState(snapshot = DiffSnapshot(null, null, listOf(notBackedUp("n")))))
+        compose.setContent {
+            DifferencesScreen(
+                state, onFilter = {}, onRefresh = {}, onOpen = { _, _ -> }, onCancel = {}, onAcknowledge = {}, onCheckArm = {},
+                onDismissNote = {}, onClose = {},
+            )
+        }
+        compose.onNodeWithText("Telefoon nog niet gecontroleerd sinds de app is gestart.").assertDoesNotExist()
+        compose.onNodeWithText("Telefoon laatst gecontroleerd", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("NAS nog niet gecontroleerd sinds de app is gestart. Tik op Vernieuwen.").assertExists()
+
+        state = DifferencesUiState(snapshot = DiffSnapshot(null, null, listOf(entry("u", DiffSide.UNKNOWN))))
+        compose.onNodeWithText("Telefoon nog niet gecontroleerd sinds de app is gestart.").assertExists()
+    }
+
+    @Test
+    fun a_file_not_backed_up_only_offers_keep_and_no_nas_copy() {
+        val group = DifferenceGroup.of(DiffSide.NOT_BACKED_UP, listOf(notBackedUp("n")))!!
+        compose.setContent {
+            DifferenceGroupViewer(
+                DifferenceGroupState(group, scope = "nas-1", cached = true), intents = emptyList(), onSelect = {},
+                onAct = { id, a -> clicks += "$a:$id" }, onShowSource = { _, _ -> }, onConfirmQueue = {}, onDismissConfirm = {}, onClose = {},
+            )
+        }
+
+        compose.onNodeWithTag("diffGroupLabel").assertTextEquals("Alleen deze groep: Alleen op de telefoon, nog niet geback-upt")
+        (DiffAction.entries - DiffAction.KEEP).forEach { compose.onNodeWithTag("diffAct:$it:n").assertDoesNotExist() }
+        listOf("diffShowNas:n", "diffShowPhone:n", "diffGroupPreview:n", "diffGroupSaved", "viewerDelete:n").forEach {
+            compose.onNodeWithTag(it).assertDoesNotExist()
+        }
+        compose.onNodeWithTag("diffAct:KEEP:n").performClick()
+        assertEquals(listOf("${DiffAction.KEEP}:n"), clicks)
     }
 
     @Test

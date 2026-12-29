@@ -528,30 +528,38 @@ class AppContainer(private val context: Context) {
         null
     }
 
+    /** The scope and photo folder of the indexed NAS files of these settings; null when there can be none. */
+    private fun NasSettings.diffIndexBinding(): Pair<String, String>? = try {
+        if (hostKeyFingerprint.isNullOrBlank()) null
+        else deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(photoBaseDir)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     /** A refresh running, or why the last one did not check the NAS. */
     val diffRefresh: StateFlow<DiffRefresh> = diffRefreshState.asStateFlow()
 
     /**
      * The differences between phone and NAS, built again when the rows, the queued NAS deletes or the settings change.
-     * Saved results are display only. Only a refresh in this process proves a side.
+     * Saved results are display only. Only a refresh in this process proves a side. Files without a known backup follow
+     * every phone scan ([seenOnPhone]).
      */
     val differences: StateFlow<DiffSnapshot> by lazy {
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val indexed = settings.settings.flatMapLatest { current ->
-            val binding = try {
-                if (current.hostKeyFingerprint.isNullOrBlank()) null
-                else current.deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(current.photoBaseDir)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            if (binding == null) flowOf(null) else database.nasIndex().observeFiles(binding.first, binding.second)
-                .map { binding.first to it.map { file -> file.path } }
+            val binding = current.diffIndexBinding()
+            if (binding == null) flowOf(null to emptyList()) else database.nasIndex().observeFiles(binding.first, binding.second)
+                .map { binding to it }
         }
         val imports = database.imports()
-        val rows = combine(imports.observeFiles(), imports.observeIndex(), indexed) { _, _, physical -> physical }
-        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, physical, current ->
+        val rows = combine(imports.observeFiles(), imports.observeIndex(), indexed, seenOnPhone) { _, _, physical, seen -> physical to seen }
+        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, (physical, seen), current ->
             val scope = current.diffScope()
-            val physicalPaths = physical?.takeIf { it.first == scope }?.second.orEmpty()
+            val (binding, indexedFiles) = physical
+            val physicalPaths = if (binding?.first == scope) indexedFiles.map { it.path } else emptyList()
+            val physicalSizes = indexedFiles.mapTo(HashSet()) { it.size }
+            // The indexed files of the NAS set up now are not read yet: a file may be one of them.
+            val seenNow = if (binding == current.diffIndexBinding()) seen else emptyMap()
             val (files, index) = withContext(Dispatchers.IO) {
                 database.withTransaction { imports.allFiles() to imports.allIndex() }
             }
@@ -561,13 +569,13 @@ class AppContainer(private val context: Context) {
                 diffEvidence.compareAndSet(evidence, DiffEvidence(null, null))
             }
             if (valid) {
-                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             } else if (saved.saved != null) {
-                DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths).let {
+                DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths, seenNow, physicalSizes).let {
                     if (it.cacheProblem == null) it.copy(cacheProblem = saved.problem) else it
                 }
             } else {
-                DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             }
         }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
@@ -945,6 +953,12 @@ class AppContainer(private val context: Context) {
     @Volatile
     private var lastScan: PhoneScan? = null
 
+    /**
+     * The rows whose files the last phone scan really saw, as they were then; empty after a failed scan. A row can stay
+     * after its file left the phone, so a row alone does not tell that. For display only, never proof.
+     */
+    private val seenOnPhone = MutableStateFlow<Map<String, RowFingerprint>>(emptyMap())
+
     private data class PhoneScan(val keys: Set<String>, val evidence: PhoneEvidence, val rows: List<BackupFileEntity>)
 
     internal var afterPhoneScan: (suspend () -> Unit)? = null
@@ -1150,10 +1164,14 @@ class AppContainer(private val context: Context) {
                 PhoneScan(
                     keys.toSet(), PhoneEvidence(scanEpoch, System.currentTimeMillis(), presence, rows.associate { it.key to RowFingerprint.of(it) }),
                     rows.toList(),
-                ).also { lastScan = it }
+                ).also { scan ->
+                    lastScan = scan
+                    seenOnPhone.value = scan.evidence.rows.filterKeys { it in keys }
+                }
             } catch (e: Exception) {
                 phonePresence.value = null
                 lastScan = null
+                seenOnPhone.value = emptyMap()
                 diffEvidence.value = DiffEvidence(null, null)
                 when (e) {
                     is SecurityException -> null

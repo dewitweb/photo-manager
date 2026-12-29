@@ -24,6 +24,7 @@ import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
@@ -51,6 +52,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -84,15 +86,25 @@ class DifferencesHandoffTest {
         override fun onCreate() = true
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor =
             MatrixCursor(projection).apply {
+                if (denied) throw SecurityException("no access")
                 val one = selection?.startsWith("${MediaStore.MediaColumns._ID} = ?") == true
                 if (one || args?.contains(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) == true) {
                     addRow(arrayOf<Any?>(1L, "clip.mp4", 3L, 1L, 1_000L, "DCIM/", "external_primary"))
+                    if (newPhoto && !one) {
+                        addRow(arrayOf<Any?>(2L, "new.jpg", 7L, 2L, 2_000L, "DCIM/", "external_primary"))
+                        addRow(arrayOf<Any?>(3L, "other.jpg", 8L, 2L, 2_000L, "DCIM/", "external_primary"))
+                    }
                 }
             }
         override fun getType(uri: Uri): String? = null
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+
+        companion object {
+            @Volatile var newPhoto = false
+            @Volatile var denied = false
+        }
     }
 
     private val dir = File("build/differences-handoff-tests/${UUID.randomUUID()}")
@@ -113,6 +125,8 @@ class DifferencesHandoffTest {
     @Before
     fun setup() = runBlocking {
         dir.mkdirs()
+        MediaProvider.newPhoto = false
+        MediaProvider.denied = false
         val context = ApplicationProvider.getApplicationContext<Application>()
         Robolectric.setupContentProvider(MediaProvider::class.java, MediaStore.AUTHORITY)
         db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
@@ -208,6 +222,78 @@ class DifferencesHandoffTest {
         } finally {
             commit.complete(Unit)
         }
+    }
+
+    @Test
+    fun `a new photo is listed as not backed up after a scan without a refresh, and no longer after a failed scan`() = runBlocking {
+        // Robolectric cannot sync a folder.
+        setField("installIdentity\$delegate", lazyOf(InstallIdentity(File(dir, "install"), syncDir = {})))
+        // Asked to be backed up again and then gone from the phone: its row stays, but no scan sees the file.
+        db.files().upsert(listOf(row.copy(key = "media:5", uri = "content://media/5", size = 9, status = BackupStatus.PENDING, remotePath = null)))
+        val phone = evidence(scan(settings))
+        setEvidence(phone, nasEvidence(), db.imports().allFiles().associate { it.key to RowFingerprint.of(it) })
+        suspend fun until(id: String, side: DiffSide) = withTimeout(10_000) {
+            container.differences.first { s -> s.entries.any { it.id == id && it.side == side } }
+        }
+        until(row.key, DiffSide.BOTH)
+
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val listed = until("media:2", DiffSide.NOT_BACKED_UP)
+        assertEquals(BackupStatus.PENDING, listed.entries.single { it.id == "media:2" }.row!!.status)
+        assertEquals(setOf("media:2", "media:3"), listed.entries.filter { it.side == DiffSide.NOT_BACKED_UP }.map { it.id }.toSet())
+        assertEquals(DiffSide.UNKNOWN, listed.entries.single { it.id == "media:5" }.side)
+        val pending = db.files().get("media:2")!!
+        assertFalse(container.checkDifference(settings.deleteScope(), 2_000, phone.at, DiffSide.NOT_BACKED_UP, pending))
+
+        MediaProvider.denied = true
+        assertTrue(runCatching { scan(settings) }.isFailure)
+        until("media:2", DiffSide.UNKNOWN)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+    }
+
+    /** The side of the scanned photo media:2 (7 bytes), once media:3, which nothing on the NAS can be, is listed. */
+    private suspend fun sideOfNewPhoto(): DiffSide {
+        setField("installIdentity\$delegate", lazyOf(InstallIdentity(File(dir, "install"), syncDir = {})))
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val photo = db.files().get("media:2")!!
+        assertEquals(BackupStatus.PENDING, photo.status)
+        assertNull(photo.sha256)
+        assertNull(photo.remotePath)
+        return withTimeout(10_000) {
+            container.differences.first { s -> s.entries.any { it.id == "media:3" && it.side == DiffSide.NOT_BACKED_UP } }
+        }.entries.single { it.id == "media:2" }.side
+    }
+
+    private val backedUp = row.copy(
+        key = "media:2", uri = "content://media/external_primary/file/2", name = "new.jpg", relativePath = "DCIM/new.jpg", size = 7,
+        modifiedAt = 1_000, capturedAt = 2_000, sha256 = "new", remotePath = "/photo/new.jpg",
+    )
+
+    @Test
+    fun `regression - a backed-up photo with only a new modification time is not listed as only on the phone`() = runBlocking {
+        db.files().upsert(listOf(backedUp))
+        db.contentIndex().put("new", "/photo/new.jpg", 7, null)
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+    }
+
+    @Test
+    fun `regression - after a reinstall a photo with an indexed NAS copy is not listed as only on the phone`() = runBlocking {
+        val pinned = settings.copy(hostKeyFingerprint = "SHA256:x")
+        repository.save(pinned)
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO nas_index_files (scope, photoRoot, path, size, modifiedAt, sha256, seenRun) VALUES (?, '/photo', '/photo/new.jpg', 7, 1, 'new', 'r')",
+            arrayOf<Any?>(repository.current().deleteScope()),
+        )
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+    }
+
+    @Test
+    fun `regression - a backed-up photo back under a new id that cannot be read is not listed as only on the phone`() = runBlocking {
+        db.files().upsert(listOf(backedUp.copy(key = "media:9", uri = "content://media/external_primary/file/9", status = BackupStatus.PHONE_GONE)))
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:9")!!.status)
     }
 
     @Test

@@ -11,6 +11,7 @@
 - Runs on Wi-Fi only by default. You can also require charging.
 - Checks that backed-up files are still on the NAS.
 - Shows on the Status tab why a requested backup waits, such as a low battery, missing Wi-Fi or missing charging.
+- Lists photos and videos that are only on the phone and not backed up yet in their own group in the differences overview.
 
 ### Gallery
 - Shows phone photos and videos in a timeline, with the backup status of each item.

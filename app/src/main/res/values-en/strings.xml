@@ -285,6 +285,7 @@
     <string name="diff_side_nas_only">Only on NAS</string>
     <string name="diff_side_phone_only">Only on phone</string>
     <string name="diff_side_both">On both</string>
+    <string name="diff_side_not_backed_up">Only on the phone, not backed up yet</string>
     <string name="diff_side_unknown">Unknown</string>
     <string name="diff_reason_not_backed_up">Not backed up yet: no known backup</string>
     <string name="diff_reason_backup_failed">Backup failed: no known backup</string>

@@ -96,6 +96,17 @@ class DifferencesCacheTest {
     }
 
     @Test
+    fun `a stored not backed up side is refused`() {
+        listOf("/nas/a.jpg", null).forEach { path ->
+            val pending = row.copy(status = BackupStatus.PENDING, sha256 = null, remotePath = path)
+            DifferencesCache(file).write(
+                comparison.copy(rows = mapOf("a" to SavedDiffRow(RowFingerprint.of(pending), DiffSide.NOT_BACKED_UP, null))),
+            )
+            assertReadFails()
+        }
+    }
+
+    @Test
     fun `failed save retains old file and reports unsaved comparison`() = runBlocking {
         DifferencesCache(file).write(comparison)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
