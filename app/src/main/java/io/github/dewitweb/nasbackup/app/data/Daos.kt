@@ -253,6 +253,8 @@ interface BackupFileDao {
      * mounted) keep their evidence.
      * New files and files whose size or modification time changed become PENDING; unchanged files keep their state.
      * EXCLUDED and NAS_GONE files keep their status even when they changed: they are only backed up with the user's consent.
+     * The exception is a known key with other content and another name or folder (a MediaStore ID reused after a reset): it is
+     * another photo, so it becomes PENDING like a new file, without hash and NAS path. This includes BOTH_GONE.
      * A NAS_GONE or BOTH_GONE file that changed loses its content hash: the NAS path is of the older version, so a NAS check
      * that finds a file there proves no backup of this one.
      * A backed-up file that is no longer on the phone becomes PHONE_GONE (BOTH_GONE when its NAS copy is missing too), so the
@@ -273,6 +275,7 @@ interface BackupFileDao {
             val contentChanged = old != null && (old.size != file.size || old.modifiedAt != file.modifiedAt)
             when {
                 old == null -> file.toEntity()
+                old.isReusedKey(file, contentChanged) -> file.toEntity()
                 old.status == BackupStatus.PHONE_GONE ->
                     if (contentChanged) file.toEntity() else old.withFile(file).copy(status = BackupStatus.DONE, lastError = null)
                 old.status == BackupStatus.BOTH_GONE ->
@@ -446,6 +449,14 @@ private const val MAX_DATE_PATHS = 400
 private fun BackupFileEntity.withFile(file: ScannedFile) = copy(
     uri = file.uri, name = file.name, relativePath = file.relativePath, size = file.size, modifiedAt = file.modifiedAt, capturedAt = file.capturedAt,
 )
+
+/**
+ * A MediaStore ID that a reset handed to another photo: the same key, other content, and another name or folder. Such a
+ * file is new, also when its row was EXCLUDED, NAS_GONE or BOTH_GONE.
+ */
+private fun BackupFileEntity.isReusedKey(file: ScannedFile, contentChanged: Boolean) =
+    (status == BackupStatus.EXCLUDED || status == BackupStatus.NAS_GONE || status == BackupStatus.BOTH_GONE) &&
+        contentChanged && (name != file.name || relativePath != file.relativePath)
 
 private fun ScannedFile.toEntity() = BackupFileEntity(
     key = key, source = source, uri = uri, name = name, relativePath = relativePath,
