@@ -3,7 +3,9 @@
 
 package io.github.dewitweb.nasbackup.app.status
 
+import androidx.work.Constraints
 import androidx.work.Data
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
@@ -52,8 +54,19 @@ class StatusViewModelTest {
 
     private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult })
 
-    private fun work(state: WorkInfo.State, tags: Set<String> = setOf(BackupScheduler.TAG), progress: Data = Data.EMPTY) =
-        WorkInfo(UUID.randomUUID(), state, tags, progress = progress)
+    private fun constraints(network: NetworkType = NetworkType.CONNECTED, charging: Boolean = false, batteryNotLow: Boolean = true) =
+        Constraints.Builder()
+            .setRequiredNetworkType(network)
+            .setRequiresCharging(charging)
+            .setRequiresBatteryNotLow(batteryNotLow)
+            .build()
+
+    private fun work(
+        state: WorkInfo.State,
+        tags: Set<String> = setOf(BackupScheduler.TAG),
+        progress: Data = Data.EMPTY,
+        constraints: Constraints = BackupScheduler.constraints(complete),
+    ) = WorkInfo(UUID.randomUUID(), state, tags, Data.EMPTY, progress, 0, 0, constraints)
 
     @Test
     fun `shows counts per status and failed files`() = runTest {
@@ -187,5 +200,63 @@ class StatusViewModelTest {
         assertNull(vm.state.value.onNasAtVerification)
         assertEquals(VerifyResult.Checked(checked = 7, missing = 1), vm.state.value.verifyResult)
         assertFalse(vm.state.value.verifying)
+    }
+
+    @Test
+    fun `waiting reasons are shown only while a backup waits`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(batteryLow = true, batteryPercent = 1, charging = true, unmeteredNetwork = true, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW)))
+        assertEquals(listOf(WaitingReason.BatteryLow(1)), vm.state.value.waitingReasons)
+
+        works.value = listOf(work(WorkInfo.State.RUNNING, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW)))
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+    }
+
+    @Test
+    fun `waiting reasons follow the queued work and not the current settings`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = false, chargingOnly = false)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.UNMETERED)))
+
+        assertEquals(listOf(WaitingReason.NoWifi), vm.state.value.waitingReasons)
+    }
+
+    @Test
+    fun `Wi-Fi reason is not shown when the queued work accepts any network`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = true)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED)))
+
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+    }
+
+    @Test
+    fun `charging reason follows the queued work when the settings do not require charging`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = false, chargingOnly = false)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED, charging = true)))
+
+        assertEquals(listOf(WaitingReason.NotCharging), vm.state.value.waitingReasons)
+    }
+
+    @Test
+    fun `no charging reason when the queued work does not require charging, even if the settings do`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = true, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(chargingOnly = true)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED)))
+
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
     }
 }

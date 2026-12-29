@@ -21,6 +21,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
+import io.github.dewitweb.nasbackup.app.status.WaitingReason
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -154,5 +155,41 @@ class StatusScreenTest {
     fun verify_nas_is_disabled_while_checking() {
         show(StatusUiState(configured = true, verifying = true))
         compose.onNodeWithTag("verifyNas").assertIsNotEnabled()
+    }
+
+    @Test
+    fun waiting_shows_the_low_battery_with_its_percentage_above_backup_now() {
+        show(
+            StatusUiState(configured = true, waiting = true, waitingReasons = listOf(WaitingReason.BatteryLow(1))),
+        )
+        compose.onNodeWithTag("waitingBattery").assertTextEquals(
+            "Batterij te laag (1%). De back-up start vanzelf als de telefoon verder is opgeladen.",
+        )
+        compose.onNodeWithTag("waitingNeutral").assertDoesNotExist()
+        compose.onNodeWithTag("waitingWifi").assertDoesNotExist()
+    }
+
+    @Test
+    fun waiting_shows_only_the_missing_conditions() {
+        show(
+            StatusUiState(
+                configured = true,
+                waiting = true,
+                waitingReasons = listOf(WaitingReason.NoWifi, WaitingReason.NotCharging),
+            ),
+        )
+        compose.onNodeWithTag("waitingWifi").assertTextEquals("Wacht op wifi zonder datalimiet. De back-up start vanzelf als die er is.")
+        compose.onNodeWithTag("waitingCharging").assertTextEquals(
+            "Wacht op opladen. De back-up start vanzelf als de telefoon oplaadt.",
+        )
+        compose.onNodeWithTag("waitingBattery").assertDoesNotExist()
+        compose.onNodeWithTag("waitingNeutral").assertDoesNotExist()
+    }
+
+    @Test
+    fun waiting_without_a_missing_condition_shows_the_neutral_text() {
+        show(StatusUiState(configured = true, waiting = true))
+        compose.onNodeWithTag("waiting").assertIsDisplayed()
+        compose.onNodeWithTag("waitingNeutral").assertTextEquals("De back-up staat klaar en start vanzelf.")
     }
 }

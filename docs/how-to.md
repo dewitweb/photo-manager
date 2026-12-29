@@ -51,6 +51,7 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. Open the **Status** tab.
 2. Tap **Back up now** to start immediately (if conditions allow).
 3. Or wait for automatic backup (default: only over wifi; charging is not required unless **Only while charging** is on).
+4. Automatic and started backups also wait while the battery is low; Android decides when the battery is low. While a backup you started waits, the Status tab shows the reason, such as a low battery, missing Wi-Fi or missing charging.
 
 ### Monitor progress
 - **Status** tab shows how many files are pending, in progress, done, or failed.

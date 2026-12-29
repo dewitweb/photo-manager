@@ -199,7 +199,12 @@
     <string name="status_failed">Mislukt</string>
     <string name="status_excluded">Niet meer back-uppen</string>
     <string name="status_running">Bezig: %1$d van %2$d</string>
-    <string name="status_waiting">Wacht op wifi of opladen…</string>
+    <string name="status_waiting_battery">Batterij te laag (%1$d%%). De back-up start vanzelf als de telefoon verder is opgeladen.</string>
+    <string name="status_waiting_battery_unknown">Batterij te laag. De back-up start vanzelf als de telefoon verder is opgeladen.</string>
+    <string name="status_waiting_wifi">Wacht op wifi zonder datalimiet. De back-up start vanzelf als die er is.</string>
+    <string name="status_waiting_network">Wacht op een netwerkverbinding.</string>
+    <string name="status_waiting_charging">Wacht op opladen. De back-up start vanzelf als de telefoon oplaadt.</string>
+    <string name="status_waiting_neutral">De back-up staat klaar en start vanzelf.</string>
     <string name="status_backup_now">Nu back-uppen</string>
     <string name="status_retry_failed">Mislukte opnieuw proberen</string>
     <string name="status_verify_nas">NAS controleren</string>

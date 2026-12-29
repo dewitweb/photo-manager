@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -37,6 +38,8 @@ data class StatusUiState(
     val running: Pair<Int, Int>? = null,
     /** A backup is queued and waiting for its conditions (e.g. Wi-Fi or charging). */
     val waiting: Boolean = false,
+    /** Conditions known to be missing while [waiting]; empty when none is known to be missing. */
+    val waitingReasons: List<WaitingReason> = emptyList(),
     val failedFiles: List<BackupFileEntity> = emptyList(),
     val verifying: Boolean = false,
     /** Result of the last "check NAS", until the next check. */
@@ -54,6 +57,7 @@ class StatusViewModel(
     private val retryFailed: suspend () -> Unit,
     private val verifyNas: suspend (NasSettings) -> VerifyResult,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
+    conditions: Flow<DeviceConditions> = flowOf(DeviceConditions()),
 ) : ViewModel() {
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
@@ -78,6 +82,11 @@ class StatusViewModel(
         }
     }
 
+    /** The queued on-demand backup, if any; its constraints decide which conditions it waits for. */
+    private val queuedNow: Flow<WorkInfo?> = workInfos.map { works ->
+        works.firstOrNull { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags }
+    }
+
     private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
         val s = snapshot?.settings
         val byStatus = c.associate { it.status to it.count }
@@ -97,8 +106,9 @@ class StatusViewModel(
         )
     }
 
-    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings) { state, count, settings ->
-        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second)
+    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings, conditions, queuedNow) { state, count, settings, device, queued ->
+        val reasons = if (state.waiting && queued != null) missingConditions(queued.constraints, device) else emptyList()
+        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
 
     fun backupNow() {

@@ -109,7 +109,7 @@ fun StatusScreen(
             }
         }
         if (state.waiting) {
-            item { Text(stringResource(R.string.status_waiting), Modifier.testTag("waiting")) }
+            item { WaitingText(state.waitingReasons) }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,6 +161,27 @@ internal fun verifyText(result: VerifyResult): String = when (result) {
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)
+}
+
+@Composable
+private fun WaitingText(reasons: List<WaitingReason>) {
+    Column(Modifier.testTag("waiting"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (reasons.isEmpty()) {
+            Text(stringResource(R.string.status_waiting_neutral), Modifier.testTag("waitingNeutral"))
+        }
+        reasons.forEach { reason ->
+            when (reason) {
+                is WaitingReason.BatteryLow -> Text(
+                    reason.percent?.let { stringResource(R.string.status_waiting_battery, it) }
+                        ?: stringResource(R.string.status_waiting_battery_unknown),
+                    Modifier.testTag("waitingBattery"),
+                )
+                WaitingReason.NoNetwork -> Text(stringResource(R.string.status_waiting_network), Modifier.testTag("waitingNetwork"))
+                WaitingReason.NoWifi -> Text(stringResource(R.string.status_waiting_wifi), Modifier.testTag("waitingWifi"))
+                WaitingReason.NotCharging -> Text(stringResource(R.string.status_waiting_charging), Modifier.testTag("waitingCharging"))
+            }
+        }
+    }
 }
 
 @Composable

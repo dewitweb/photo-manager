@@ -10,6 +10,7 @@
 - Zet foto's en video's per jaar en maand, optioneel per bron-app.
 - Werkt standaard alleen op wifi. Laden kun je er ook als voorwaarde bij zetten.
 - Controleert of de back-ups nog op de NAS staan.
+- Toont op de Status-tab waarom een gevraagde back-up wacht, zoals een lage batterij, ontbrekende wifi of ontbrekend opladen.
 
 ### Galerij
 - Toont foto's en video's van de telefoon in een tijdlijn, met de back-upstatus per item.

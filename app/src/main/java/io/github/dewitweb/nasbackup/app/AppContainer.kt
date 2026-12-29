@@ -35,6 +35,7 @@ import io.github.dewitweb.nasbackup.app.status.DiffRefresh
 import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
 import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
 import io.github.dewitweb.nasbackup.app.status.DifferencesCache
+import io.github.dewitweb.nasbackup.app.status.DeviceConditionsMonitor
 import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
 import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
@@ -1578,6 +1579,7 @@ class AppContainer(private val context: Context) {
             retryFailed = dao::retryFailed,
             verifyNas = nasVerifier()::verify,
             inventory = inventory,
+            conditions = DeviceConditionsMonitor(context).observe(),
         )
     }
 

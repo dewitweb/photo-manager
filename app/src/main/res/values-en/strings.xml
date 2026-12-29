@@ -199,7 +199,12 @@
     <string name="status_failed">Failed</string>
     <string name="status_excluded">Not backing up anymore</string>
     <string name="status_running">In progress: %1$d of %2$d</string>
-    <string name="status_waiting">Waiting for wifi or charging...</string>
+    <string name="status_waiting_battery">Battery too low (%1$d%%). The backup starts by itself when the phone is charged further.</string>
+    <string name="status_waiting_battery_unknown">Battery too low. The backup starts by itself when the phone is charged further.</string>
+    <string name="status_waiting_wifi">Waiting for unmetered Wi-Fi. The backup starts by itself when it is available.</string>
+    <string name="status_waiting_network">Waiting for a network connection.</string>
+    <string name="status_waiting_charging">Waiting for charging. The backup starts by itself when the phone starts charging.</string>
+    <string name="status_waiting_neutral">The backup is ready and starts by itself.</string>
     <string name="status_backup_now">Back up now</string>
     <string name="status_retry_failed">Retry failed files</string>
     <string name="status_verify_nas">Verify NAS</string>

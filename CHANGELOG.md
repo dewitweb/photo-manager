@@ -10,6 +10,7 @@
 - Stores photos and videos by year and month, optionally in a folder per source app.
 - Runs on Wi-Fi only by default. You can also require charging.
 - Checks that backed-up files are still on the NAS.
+- Shows on the Status tab why a requested backup waits, such as a low battery, missing Wi-Fi or missing charging.
 
 ### Gallery
 - Shows phone photos and videos in a timeline, with the backup status of each item.
