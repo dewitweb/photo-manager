@@ -414,15 +414,9 @@ private val timeFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIU
 
 private fun Instant.local(): String = timeFormat.withLocale(Locale.getDefault()).format(atZone(ZoneId.systemDefault()))
 
-/** Settings section under the database backup switch: last result and the manual actions. */
+/** App data page under the database switch: warnings, last result and the restore. */
 @Composable
-fun DbBackupSection(
-    state: DbBackupUiState,
-    onBackupNow: () -> Unit,
-    onRestore: () -> Unit,
-    onCompareAnyStorage: () -> Unit,
-    onRestoreConfig: () -> Unit = {},
-) {
+fun DbDatabaseStatus(state: DbBackupUiState, onRestore: () -> Unit, onCompareAnyStorage: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val status = state.status
         if (state.undecided) {
@@ -450,6 +444,16 @@ fun DbBackupSection(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        OutlinedButton(onClick = onRestore, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbRestore")) {
+            Text(stringResource(R.string.db_restore))
+        }
+    }
+}
+
+/** App data page under the settings switch: last result and the restore. */
+@Composable
+fun DbConfigStatus(state: DbBackupUiState, onRestoreConfig: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val configStatus = state.configStatus
         Text(
             configStatus.lastSuccessAt?.let { stringResource(R.string.config_backup_last_success, Instant.ofEpochMilli(it).local()) }
@@ -463,6 +467,16 @@ fun DbBackupSection(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        OutlinedButton(onClick = onRestoreConfig, enabled = state.configured && !state.busy, modifier = Modifier.testTag("configRestore")) {
+            Text(stringResource(R.string.config_restore))
+        }
+    }
+}
+
+/** App data page: the one button that saves what is switched on, with its busy indicator. */
+@Composable
+fun DbBackupNow(state: DbBackupUiState, onBackupNow: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.snapshotsEnabled) {
             Text(stringResource(R.string.db_backup_disabled), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("dbBackupDisabled"))
         }
@@ -470,13 +484,7 @@ fun DbBackupSection(
             OutlinedButton(onClick = onBackupNow, enabled = state.configured && state.snapshotsEnabled && !state.busy, modifier = Modifier.testTag("dbBackupNow")) {
                 Text(stringResource(R.string.db_backup_now))
             }
-            OutlinedButton(onClick = onRestore, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbRestore")) {
-                Text(stringResource(R.string.db_restore))
-            }
             if (state.busy) CircularProgressIndicator(Modifier.heightIn(max = 24.dp))
-        }
-        OutlinedButton(onClick = onRestoreConfig, enabled = state.configured && !state.busy, modifier = Modifier.testTag("configRestore")) {
-            Text(stringResource(R.string.config_restore))
         }
     }
 }

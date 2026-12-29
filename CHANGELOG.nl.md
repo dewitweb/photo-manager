@@ -7,6 +7,7 @@
 
 ### Instellingen
 - Als je extra mappen kiest maar de map op de NAS leeg laat, markeert Instellingen nu dat veld en zegt wat je moet invullen.
+- Back-upvoorwaarden en App-gegevens (database- en instellingen-back-up) hebben elk een eigen pagina in Instellingen; de schakelaar voor video's staat op de pagina Back-up.
 
 ### Back-up
 - Als je de NAS of een NAS-map wijzigt tijdens een back-up, stopt die back-up en begint hij opnieuw voor het nieuwe doel. Een back-up naar de oude map loopt niet meer door.

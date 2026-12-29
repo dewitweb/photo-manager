@@ -32,12 +32,12 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 1. In Settings, tap **Backup** to open backup settings.
 2. Enter **Folder for photos and videos** on the NAS (where photos and videos will be stored; example: `/photo/Phone`). Files go into subfolders `year/month`.
 3. Toggle **Folder per app** (default: on) to organize photos by source app (Camera, WhatsApp, Screenshots).
-4. Enter **Folder for selected folders** on the NAS (where custom folders will be stored; example: `/homes/yourname/Phone`).
-5. Set backup conditions: 
+4. Toggle **Include videos** (default: on): also back up videos from the phone's photo library.
+5. Enter **Folder for selected folders** on the NAS (where custom folders will be stored; example: `/homes/yourname/Phone`).
+6. Tap **Save** to store the changes. If a backup runs and you changed the NAS or a NAS folder, that backup stops and starts again for the new target.
+7. Set when a backup runs in Settings > **Backup conditions**, and tap **Save** there:
    - **Only over wifi** (default: on): only back up when connected to wifi
    - **Only while charging** (default: off): only back up while the phone is charging
-   - **Include videos** (default: on): also back up videos from the phone's photo library
-6. Tap **Save** to store the changes. If a backup runs and you changed the NAS or a NAS folder, that backup stops and starts again for the new target.
 
 **If you change a NAS folder later:** the next backup copies the files that are still on the phone and part of your backup to the new folder. Until its copy succeeded, a file counts as **In an earlier NAS folder** in the Status tab, not as safe. If a copy fails, a notification tells how many files it concerns and the next backup tries again. If the new folder already has a different file with the same name, the app keeps both: the copy gets a name like `report (1).pdf`. The files in the old folder stay there: the app never removes them after a folder change. There is one exception: if the new photo folder contains the old one, those files are in the folder that is set now, so the next backup may move those photos and videos to the layout of the new folder and remove the emptied old subfolders. Files that are no longer on the phone are not copied; their only copy stays in the old folder, so do not delete that folder before you checked it.
 
@@ -221,17 +221,17 @@ A question mark means the app cannot prove whether the phone has the file, for e
 ## Database backup
 
 ### Enable or disable
-1. Open **Settings** > **Backup**.
+1. Open **Settings** > **App data**.
 2. Toggle **Save app database to NAS daily** on or off.
 3. When on, the app saves its database (what is on the NAS, locked status, exclusions) to `photomanager backup` folder on the NAS daily (maximum once per day, only after a successful backup).
 
 ### Back up now
-1. Tap **Back up database now** to save immediately.
+1. Tap **Save to the NAS now** to save immediately what is switched on in **App data**.
 2. The app shows the label **Last database backup:** with the timestamp of the last successful database backup.
 
 ### Restore database
 1. When first connecting to a NAS with existing database backups, the app offers to restore one.
-2. In Settings > **Backup**, tap **Restore database...** to choose a snapshot.
+2. In Settings > **App data**, tap **Restore database...** to choose a snapshot.
 3. Select a date and tap **Restore database...**, then confirm. If a backup runs, the app says so and the restore starts by itself when that backup is done. Tap **Cancel** to stop waiting; nothing is restored then. If the NAS settings changed after the list was made, nothing is restored and you choose again.
 4. The app merges the data by SHA-256 hash: nothing is overwritten; exclusions and locked status from the backup are restored.
 5. If files have the same name and size as excluded files from the backup (but no SHA match), the app shows an **Excluded files?** dialog. Choose:
@@ -242,13 +242,13 @@ A question mark means the app cannot prove whether the phone has the file, for e
 ## Settings backup
 
 ### Enable or disable
-1. Open **Settings** > **Backup**.
+1. Open **Settings** > **App data**.
 2. Toggle **Save the settings to NAS daily** (on by default). Turning it off makes no new copies and deletes no old ones.
 3. The settings contain the connection details (NAS addresses, ports and username) and NAS folders, but never the password.
-4. With the database backup on, the settings are saved together with each database backup. With it off, the settings are saved alone, at most once per day. **Back up database now** then saves the settings only. With both off, the button is disabled; the photo backup goes on.
+4. With the database backup on, the settings are saved together with each database backup. With it off, the settings are saved alone, at most once per day. **Save to the NAS now** then saves the settings only. With both off, the button is disabled; the photo backup goes on.
 
 ### Restore settings
-1. In Settings > **Backup**, tap **Restore settings**.
+1. In Settings > **App data**, tap **Restore settings**.
 2. Choose a version and tap **Review**. You see each change first.
 3. Check the parts to restore. Connection and NAS folders start unchecked; check them only when you want them.
 4. Tap **Restore selected**. If a backup runs, the app waits for it (at most one minute) and otherwise restores nothing.

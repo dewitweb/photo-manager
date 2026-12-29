@@ -17,7 +17,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Resumed uploads**: if the connection breaks, uploading a large file resumes from where it stopped.
 - **Verified copies**: every file is checked (size and SHA-256 hash) to confirm it arrived correctly.
 - **Conflict handling**: if a photo with the same name exists, the app keeps both: `photo.jpg` and `photo (1).jpg`.
-- **Conditions**: configure backup to run only on wifi (default: yes) and only while charging (default: no). Both conditions are independent; charging is NOT required unless you explicitly enable **Only while charging**.
+- **Conditions**: in Settings > **Backup conditions**, configure backup to run only on wifi (default: yes) and only while charging (default: no). Both conditions are independent; charging is NOT required unless you explicitly enable **Only while charging**.
 - **Changed target**: if you change the NAS, account or a NAS folder during a backup, that backup stops and starts again for the new target. Other settings do not stop a running backup.
 - **Changed NAS folder**: the next backup copies files that are still on the phone and part of your backup to the new folder. A file keeps the record of its old copy until the new one succeeded. A different file with the same name in the new folder is kept next to the copy. The old files stay on the NAS; the app never removes them after a folder change. Exception: if the new photo folder contains the old one, those files are in the folder that is set now, and the next backup may move those photos and videos to the layout of the new folder and remove the emptied old subfolders.
 
@@ -71,7 +71,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **What is in it**: NAS addresses, ports, username, NAS folders, language, backup, gallery and delete choices, folder names and the daily update check. Never the password, the confirmed host key, phone folder access, the risk consent or app state.
 - **Older versions**: database versions made before this feature have no settings; the list says so.
 - **Explicit restore**: choose a version, see what changes and choose which parts to restore. Connection and NAS folder changes start unchecked. A different NAS address, port or username removes the password and the confirmed host key. Nothing connects, backs up or counts as a database restore by itself. Restored phone folders wait until you choose a folder on this phone; the app gives back its access to the replaced phone folders. If the settings were saved meanwhile, nothing is restored. Restored Wi-Fi and charging rules apply to the planned backup at once (its time stays the same), and each backup checks them before it connects. The setting **Save the settings to NAS daily** is restored too when the version contains it.
-- **Both off**: with the database and the settings backup off, **Back up database now** is disabled and nothing is saved; the photo backup goes on.
+- **Both off**: with the database and the settings backup off, **Save to the NAS now** is disabled and nothing is saved; the photo backup goes on.
 
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.

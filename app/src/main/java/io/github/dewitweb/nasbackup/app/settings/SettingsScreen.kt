@@ -14,7 +14,9 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +64,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 
-enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY, UPDATES, PRIVACY }
+enum class SettingsPage { MAIN, CONNECTION, BACKUP, CONDITIONS, APP_DATA, GALLERY, UPDATES, PRIVACY }
 
 private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
 
@@ -89,8 +91,12 @@ fun SettingsScreen(
     /** The app language, shown on the main menu; a choice takes effect at once (no save needed). */
     language: AppLanguage = AppLanguage.NL,
     onLanguageChange: (AppLanguage) -> Unit = {},
-    /** Status and actions of the database backup, shown on the backup page under its switch. */
-    dbBackup: @Composable () -> Unit = {},
+    /** App data page: database backup status and restore, under its switch. */
+    appDataDatabase: @Composable () -> Unit = {},
+    /** App data page: settings backup status and restore, under its switch. */
+    appDataSettings: @Composable () -> Unit = {},
+    /** App data page: the one button that saves what is switched on. */
+    appDataBackupNow: @Composable () -> Unit = {},
     /** App updates page; takes effect at once (no save needed). Its summary is shown on the main menu. */
     updates: @Composable () -> Unit = {},
     updatesSummary: String = "",
@@ -120,7 +126,9 @@ fun SettingsScreen(
         }
         when (page) {
             SettingsPage.CONNECTION -> ConnectionFields(state, onEdit)
-            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, dbBackup, onMapFolder, onDropPendingFolder)
+            SettingsPage.BACKUP -> BackupFields(state, onEdit, onAddFolder, onRemoveFolder, onMapFolder, onDropPendingFolder)
+            SettingsPage.CONDITIONS -> ConditionsFields(state, onEdit)
+            SettingsPage.APP_DATA -> AppDataFields(state, onEdit, appDataDatabase, appDataSettings, appDataBackupNow)
             SettingsPage.GALLERY -> GalleryFields(state, localOnly, onEdit)
             SettingsPage.UPDATES -> updates()
             SettingsPage.PRIVACY -> {
@@ -143,6 +151,13 @@ fun SettingsScreen(
         }
 
         state.shownProblems().filter { it.page() == page && it !in FIELD_PROBLEMS }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+        if (page != SettingsPage.CONNECTION && form.invalidAddresses.isNotEmpty()) {
+            Text(
+                stringResource(R.string.settings_invalid_addresses, form.invalidAddresses.joinToString()),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("invalidAddresses"),
+            )
+        }
         if (state.conflict) {
             Text(stringResource(R.string.settings_conflict), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settingsConflict"))
             OutlinedButton(onClick = onReload, modifier = Modifier.testTag("reloadSettings")) { Text(stringResource(R.string.settings_reload)) }
@@ -185,6 +200,8 @@ private fun SettingsUiState.shownProblems() =
 private fun SettingsPage.title() = when (this) {
     SettingsPage.CONNECTION -> R.string.settings_connection
     SettingsPage.BACKUP -> R.string.settings_backup
+    SettingsPage.CONDITIONS -> R.string.settings_conditions
+    SettingsPage.APP_DATA -> R.string.settings_app_data
     SettingsPage.GALLERY -> R.string.settings_sync
     SettingsPage.UPDATES -> R.string.settings_updates
     SettingsPage.PRIVACY -> R.string.settings_privacy
@@ -208,13 +225,26 @@ private fun MainMenu(
         MenuEntry(
             SettingsPage.CONNECTION, Icons.Default.Lan,
             summary = form.addresses.lines().firstOrNull { it.isNotBlank() }?.let { "${it.trim()} · ${form.username}" } ?: notSet,
-            hasProblem = SettingsPage.CONNECTION in problemPages, onOpen = onOpen,
+            hasProblem = SettingsPage.CONNECTION in problemPages || form.invalidAddresses.isNotEmpty(), onOpen = onOpen,
         )
         MenuEntry(
             SettingsPage.BACKUP, if (localOnly) Icons.Default.Folder else Icons.Default.CloudUpload,
             summary = form.photoBaseDir.ifBlank { notSet } +
                 if (form.photoFolderPerApp && form.photoBaseDir.isNotBlank()) " · " + stringResource(R.string.settings_summary_per_app) else "",
             hasProblem = SettingsPage.BACKUP in problemPages || form.pendingFolders.isNotEmpty(), onOpen = onOpen,
+        )
+        MenuEntry(
+            SettingsPage.CONDITIONS, Icons.Default.Schedule,
+            summary = if (state.loaded) conditionsSummary(form) else "", hasProblem = false, onOpen = onOpen,
+        )
+        MenuEntry(
+            SettingsPage.APP_DATA, Icons.Default.Storage,
+            summary = when {
+                !state.loaded -> ""
+                form.toSettings().targetState != BackupTargetState.READY -> notSet
+                else -> appDataSummary(form)
+            },
+            hasProblem = false, onOpen = onOpen,
         )
         MenuEntry(
             SettingsPage.GALLERY, Icons.Default.PhotoLibrary,
@@ -310,7 +340,6 @@ private fun BackupFields(
     onEdit: ((SettingsForm) -> SettingsForm) -> Unit,
     onAddFolder: () -> Unit,
     onRemoveFolder: (BackupFolder) -> Unit,
-    dbBackup: @Composable () -> Unit,
     onMapFolder: (String) -> Unit,
     onDropPendingFolder: (String) -> Unit,
 ) {
@@ -333,6 +362,9 @@ private fun BackupFields(
     )
     Toggle(stringResource(R.string.settings_photo_folder_per_app), form.photoFolderPerApp) { v ->
         onEdit { it.copy(photoFolderPerApp = v) }
+    }
+    Toggle(stringResource(R.string.settings_include_videos), form.includeVideos, Modifier.testTag("includeVideos")) { v ->
+        onEdit { it.copy(includeVideos = v) }
     }
     OutlinedTextField(
         value = form.folderBaseDir,
@@ -366,20 +398,57 @@ private fun BackupFields(
         }
     }
     OutlinedButton(onClick = onAddFolder, enabled = state.loaded) { Text(stringResource(R.string.settings_add_folder)) }
+}
 
-    Section(stringResource(R.string.settings_when))
-    Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly) { v -> onEdit { it.copy(wifiOnly = v) } }
-    Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly) { v -> onEdit { it.copy(chargingOnly = v) } }
-    Toggle(stringResource(R.string.settings_include_videos), form.includeVideos) { v -> onEdit { it.copy(includeVideos = v) } }
+@Composable
+private fun ConditionsFields(state: SettingsUiState, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
+    val form = state.form
+    Toggle(stringResource(R.string.settings_wifi_only), form.wifiOnly, Modifier.testTag("wifiOnly")) { v -> onEdit { it.copy(wifiOnly = v) } }
+    Toggle(stringResource(R.string.settings_charging_only), form.chargingOnly, Modifier.testTag("chargingOnly")) { v ->
+        onEdit { it.copy(chargingOnly = v) }
+    }
+    Text(stringResource(R.string.settings_conditions_battery), style = MaterialTheme.typography.bodySmall)
+}
 
+@Composable
+private fun AppDataFields(
+    state: SettingsUiState,
+    onEdit: ((SettingsForm) -> SettingsForm) -> Unit,
+    database: @Composable () -> Unit,
+    settings: @Composable () -> Unit,
+    backupNow: @Composable () -> Unit,
+) {
+    val form = state.form
     Section(stringResource(R.string.settings_db_backup))
-    Toggle(stringResource(R.string.settings_db_backup_enabled), form.dbBackupEnabled) { v -> onEdit { it.copy(dbBackupEnabled = v) } }
+    Toggle(stringResource(R.string.settings_db_backup_enabled), form.dbBackupEnabled, Modifier.testTag("dbBackupEnabled")) { v ->
+        onEdit { it.copy(dbBackupEnabled = v) }
+    }
+    database()
+
+    Section(stringResource(R.string.settings_app_data_settings))
     Toggle(stringResource(R.string.settings_config_backup_enabled), form.configBackupEnabled, Modifier.testTag("configBackupEnabled")) { v ->
         onEdit { it.copy(configBackupEnabled = v) }
     }
     Text(stringResource(R.string.settings_config_backup_notice), style = MaterialTheme.typography.bodySmall)
-    dbBackup()
+    settings()
+
+    backupNow()
 }
+
+@Composable
+private fun conditionsSummary(form: SettingsForm): String =
+    stringResource(if (form.wifiOnly) R.string.settings_summary_wifi_only else R.string.settings_summary_any_network) + " · " +
+        stringResource(if (form.chargingOnly) R.string.settings_summary_only_charging else R.string.settings_summary_also_not_charging)
+
+@Composable
+private fun appDataSummary(form: SettingsForm): String = stringResource(
+    when {
+        form.dbBackupEnabled && form.configBackupEnabled -> R.string.settings_summary_db_and_settings
+        form.dbBackupEnabled -> R.string.settings_summary_db_only
+        form.configBackupEnabled -> R.string.settings_summary_settings_only
+        else -> R.string.settings_summary_off
+    },
+)
 
 @Composable
 private fun GalleryFields(state: SettingsUiState, localOnly: Boolean, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {

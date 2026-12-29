@@ -7,6 +7,7 @@
 
 ### Settings
 - If you add extra folders but leave the NAS folder empty, Settings now marks that field and says what to fill in.
+- Backup conditions and App data (database and settings backup) have their own pages in Settings; the videos switch is on the Backup page.
 
 ### Backup
 - If you change the NAS or a NAS folder during a backup, that backup stops and starts again for the new target. A backup to the old folder no longer goes on.

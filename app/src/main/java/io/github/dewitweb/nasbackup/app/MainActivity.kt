@@ -94,7 +94,9 @@ import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupMessage
-import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupNow
+import io.github.dewitweb.nasbackup.app.dbbackup.DbConfigStatus
+import io.github.dewitweb.nasbackup.app.dbbackup.DbDatabaseStatus
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -554,15 +556,11 @@ class MainActivity : ComponentActivity() {
                         localOnly = localOnly,
                         language = (application as NasBackupApp).appLanguage,
                         onLanguageChange = ::changeLanguage,
-                        dbBackup = {
-                            DbBackupSection(
-                                dbState,
-                                onBackupNow = dbVm::backupNow,
-                                onRestore = dbVm::chooseBackup,
-                                onCompareAnyStorage = dbVm::compareAnyStorage,
-                                onRestoreConfig = dbVm::chooseConfig,
-                            )
+                        appDataDatabase = {
+                            DbDatabaseStatus(dbState, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
                         },
+                        appDataSettings = { DbConfigStatus(dbState, onRestoreConfig = dbVm::chooseConfig) },
+                        appDataBackupNow = { DbBackupNow(dbState, onBackupNow = dbVm::backupNow) },
                         onMapFolder = { name -> mappingFolder = name; folderPicker.launch(null) },
                         onDropPendingFolder = settingsVm::dropPendingFolder,
                         onReload = settingsVm::reload,

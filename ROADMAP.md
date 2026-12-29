@@ -41,7 +41,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
 - [x] "NAS controleren": bestanden die van de NAS verwijderd zijn vinden (opnieuw back-uppen na keuze van de gebruiker)
 - [x] Bestanden die een andere app van de telefoon of de NAS verwijdert: direct één melding met OK; terugzetten of opnieuw back-uppen alleen na keuze van de gebruiker. Een onvolledige scan of een onbereikbare NAS telt nooit als verwijderd
-- [x] Database-back-up (standaard aan): na een geslaagde back-up hooguit eens per dag en met "Database nu back-uppen" een gecontroleerde kopie (`VACUUM INTO`, zonder telefoon-URI's, wachtwoorden of sleutels) in `<fotomap>/photomanager backup` op de NAS; oude versies blijven altijd staan. Bij de eerste verbinding met een NAS met back-ups wacht de upload op de keuze terugzetten of niet; terugzetten voegt toe aan de huidige database en koppelt alleen op inhoud (SHA-256), uitsluitingen blijven gelden en terugzetten of opnieuw back-uppen wordt alleen aangeboden
+- [x] Database-back-up (standaard aan): na een geslaagde back-up hooguit eens per dag en met "Nu op de NAS bewaren" een gecontroleerde kopie (`VACUUM INTO`, zonder telefoon-URI's, wachtwoorden of sleutels) in `<fotomap>/photomanager backup` op de NAS; oude versies blijven altijd staan. Bij de eerste verbinding met een NAS met back-ups wacht de upload op de keuze terugzetten of niet; terugzetten voegt toe aan de huidige database en koppelt alleen op inhoud (SHA-256), uitsluitingen blijven gelden en terugzetten of opnieuw back-uppen wordt alleen aangeboden
 - [x] Test op echte telefoon met een Synology NAS (Fairphone 5: eerste back-up, geen dubbele upload, map per app, NAS controleren, wifi-onderbreking)
 
 ## Fase 3 – Galerij
@@ -113,8 +113,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
   - [x] Bij extra mappen zonder NAS-map het veld "Map voor gekozen mappen" noemen in de foutmelding en dat veld als fout markeren
   - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
-  - [ ] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
-  - [ ] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
+  - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
+  - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
 - [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
 - [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)

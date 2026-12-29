@@ -25,8 +25,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.MainActivity
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupNow
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupUiState
+import io.github.dewitweb.nasbackup.app.dbbackup.DbConfigStatus
+import io.github.dewitweb.nasbackup.app.dbbackup.DbDatabaseStatus
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTestResult
+import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.app.settings.SettingsForm
@@ -266,5 +273,165 @@ class SettingsScreenTest {
         compose.onNodeWithTag("blockScreenCapture").assertIsOn().performClick().assertIsOff()
         assertEquals(false, block)
         compose.onNodeWithTag("save").assertDoesNotExist()
+    }
+
+    @Test
+    fun main_menu_opens_the_conditions_and_app_data_pages_and_back_returns_to_the_menu() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.MAIN)
+        compose.onNodeWithTag("menu:CONDITIONS").performScrollTo().performClick()
+        compose.onNodeWithText("Back-upvoorwaarden").assertIsDisplayed()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithTag("menu:APP_DATA").performScrollTo().performClick()
+        compose.onNodeWithText("App-gegevens").assertIsDisplayed()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithTag("menu:CONDITIONS").assertIsDisplayed()
+    }
+
+    @Test
+    fun conditions_switches_edit_the_form_and_save_works_there() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.CONDITIONS)
+        compose.onNodeWithTag("wifiOnly").assertIsOn().performClick().assertIsOff()
+        compose.onNodeWithTag("chargingOnly").assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithTag("save").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(1, saved)
+    }
+
+    @Test
+    fun conditions_summary_follows_the_switches() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.MAIN)
+        compose.onNodeWithText("Alleen wifi · ook zonder opladen").assertIsDisplayed()
+        compose.onNodeWithTag("menu:CONDITIONS").performScrollTo().performClick()
+        compose.onNodeWithTag("wifiOnly").performClick()
+        compose.onNodeWithTag("chargingOnly").performClick()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithText("Elk netwerk · alleen tijdens opladen").assertIsDisplayed()
+    }
+
+    @Test
+    fun app_data_summary_follows_the_switches_and_save_works_there() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.MAIN)
+        compose.onNodeWithText("Database en instellingen op de NAS").assertIsDisplayed()
+        compose.onNodeWithTag("menu:APP_DATA").performScrollTo().performClick()
+        compose.onNodeWithTag("dbBackupEnabled").performScrollTo().performClick()
+        compose.onNodeWithTag("save").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithText("Alleen de instellingen op de NAS").assertIsDisplayed()
+        compose.onNodeWithTag("menu:APP_DATA").performScrollTo().performClick()
+        compose.onNodeWithTag("configBackupEnabled").performScrollTo().performClick()
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithText("Staat uit").assertIsDisplayed()
+    }
+
+    @Test
+    fun app_data_page_shows_both_parts_and_each_button_calls_its_own_callback() {
+        var restoredDatabase = 0
+        var restoredSettings = 0
+        var backedUp = 0
+        val ready = DbBackupUiState(configured = true)
+        compose.setContent {
+            SettingsScreen(
+                state = SettingsUiState(loaded = true, form = complete),
+                onEdit = {}, onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {},
+                onConfirmHostKey = {}, onDismissTestResult = {},
+                initialPage = SettingsPage.APP_DATA,
+                appDataDatabase = { DbDatabaseStatus(ready, onRestore = { restoredDatabase++ }, onCompareAnyStorage = {}) },
+                appDataSettings = { DbConfigStatus(ready, onRestoreConfig = { restoredSettings++ }) },
+                appDataBackupNow = { DbBackupNow(ready, onBackupNow = { backedUp++ }) },
+            )
+        }
+        compose.onNodeWithTag("dbBackupEnabled").assertIsDisplayed()
+        compose.onNodeWithTag("configBackupEnabled").assertIsDisplayed()
+        compose.onNodeWithText("Nog geen database-back-up gemaakt.").assertIsDisplayed()
+        compose.onNodeWithText("Nog geen instellingen bewaard.").assertIsDisplayed()
+        compose.onNodeWithTag("dbRestore").performScrollTo().performClick()
+        compose.onNodeWithTag("configRestore").performScrollTo().performClick()
+        compose.onNodeWithTag("dbBackupNow").performScrollTo().performClick()
+        assertEquals(1, restoredDatabase)
+        assertEquals(1, restoredSettings)
+        assertEquals(1, backedUp)
+    }
+
+    @Test
+    fun with_both_switches_off_the_save_button_is_disabled_and_says_so() {
+        compose.setContent {
+            DbBackupNow(DbBackupUiState(configured = true, snapshotsEnabled = false), onBackupNow = {})
+        }
+        compose.onNodeWithTag("dbBackupDisabled").assertIsDisplayed()
+        compose.onNodeWithTag("dbBackupNow").assertIsNotEnabled()
+    }
+
+    @Test
+    fun backup_page_keeps_the_videos_switch_and_no_longer_shows_conditions_or_app_data() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.BACKUP)
+        compose.onNodeWithTag("includeVideos").performScrollTo().assertIsOn()
+        compose.onNodeWithTag("wifiOnly").assertDoesNotExist()
+        compose.onNodeWithTag("chargingOnly").assertDoesNotExist()
+        compose.onNodeWithTag("dbBackupEnabled").assertDoesNotExist()
+        compose.onNodeWithTag("configBackupEnabled").assertDoesNotExist()
+    }
+
+    @Test
+    fun an_invalid_address_is_explained_on_the_other_pages_with_save() {
+        show(SettingsUiState(loaded = true, form = complete.copy(addresses = "192.168.1.10\nnot valid")), page = SettingsPage.CONDITIONS)
+        compose.onNodeWithTag("wifiOnly").performClick()
+        compose.onNodeWithTag("save").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Ongeldig adres: not valid").assertIsDisplayed()
+    }
+
+    @Test
+    fun the_main_menu_marks_connection_when_an_address_is_invalid() {
+        show(SettingsUiState(loaded = true, form = complete.copy(addresses = "192.168.1.10\nnot valid")), page = SettingsPage.MAIN)
+        compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(1)
+    }
+
+    @Test
+    fun the_summaries_stay_empty_until_the_settings_are_loaded() {
+        show(SettingsUiState(loaded = false, form = SettingsForm(dbBackupEnabled = true, configBackupEnabled = false)), page = SettingsPage.MAIN)
+        compose.onNodeWithTag("menu:APP_DATA").assertIsDisplayed()
+        compose.onNodeWithText("Alleen de database op de NAS").assertDoesNotExist()
+        compose.onNodeWithText("Alleen wifi · ook zonder opladen").assertDoesNotExist()
+    }
+
+    @Test
+    fun app_data_says_not_set_without_a_NAS_even_when_a_switch_is_on() {
+        show(SettingsUiState(loaded = true, form = SettingsForm(dbBackupEnabled = true, configBackupEnabled = false)), page = SettingsPage.MAIN)
+        compose.onNodeWithText("Alleen de database op de NAS").assertDoesNotExist()
+        compose.onAllNodesWithText("Nog niet ingesteld").assertCountEquals(3)
+    }
+
+    @Test
+    fun database_status_shows_the_warnings_and_the_compare_button_calls_its_callback() {
+        var compared = 0
+        val state = DbBackupUiState(
+            configured = true,
+            undecided = true,
+            unmatched = listOf(UnmatchedExclusion(BackupFileEntity("k1", "s", "u", "IMG.jpg", "p", 1L, 0L, 0L), importedKey = "x")),
+            unsettled = 2,
+            status = DbBackupStatus(lastFailureAt = 0L, lastError = "boom"),
+        )
+        compose.setContent { DbDatabaseStatus(state, onRestore = {}, onCompareAnyStorage = { compared++ }) }
+        compose.onNodeWithText("Kies eerst of je een database-back-up van deze NAS wilt terugzetten.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("1 bestand wacht op je keuze", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("2 bestanden uit de teruggezette database", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("boom", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("dbCompareAnyStorage").performClick()
+        assertEquals(1, compared)
+    }
+
+    @Test
+    fun settings_status_shows_its_failure_and_the_restore_button_calls_its_callback() {
+        var restored = 0
+        val state = DbBackupUiState(configured = true, configStatus = DbBackupStatus(lastFailureAt = 0L, lastError = "nope"))
+        compose.setContent { DbConfigStatus(state, onRestoreConfig = { restored++ }) }
+        compose.onNodeWithText("nope", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("configRestore").performClick()
+        assertEquals(1, restored)
+    }
+
+    @Test
+    fun a_conflict_is_shown_with_reload_on_the_app_data_page() {
+        show(SettingsUiState(loaded = true, form = complete, conflict = true), page = SettingsPage.APP_DATA)
+        compose.onNodeWithTag("settingsConflict").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("reloadSettings").assertIsDisplayed()
     }
 }
