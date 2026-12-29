@@ -311,7 +311,7 @@ class DeleteDialogsTest {
         fun text(vararg items: PhoneItemReport) =
             batchFinishedText(ApplicationProvider.getApplicationContext<Context>().resources, BatchNotice.Finished(BatchPlan(plans), BatchReport(items.toList(), emptyList())))
         val changed = PhoneItemReport("media:1", PhoneFate.SKIPPED, BatchNote.CHANGED)
-        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up."
+        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status."
 
         // Trying again at once does not help before the next backup.
         assertEquals("1 is niet verwijderd en staat nog op de telefoon. 1 $unproven", text(changed))

@@ -151,6 +151,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
 import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
 import io.github.dewitweb.nasbackup.app.source.FolderScanner
@@ -604,9 +605,9 @@ class AppContainer(private val context: Context) {
                 var nas: NasEvidence? = null
                 val scope = current.diffScope()
                 if (current.targetState != BackupTargetState.NONE && current.canConnect && scope != null) {
-                    val (result, facts) = nasVerifier().verifyWithFacts(current)
+                    val (result, facts, outside) = nasVerifier().verifyWithFacts(current)
                     if (result is VerifyResult.Checked) {
-                        val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key })
+                        val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key }, outside)
                         nas = checked
                         // The check itself moved rows between DONE and NAS_GONE: the scan still proves their phone side.
                         phone = phone?.let { evidence ->
@@ -1164,10 +1165,12 @@ class AppContainer(private val context: Context) {
                 val scanned = MediaStoreScanner(context.contentResolver).scan(current.includeVideos)
                 val keys = scanned.mapTo(HashSet()) { it.key }
                 val covers = mediaScope(current.includeVideos)
-                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
+                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers) { it.isInNasRoot(current) }
                 scanEpoch++
                 val open = openLocal()
-                onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
+                onSettled(
+                    dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers, { it.isInNasRoot(current) }) { e -> open(e).open().use { Sha256.of(it).hex } },
+                )
                 val rows = dao.bySource(MediaStoreScanner.SOURCE)
                 val presence = updatePresence(keys, current.includeVideos, rows)
                 PhoneScan(

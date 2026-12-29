@@ -11,12 +11,15 @@
 ### Backup
 - If you change the NAS or a NAS folder during a backup, that backup stops and starts again for the new target. A backup to the old folder no longer goes on.
 - After you set another NAS folder, files backed up to the earlier folder no longer count as "Safely on NAS". The Status tab shows them on a separate line, and the Phone tab marks them.
+- The next backup copies the files that are still on the phone and part of your backup to the new NAS folder by itself. The files in the earlier folder stay there. If a file cannot be copied, a notification tells you and the next backup tries again.
 - The NAS check now tells how many files it did not check, because they belong to another NAS folder or their folder is not there. It no longer says that all files are on the NAS in that case.
+- The differences between phone and NAS can be refreshed again when some files are in an earlier NAS folder. Those files are shown as not checked.
 
 ### Delete
 - "Delete only if on NAS" now keeps a photo whose NAS copy is not in the NAS folder that is set now. If you delete from both, that NAS copy is kept.
 
 ### Restore
+- A screenshot or WhatsApp photo from an earlier NAS folder with a folder per app goes back to its own phone folder, not to the camera folder.
 - If a backup is running, restoring a database now shows that it waits. You can cancel the wait.
 - If the NAS settings changed after the database backups were listed, nothing is restored and the app asks you to choose again.
 

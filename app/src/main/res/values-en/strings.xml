@@ -17,6 +17,10 @@
     <string name="attention_not_configured">The backup is not yet fully configured.</string>
     <string name="attention_media_unreadable">The photos and videos could not be read. Nothing was backed up; the app will try again later.</string>
     <string name="attention_folder_unreadable">No longer have access to folder(s): %1$s. Select them again in settings.</string>
+    <plurals name="attention_not_copied">
+        <item quantity="one">1 file with a copy in an earlier NAS folder could not be put in the NAS folder that is set now. The next backup tries again.</item>
+        <item quantity="other">%1$d files with a copy in an earlier NAS folder could not be put in the NAS folder that is set now. The next backup tries again.</item>
+    </plurals>
 
     <string name="tab_phone">Phone</string>
     <string name="tab_nas">NAS</string>
@@ -50,7 +54,7 @@
     <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
     <string name="delete_changed_waiting">Nothing was deleted. The photo changed, is gone or could not be read while the delete waited. Check the photo and try again.</string>
-    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. Wait for the backup, then try again.</string>
+    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. If the NAS copy is missing, first choose Back up again under Status, View deleted files. Then wait for the backup and try again.</string>
     <string name="delete_nas_deleting">Not deleted. The copy of this photo on the NAS is being deleted now. Check afterwards whether the photo is still on the NAS.</string>
     <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
     <string name="delete_trash_unknown">It is not known whether the photo is in the phone\'s trash. Check Android\'s trash.</string>
@@ -66,7 +70,7 @@
     <string name="delete_nas_unrecorded">Deleted from the NAS, but the app could not record this. Is the request still open under Status, Differences between phone and NAS? Then close it after one hour. After that, tap Verify NAS under Status to update it.</string>
     <string name="delete_trashed_without_backup">The photo is in the phone\'s trash, but the app has no proof of a backup of this version. Restore it from the trash to keep it.</string>
     <string name="delete_not_on_nas_title">Not yet safely on NAS</string>
-    <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
+    <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes. If the NAS copy is missing, first choose Back up again under Status, View deleted files.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Also on the phone</string>
     <string name="delete_phone_copies">This photo is also still on the phone. Every choice below deletes the file on the NAS. Cancel deletes nothing. What do you want to do with the photo on the phone?</string>
@@ -138,8 +142,8 @@
         <item quantity="other">%1$d were not deleted and are still on the phone.</item>
     </plurals>
     <plurals name="delete_batch_done_unproven">
-        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup.</item>
-        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup.</item>
+        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup. If the NAS copy is missing, first choose Back up again under Status.</item>
+        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup. If the NAS copy is missing, first choose Back up again under Status.</item>
     </plurals>
     <plurals name="delete_batch_done_nas_deleting">
         <item quantity="one">The NAS copy of %1$d is being deleted now.</item>
@@ -196,7 +200,7 @@
     <string name="status_go_to_settings">Go to settings</string>
     <string name="status_done">Safely on NAS</string>
     <string name="status_other_folder">In an earlier NAS folder</string>
-    <string name="status_other_folder_explanation">These files are not in the NAS folder that is set now. The app does not count them as safe.</string>
+    <string name="status_other_folder_explanation">These files are not in the NAS folder that is set now. The app does not count them as safe. The next backup also puts the files that are still on the phone and part of your backup in the folder that is set now. The old copies stay.</string>
     <string name="status_on_nas_at_verification">On NAS (last verification)</string>
     <string name="status_count_unknown">Unknown</string>
     <string name="status_pending">Still to be backed up</string>

@@ -5,15 +5,18 @@ package io.github.dewitweb.nasbackup.app.backup
 
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.BackupItem
 import io.github.dewitweb.nasbackup.core.backup.BackupListener
 import io.github.dewitweb.nasbackup.core.backup.BackupRunner
+import io.github.dewitweb.nasbackup.core.backup.ConflictPolicy
 import io.github.dewitweb.nasbackup.core.backup.DateTargetStrategy
 import io.github.dewitweb.nasbackup.core.backup.LocalFile
 import io.github.dewitweb.nasbackup.core.backup.MirrorTargetStrategy
@@ -58,6 +61,8 @@ sealed interface BackupOutcome {
         val relocated: Int = 0,
         /** MediaStore did not answer: no photos/videos were backed up and none were found missing. */
         val mediaUnreadable: Boolean = false,
+        /** The part of [failed] that is still backed up in an earlier NAS folder only and could not be copied to the one set now. */
+        val notCopied: Int = 0,
     ) : BackupOutcome
 
     /** NAS not reachable; [remaining] files are still pending and should be retried later. */
@@ -77,6 +82,8 @@ fun interface BackupProgress {
 
 /**
  * One complete backup run: scan sources → record changes → upload pending files → store results.
+ * Files on the phone whose backup is in an earlier NAS folder are uploaded to the folder set now too. Until that succeeded
+ * their record keeps the earlier copy, also after a failure or a stop, and the files in the earlier folder are never touched.
  * Android specifics (scanning, opening files, connecting) are injected so the whole flow is testable on the JVM.
  * Call from a background dispatcher: uploads and database updates during the run are blocking.
  */
@@ -119,7 +126,7 @@ class BackupCoordinator(
         try {
             mediaScanLock.withLock {
                 val scanned = scanMedia(settings.includeVideos)
-                record(MediaStoreScanner.SOURCE, scanned, mediaScope(settings.includeVideos))
+                record(settings, MediaStoreScanner.SOURCE, scanned, mediaScope(settings.includeVideos))
                 scanned.mapTo(seen) { it.key }
             }
         } catch (_: SecurityException) {
@@ -131,7 +138,7 @@ class BackupCoordinator(
         for (folder in settings.folders) {
             try {
                 val scanned = scanFolder(folder)
-                record(folder.source, scanned) { true }
+                record(settings, folder.source, scanned) { true }
                 scanned.mapTo(seen) { it.key }
             } catch (_: SecurityException) {
                 unreadable += folder
@@ -146,10 +153,19 @@ class BackupCoordinator(
             settings.folders.forEach { put(it.source, MirrorTargetStrategy(settings.folderBaseDir, it.name)) }
         }
         val pending = dao.pending().filter { it.key in seen && it.source in strategies && !held(it) }
-        val items = pending.map { entity ->
+        fun item(entity: BackupFileEntity): BackupItem {
             val file = openFile(entity)
-            BackupItem(file, strategies.getValue(entity.source).plan(file))
+            return BackupItem(file, strategies.getValue(entity.source).plan(file))
         }
+        val waiting = pending.mapTo(HashSet()) { it.key }
+        val copies = strategies.keys.flatMap { dao.done(it) }
+            .filter { it.key in seen && it.key !in waiting && !it.isInNasRoot(settings) && !held(it) }
+            .sortedByDescending { it.capturedAt }
+        // The earlier NAS path per key, as it was when this run started.
+        val earlier = copies.associate { it.key to it.remotePath!! }
+        // A copy never replaces a file: what is at its new path may be another file or edited on the NAS, without a record.
+        val items = pending.map(::item) +
+            copies.map(::item).map { it.copy(plan = it.plan.copy(conflictPolicy = ConflictPolicy.KEEP_BOTH)) }
 
         var done = 0
         val listener = object : BackupListener {
@@ -164,25 +180,33 @@ class BackupCoordinator(
                 if (result is UploadResult.Uploaded) result.managedModifiedAt?.let {
                     recordUpload(settings, result.remotePath, result.sha256, item.file.size, it)
                 }
-                dao.markDone(item.file.id, result.sha256, result.remotePath, clock())
+                val from = earlier[item.file.id]
+                if (from == null) dao.markDone(item.file.id, result.sha256, result.remotePath, clock())
+                else dao.markCopied(item.file.id, from, result.sha256, result.remotePath, clock())
                 progress.update(done, items.size, null, 0, 0)
             }
 
             override fun onItemFailed(item: BackupItem, error: Exception, willRetry: Boolean) {
                 if (!willRetry) {
                     done++
-                    dao.markFailed(item.file.id, error.message ?: error.javaClass.simpleName)
+                    // A failed copy is reported in the outcome: its record still has the earlier copy.
+                    if (item.file.id !in earlier) dao.markFailed(item.file.id, error.message ?: error.javaClass.simpleName)
                 }
             }
         }
 
-        val runner = BackupRunner({ guardedConnect(settings) }, UploadEngine(index), retry)
+        val runner = BackupRunner({ guardedConnect(settings) }, UploadEngine(CurrentFolderIndex(index, settings)), retry)
         val report = nasLock.withLock { runner.run(items, listener) }
 
         return when (val stop = report.stopReason) {
             null -> BackupOutcome.Finished(
                 report.uploaded.size, report.alreadyPresent.size, report.failed.size, unreadable,
                 relocated = relocateMedia(settings, mediaStrategy), mediaUnreadable = mediaUnreadable,
+                // Only what the next run tries again: not a file that meanwhile changed on the phone or is gone from it.
+                notCopied = report.failed.count { (item, _) ->
+                    val from = earlier[item.file.id]
+                    from != null && dao.get(item.file.id)?.let { it.status == BackupStatus.DONE && it.remotePath == from } == true
+                },
             )
             is StopReason.Unreachable -> BackupOutcome.Unreachable(report.notProcessed.size, report.uploaded.size)
             is StopReason.NeedsUser -> when (val e = stop.error) {
@@ -194,10 +218,20 @@ class BackupCoordinator(
         }
     }
 
-    private suspend fun record(source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean) {
-        dao.applyScan(source, scanned, covers)
-        val settled = dao.settleMoves(source, scanned.mapTo(HashSet()) { it.key }, covers) { e -> openFile(e).open().use { Sha256.of(it).hex } }
+    private suspend fun record(settings: NasSettings, source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean) {
+        val inNasRoot = { e: BackupFileEntity -> e.isInNasRoot(settings) }
+        dao.applyScan(source, scanned, covers, inNasRoot)
+        val settled = dao.settleMoves(source, scanned.mapTo(HashSet()) { it.key }, covers, inNasRoot) { e -> openFile(e).open().use { Sha256.of(it).hex } }
         if (settled != Settled()) onSettled(settled)
+    }
+
+    /** Known content counts as present only in the photo folder set now, never in an earlier one. */
+    private class CurrentFolderIndex(private val index: UploadIndex, private val settings: NasSettings) : UploadIndex by index {
+        override fun findPath(sha256: String): String? = index.findPath(sha256)?.takeIf(::isCurrent)
+
+        override fun candidates(sha256: String): List<String> = index.candidates(sha256).filter(::isCurrent)
+
+        private fun isCurrent(path: String) = settings.isInNasRoot(MediaStoreScanner.SOURCE, path)
     }
 
     private fun mediaStrategy(settings: NasSettings): TargetStrategy {

@@ -39,6 +39,8 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
    - **Include videos** (default: on): also back up videos from the phone's photo library
 6. Tap **Save** to store the changes. If a backup runs and you changed the NAS or a NAS folder, that backup stops and starts again for the new target.
 
+**If you change a NAS folder later:** the next backup copies the files that are still on the phone and part of your backup to the new folder. Until its copy succeeded, a file counts as **In an earlier NAS folder** in the Status tab, not as safe. If a copy fails, a notification tells how many files it concerns and the next backup tries again. If the new folder already has a different file with the same name, the app keeps both: the copy gets a name like `report (1).pdf`. The files in the old folder stay there: the app never removes them after a folder change. There is one exception: if the new photo folder contains the old one, those files are in the folder that is set now, so the next backup may move those photos and videos to the layout of the new folder and remove the emptied old subfolders. Files that are no longer on the phone are not copied; their only copy stays in the old folder, so do not delete that folder before you checked it.
+
 ### Add custom folders
 First fill in **Folder for selected folders** on the NAS (see [Choose backup target](#choose-backup-target)). Without it, Settings asks you to enter that folder.
 
@@ -68,9 +70,10 @@ First fill in **Folder for selected folders** on the NAS (see [Choose backup tar
 1. Tap **Verify NAS** to check that backed up files are still there.
    **On NAS (last verification)** counts tracked backup records found in reachable configured base folders, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
    If files belong to another NAS folder than the one that is set now, or their folder is not there, the result tells how many files were not checked.
-   **In an earlier NAS folder** is shown when files were backed up to a NAS folder that is not set now. They do not count as **Safely on NAS**. The app does not change or delete them on the NAS.
+   **In an earlier NAS folder** is shown when files were backed up to a NAS folder that is not set now. They do not count as **Safely on NAS**. The next backup copies the ones that are still on the phone and part of your backup to the folder that is set now. The old files stay on the NAS.
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
+   - **Removed from the phone; the copy is in an earlier NAS folder and was not checked**: the app did not look for this copy. For photos and videos, tap **Restore** to try to get them back.
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
    - **Deleted from both phone and NAS**: reported for awareness (the app cannot restore them; a deleted NAS file can still be in the [NAS recycle bin](#use-the-nas-recycle-bin)).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).

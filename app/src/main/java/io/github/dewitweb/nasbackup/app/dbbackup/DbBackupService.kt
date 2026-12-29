@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -400,7 +401,7 @@ class DbBackupService(
         // Its durable transaction blocks the calling thread.
         val result = withContext(io) { importer.merge(rows, settings.photoBaseDir, present) }
         decide(settings)
-        return result to reconciler.reconcile(settings.includeVideos)
+        return result to reconciler.reconcile(settings.includeVideos) { it.isInNasRoot(settings) }
     }
 
     private suspend fun readMigrated(importer: DbImporter, file: File): ImportedRows {
@@ -419,7 +420,7 @@ class DbBackupService(
     }
 
     /** Compares imported rows with this phone again; only call with [runLock] held. */
-    suspend fun reconcileLocked(settings: NasSettings): ReconcileResult = reconciler.reconcile(settings.includeVideos)
+    suspend fun reconcileLocked(settings: NasSettings): ReconcileResult = reconciler.reconcile(settings.includeVideos) { it.isInNasRoot(settings) }
 
     suspend fun reconcile(settings: NasSettings): ReconcileResult = runLock.withLock { reconcileLocked(settings) }
 
@@ -435,7 +436,7 @@ class DbBackupService(
 
     /** The user's choice to compare also files from storage not shown now; see [ImportReconciler.reconcile]. */
     suspend fun compareAnyStorage(settings: NasSettings): ReconcileResult =
-        runLock.withLock { reconciler.reconcile(settings.includeVideos, anyStorage = true) }
+        runLock.withLock { reconciler.reconcile(settings.includeVideos, anyStorage = true) { it.isInNasRoot(settings) } }
 
     fun unmatchedFlow(): Flow<List<UnmatchedExclusion>> = database.imports().unmatchedFlow()
 

@@ -64,6 +64,8 @@ class BackupWorkerTest {
         )
         assertTrue(folderText!!.contains("WhatsApp"))
         assertNotNull(BackupWorker.attentionText(context, BackupOutcome.Finished(0, 0, 0, mediaUnreadable = true)))
+        val notCopied = BackupWorker.attentionText(context, BackupOutcome.Finished(1, 0, 3, notCopied = 2))
+        assertTrue("$notCopied", notCopied!!.startsWith("2 bestanden met een kopie in een eerdere NAS-map"))
     }
 
     private fun worker(factory: WorkerFactory? = null): BackupWorker {

@@ -317,4 +317,18 @@ class DifferencesIndexTest {
     private companion object {
         const val SCOPE = "nas"
     }
+
+    @Test
+    fun `regression - a row with its copy in an earlier NAS folder stays unknown and does not make the check incomplete`() {
+        val checked = nas(rows)
+        val outside = checked.copy(facts = checked.facts - "a", outside = mapOf("a" to "/p/a.jpg"))
+        assertTrue(DifferencesIndex.completeNasCheck(rows, outside))
+        val saved = requireNotNull(DifferencesIndex.comparison(rows, emptyList(), phone(rows), outside, SCOPE))
+        assertEquals(DiffSide.UNKNOWN to DiffReason.NOT_VERIFIED, saved.rows.getValue("a").let { it.side to it.reason })
+        assertEquals(DiffSide.NAS_ONLY, saved.rows.getValue("c").side)
+
+        // Copied to the folder set now meanwhile: that copy was not checked.
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows.map { if (it.key == "a") it.copy(remotePath = "/q/a.jpg") else it }, outside))
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows, outside.copy(facts = outside.facts - "c")))
+    }
 }

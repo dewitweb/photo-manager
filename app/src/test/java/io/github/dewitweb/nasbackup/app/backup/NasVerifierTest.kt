@@ -14,6 +14,8 @@ import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
+import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
@@ -214,7 +216,7 @@ class NasVerifierTest {
     }
 
     private suspend fun scan(size: Long, modifiedAt: Long) =
-        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "u", "a.jpg", "a", size, modifiedAt, 1)))
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "u", "a.jpg", "a", size, modifiedAt, 1))) { true }
 
     @Test
     fun `regression - an older version on the NAS is no backup of a photo edited while its NAS copy was missing`() = runTest {
@@ -287,5 +289,23 @@ class NasVerifierTest {
         connect = { throw AuthenticationFailedException("wrong password") }
         assertEquals(VerifyResult.NeedsUser, verifier(StandardTestDispatcher(testScheduler)).verify(settings))
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - only rows outside a NAS folder that answered are told as outside, a missing folder leaves the check incomplete`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        backedUp("media:1", "/photo/a.jpg")
+        backedUp("media:2", "/old/b.jpg")
+        backedUp("folder:1", "/old/c.pdf", BackupStatus.PHONE_GONE)
+        suspend fun check(settings: NasSettings): Pair<Map<String, String>, Boolean> {
+            val (_, facts, outside) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings)
+            val evidence = NasEvidence("nas", 1, facts.associateBy { it.key }, outside)
+            return outside to DifferencesIndex.completeNasCheck(db.files().checkable(), evidence)
+        }
+
+        assertEquals(mapOf("media:2" to "/old/b.jpg", "folder:1" to "/old/c.pdf") to true, check(settings.copy(folderBaseDir = "")))
+        assertEquals(mapOf("media:2" to "/old/b.jpg") to false, check(settings.copy(folderBaseDir = "/notthere")))
+        // Every row is outside, but the folder set now is not there.
+        assertEquals(mapOf("folder:1" to "/old/c.pdf") to false, check(settings.copy(photoBaseDir = "/notthere", folderBaseDir = "")))
     }
 }

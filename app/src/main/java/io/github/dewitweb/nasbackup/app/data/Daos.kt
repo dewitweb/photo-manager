@@ -77,6 +77,29 @@ interface BackupFileDao {
         disproveOthers(remotePath, sha256)
     }
 
+    @Query(
+        "UPDATE backup_files SET sha256 = :sha256, remote_path = :to, last_error = NULL, attempts = 0, backed_up_at = :at " +
+            "WHERE `key` = :key AND status = 'DONE' AND remote_path = :from",
+    )
+    fun setCopied(key: String, from: String, sha256: String, to: String, at: Long): Int
+
+    /** The NAS file [to] is locked too when [from] is; the lock on [from] stays, its file is still there. */
+    @Query("INSERT OR IGNORE INTO locks (scope, id) SELECT scope, :to FROM locks WHERE scope = 'NAS' AND id = :from")
+    fun copyNasLock(from: String, to: String)
+
+    /**
+     * Like [markDone] for a file that was already backed up to [from], in an earlier NAS folder, and is now at [to] too.
+     * A row that is no longer DONE at [from] is left alone. Blocking, like [markDone].
+     */
+    @Transaction
+    fun markCopied(key: String, from: String, sha256: String, to: String, at: Long) {
+        if (setCopied(key, from, sha256, to, at) > 0) {
+            resolvePhoneGone(sha256, key)
+            copyNasLock(from, to)
+        }
+        disproveOthers(to, sha256)
+    }
+
     /**
      * The NAS file [remotePath] is known to hold the content [sha256] now, so it is no backup of other content recorded
      * there. Those rows become NAS_GONE or BOTH_GONE and lose their hash and NAS path: a NAS check compares names, and
@@ -163,12 +186,24 @@ interface BackupFileDao {
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")
     suspend fun countNewPhoneGone(): Int
 
-    /** Content that is still on the phone and backed up under another row of the same source is not missing. */
     @Query(
-        "DELETE FROM backup_files WHERE status = 'PHONE_GONE' AND sha256 IN " +
-            "(SELECT other.sha256 FROM backup_files AS other WHERE other.status = 'DONE' AND other.source = backup_files.source)",
+        "SELECT * FROM backup_files WHERE status IN ('DONE', 'PHONE_GONE') AND sha256 IN " +
+            "(SELECT sha256 FROM backup_files WHERE status = 'PHONE_GONE')",
     )
-    suspend fun resolveStillOnPhone()
+    suspend fun sameContentAsPhoneGone(): List<BackupFileEntity>
+
+    /**
+     * Content that is still on the phone and backed up under another row of the same source is not missing. [inNasRoot]
+     * tells whether the NAS copy of a row is in the NAS folder set up now: a row whose copy is there is never forgotten for
+     * a backup in an earlier folder only. Call in the transaction of the change that made it necessary.
+     */
+    suspend fun resolveStillOnPhone(inNasRoot: (BackupFileEntity) -> Boolean) {
+        val (gone, done) = sameContentAsPhoneGone().partition { it.status == BackupStatus.PHONE_GONE }
+        if (gone.isEmpty() || done.isEmpty()) return
+        val onPhone = done.groupBy({ it.source to it.sha256 }, inNasRoot)
+        gone.filter { row -> onPhone[row.source to row.sha256]?.let { true in it || !inNasRoot(row) } == true }
+            .map { it.key }.chunked(MAX_SQL_ARGS).forEach { delete(it) }
+    }
 
     /**
      * The app moved phone files [keys] to the trash itself. A backed-up file keeps its NAS path and hash as restore
@@ -177,12 +212,12 @@ interface BackupFileDao {
      * has is forgotten too ([resolveStillOnPhone]).
      */
     @Transaction
-    suspend fun forgetTrashed(keys: List<String>) {
+    suspend fun forgetTrashed(keys: List<String>, inNasRoot: (BackupFileEntity) -> Boolean) {
         keys.chunked(MAX_SQL_ARGS).forEach { chunk ->
             keepTrashed(chunk)
             deleteUnlessPhoneGone(chunk)
         }
-        resolveStillOnPhone()
+        resolveStillOnPhone(inNasRoot)
     }
 
     @Query(
@@ -271,10 +306,16 @@ interface BackupFileDao {
      * has is forgotten: nothing is lost and a restore would find it on the phone already.
      * A missing backed-up file is held (left as it is) while the scan found a new file of the same size: it may be the same
      * file under a new MediaStore ID or volume. [settleMoves] compares their content.
+     * [inNasRoot]: see [resolveStillOnPhone].
      * Returns the number of files that need a backup after the scan.
      */
     @Transaction
-    suspend fun applyScan(source: String, scanned: List<ScannedFile>, covers: (BackupFileEntity) -> Boolean = { true }): Int {
+    suspend fun applyScan(
+        source: String,
+        scanned: List<ScannedFile>,
+        covers: (BackupFileEntity) -> Boolean = { true },
+        inNasRoot: (BackupFileEntity) -> Boolean,
+    ): Int {
         val known = bySource(source).associateBy { it.key }
         val changed = scanned.mapNotNull { file ->
             val old = known[file.key]
@@ -308,7 +349,7 @@ interface BackupFileDao {
             row.sha256 == null && (row.status == BackupStatus.PENDING || row.status == BackupStatus.FAILED) ||
                 row.status == BackupStatus.EXCLUDED && covers(row)
         }.map { it.key }.chunked(MAX_SQL_ARGS).forEach { delete(it) }
-        resolveStillOnPhone()
+        resolveStillOnPhone(inNasRoot)
         return countNotDone(source)
     }
 
@@ -354,7 +395,11 @@ interface BackupFileDao {
      * Returns the moved keys (old to new).
      */
     @Transaction
-    suspend fun settle(moves: List<Move>, gone: List<BackupFileEntity>): List<Pair<String, String>> {
+    suspend fun settle(
+        moves: List<Move>,
+        gone: List<BackupFileEntity>,
+        inNasRoot: (BackupFileEntity) -> Boolean,
+    ): List<Pair<String, String>> {
         val moved = moves.mapNotNull { (old, found) ->
             if (get(old.key) != old || get(found.key) != found) return@mapNotNull null
             upsert(listOf(found.takeOver(old)))
@@ -366,7 +411,7 @@ interface BackupFileDao {
             val status = row.goneStatus
             if (status != null && get(row.key) == row) upsert(listOf(row.copy(status = status, attempts = 0, lastError = null)))
         }
-        resolveStillOnPhone()
+        resolveStillOnPhone(inNasRoot)
         return moved
     }
 
@@ -389,12 +434,14 @@ data class Settled(val moved: List<Pair<String, String>> = emptyList(), val unre
  * cannot be read, the missing file stays held. Also settles files already gone whose content was found again.
  * The user's phone locks follow the moved files in the same transaction. Between files it stops when cancelled; then
  * nothing is settled and the next call does it again.
- * Needs no NAS. Call with the scan lock held and [present] the keys the scan found.
+ * Needs no NAS. Call with the scan lock held and [present] the keys the scan found; [inNasRoot]: see
+ * [BackupFileDao.resolveStillOnPhone].
  */
 suspend fun BackupFileDao.settleMoves(
     source: String,
     present: Set<String>,
     covers: (BackupFileEntity) -> Boolean,
+    inNasRoot: (BackupFileEntity) -> Boolean,
     hash: (BackupFileEntity) -> String,
 ): Settled {
     val rows = bySource(source)
@@ -426,7 +473,7 @@ suspend fun BackupFileDao.settleMoves(
             sameSize.all { hashes[it.key] != null } -> gone += old
         }
     }
-    return Settled(settle(moves, gone), hashes.values.count { it == null })
+    return Settled(settle(moves, gone, inNasRoot), hashes.values.count { it == null })
 }
 
 /** A file the scan found that has no backup yet: a missing file of the same content may be this file under a new key. */

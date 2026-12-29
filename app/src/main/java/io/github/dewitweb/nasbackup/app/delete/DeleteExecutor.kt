@@ -214,7 +214,7 @@ class DeleteExecutor(
         if (keys.isNotEmpty() && (nasPath != null || plan.requireBackup)) return executeQueued(plan)
         if (keys.isNotEmpty()) {
             val trashed = mediaScanLock.withLock {
-                trashPhone(plan.phone.map { it.uri }).also { if (it) files.forgetTrashed(keys.toList()) }
+                trashPhone(plan.phone.map { it.uri }).also { if (it) forgetTrashed(keys.toList()) }
             }
             if (!trashed) return DeleteOutcome.Cancelled
         }
@@ -1095,13 +1095,18 @@ class DeleteExecutor(
      * proven by the [NasDeleteQueue] after the delete itself ended.
      */
     internal suspend fun recordTrashed(keys: List<String>) {
-        files.forgetTrashed(keys)
+        forgetTrashed(keys)
         keys.forEach { key ->
             val row = files.get(key) ?: return@forEach
             if (row.status == BackupStatus.PHONE_GONE && row.lastError == null && row.sha256 != null && row.remotePath != null) {
                 files.upsert(listOf(row.copy(attempts = 0, lastError = DELETED_IN_APP)))
             }
         }
+    }
+
+    private suspend fun forgetTrashed(keys: List<String>) {
+        val current = settings()
+        files.forgetTrashed(keys) { it.isInNasRoot(current) }
     }
 
     /** The NAS file is only deleted with phone files that are safe on it right now; the facts may have changed since the swipe. */

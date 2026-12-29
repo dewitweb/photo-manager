@@ -62,12 +62,14 @@ class ImportReconciler(
     /**
      * [anyStorage]: the user's choice to compare also the files that were on storage this phone does not show now (an SD
      * card that is not inserted); they show as missing when not found.
+     * [inNasRoot]: whether the NAS copy of a row is in the NAS folder set up now.
      * Scanning and hashing block, for minutes with many files, so this runs on [io] whatever thread the caller is on.
      */
-    suspend fun reconcile(includeVideos: Boolean, anyStorage: Boolean = false): ReconcileResult =
-        withContext(io) { compare(includeVideos, anyStorage) }
+    suspend fun reconcile(
+        includeVideos: Boolean, anyStorage: Boolean = false, inNasRoot: (BackupFileEntity) -> Boolean,
+    ): ReconcileResult = withContext(io) { compare(includeVideos, anyStorage, inNasRoot) }
 
-    private suspend fun compare(includeVideos: Boolean, anyStorage: Boolean): ReconcileResult {
+    private suspend fun compare(includeVideos: Boolean, anyStorage: Boolean, inNasRoot: (BackupFileEntity) -> Boolean): ReconcileResult {
         if (imports.unsettled().isEmpty() && imports.importedExclusions().isEmpty()) return ReconcileResult()
         val compared = HashSet<String>()
         mediaScanLock.withLock {
@@ -83,8 +85,8 @@ class ImportReconciler(
             // Imported rows have no phone URI: a scan never covers them, so it never forgets or changes them.
             val scope = covers(includeVideos)
             val covers = { e: BackupFileEntity -> !e.key.startsWith(IMPORTED_PREFIX) && scope(e) }
-            dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
-            val settled = dao.settleMoves(MediaStoreScanner.SOURCE, present, covers, hash)
+            dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers, inNasRoot)
+            val settled = dao.settleMoves(MediaStoreScanner.SOURCE, present, covers, inNasRoot, hash)
             if (settled != Settled()) onSettled(settled)
             val unreadable = settled.unreadable + applyExclusions(present, compared)
             if (unreadable == 0) {

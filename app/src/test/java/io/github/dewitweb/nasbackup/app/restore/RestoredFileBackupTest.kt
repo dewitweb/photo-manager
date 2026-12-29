@@ -116,7 +116,7 @@ class RestoredFileBackupTest {
         restore()
         val before = db.files().bySource("media")
 
-        assertEquals(0, db.files().applyScan("media", phone.scanAll()))
+        assertEquals(0, db.files().applyScan("media", phone.scanAll()) { true })
         assertEquals(before, db.files().bySource("media"))
         assertBackedUpOnce()
     }
@@ -149,7 +149,7 @@ class RestoredFileBackupTest {
 
         assertEquals(BackupOutcome.Finished(0, 0, 0), outcome)
         runBlocking {
-            assertEquals(0, db.files().applyScan("media", phone.scanAll()))
+            assertEquals(0, db.files().applyScan("media", phone.scanAll()) { true })
             assertBackedUpOnce()
         }
     }

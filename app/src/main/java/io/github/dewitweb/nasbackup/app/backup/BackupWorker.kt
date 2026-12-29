@@ -174,6 +174,8 @@ class BackupWorker(
                 context.getString(R.string.attention_media_unreadable).takeIf { outcome.mediaUnreadable },
                 outcome.unreadableFolders.takeIf { it.isNotEmpty() }
                     ?.let { folders -> context.getString(R.string.attention_folder_unreadable, folders.joinToString { it.name }) },
+                outcome.notCopied.takeIf { it > 0 }
+                    ?.let { context.resources.getQuantityString(R.plurals.attention_not_copied, it, it) },
             ).joinToString(" ").ifEmpty { null }
             is BackupOutcome.Unreachable -> null
         }

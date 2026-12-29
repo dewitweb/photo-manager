@@ -38,6 +38,13 @@ sealed interface VerifyResult {
 }
 
 /**
+ * [result] with what the check found per row ([facts]). [outside]: the rows (key to NAS path) whose copy is not in the NAS
+ * folder set up for their source now, while that folder answered or none is set up. A row in a folder that did not answer
+ * is in neither.
+ */
+data class NasCheck(val result: VerifyResult, val facts: List<NasFact> = emptyList(), val outside: Map<String, String> = emptyMap())
+
+/**
  * Checks that files recorded with a NAS path are still on the NAS (e.g. after another app deleted them there), listing
  * each NAS folder once. A missing NAS copy is recorded as NAS_GONE (BOTH_GONE when the phone file is gone too) and is
  * only backed up again when the user agrees; a copy that is back clears that state. A missing file without a known content
@@ -55,34 +62,37 @@ class NasVerifier(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val nasLock: Mutex = Mutex(),
 ) {
-    suspend fun verify(settings: NasSettings): VerifyResult = verifyWithFacts(settings).first
+    suspend fun verify(settings: NasSettings): VerifyResult = verifyWithFacts(settings).result
 
     /**
      * Like [verify], with what the check found per row ([NasFact]): only rows whose base folder answered, with the status
      * they have right after this check. No facts when the NAS was not checked.
      */
-    suspend fun verifyWithFacts(settings: NasSettings): Pair<VerifyResult, List<NasFact>> = withContext(io) {
+    suspend fun verifyWithFacts(settings: NasSettings): NasCheck = withContext(io) {
         try {
             nasLock.withLock { check(settings) }
         } catch (_: AuthenticationFailedException) {
-            VerifyResult.NeedsUser to emptyList()
+            NasCheck(VerifyResult.NeedsUser)
         } catch (_: UnknownHostKeyException) {
-            VerifyResult.NeedsUser to emptyList()
+            NasCheck(VerifyResult.NeedsUser)
         } catch (_: HostKeyMismatchException) {
-            VerifyResult.NeedsUser to emptyList()
+            NasCheck(VerifyResult.NeedsUser)
         } catch (_: IOException) {
-            VerifyResult.Unreachable to emptyList()
+            NasCheck(VerifyResult.Unreachable)
         }
     }
 
-    private suspend fun check(settings: NasSettings): Pair<VerifyResult, List<NasFact>> {
+    private suspend fun check(settings: NasSettings): NasCheck {
         val rows = dao.checkable()
         val roots = listOfNotNull(nasRoot(settings.photoBaseDir), nasRoot(settings.folderBaseDir)).distinct()
         var notChecked = 0
+        var outside = emptyMap<String, String>()
         val (present, absent) = connector(settings.sftpConfigs())().use { remote ->
             val reachable = roots.filter { remote.stat(it)?.isDirectory == true }
             val (checked, unchecked) = rows.partition { it.isInNasRoot(settings) && settings.nasRootOf(it.source) in reachable }
             notChecked = unchecked.count { !it.nasCopyMissing }
+            outside = unchecked.filter { row -> !row.isInNasRoot(settings) && settings.nasRootOf(row.source).let { it == null || it in reachable } }
+                .associate { it.key to it.remotePath!! }
             val proven = rows.filterNot { it.nasCopyMissing }.groupBy({ it.remotePath!! }, { it.sha256 })
             val missing = checked.groupBy { RemotePaths.parent(it.remotePath!!) }.flatMap { (dir, files) ->
                 val sizes = if (remote.stat(dir)?.isDirectory == true) {
@@ -116,7 +126,7 @@ class NasVerifier(
             val now = if (to == null) row.status else to.takeIf { dao.transition(row.key, row.status, it, row.remotePath!!) == 1 }
             if (now != null) facts += NasFact(row.key, row.remotePath!!, row.sha256, now, present = true)
         }
-        return VerifyResult.Checked(present.size + absent.size, absent.size, notChecked) to facts
+        return NasCheck(VerifyResult.Checked(present.size + absent.size, absent.size, notChecked), facts, outside)
     }
 
     private val BackupFileEntity.nasCopyMissing: Boolean

@@ -143,7 +143,7 @@ class MediaStoreScannerTest {
                 status = BackupStatus.DONE, sha256 = "sha", remotePath = "/photo/a.jpg",
             )
             db.files().upsert(listOf(old))
-            db.files().applyScan(MediaStoreScanner.SOURCE, MediaStoreScanner(resolver).scan(includeVideos = true))
+            db.files().applyScan(MediaStoreScanner.SOURCE, MediaStoreScanner(resolver).scan(includeVideos = true)) { true }
 
             val gallery = MediaStoreScanner(resolver).scan(includeVideos = true)
             assertEquals(listOf("media:7", "media:8"), gallery.map { it.key })

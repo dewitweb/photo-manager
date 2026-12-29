@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.restore
 
 import io.github.dewitweb.nasbackup.core.backup.DateTargetStrategy
+import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 
 /**
@@ -11,12 +12,16 @@ import io.github.dewitweb.nasbackup.core.media.MediaKind
  * folder on the NAS (`<baseDir>/<category>/yyyy/MM/<name>`):
  * Camera and no category go to `DCIM/Camera`, Screenshots to `Pictures/Screenshots`, other categories to
  * `Pictures/<category>` (images) or `Movies/<category>` (videos).
+ * For a file of an earlier NAS folder the category counts only when it is one of [KNOWN_CATEGORIES]: any other folder name
+ * can just as well be that of the earlier NAS folder itself.
  */
 object PhoneFolders {
     private const val CAMERA = "DCIM/Camera/"
+    private val KNOWN_CATEGORIES = setOf("camera", "screenshots", "whatsapp")
+    private val CATEGORY_AND_MONTH = Regex("""/([^/]+)/\d{4}/\d{2}/[^/]+$""")
 
     fun forNasPath(baseDir: String, nasPath: String, kind: MediaKind): String {
-        val category = DateTargetStrategy.categoryOf(baseDir, nasPath) ?: return CAMERA
+        val category = DateTargetStrategy.categoryOf(baseDir, nasPath) ?: earlierCategory(baseDir, nasPath) ?: return CAMERA
         val root = if (kind == MediaKind.IMAGE) "Pictures" else "Movies"
         return when {
             category.equals("Camera", ignoreCase = true) -> CAMERA
@@ -27,5 +32,10 @@ object PhoneFolders {
             category.equals("Movies", ignoreCase = true) && kind == MediaKind.VIDEO -> "Movies/"
             else -> "$root/$category/"
         }
+    }
+
+    private fun earlierCategory(baseDir: String, nasPath: String): String? {
+        if (nasPath.startsWith(RemotePaths.normalizeBaseDir(baseDir).trimEnd('/') + "/")) return null
+        return CATEGORY_AND_MONTH.find(nasPath)?.groupValues?.get(1)?.takeIf { it.lowercase() in KNOWN_CATEGORIES }
     }
 }

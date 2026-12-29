@@ -82,8 +82,11 @@ data class RowFingerprint(
 /** What one NAS check found for row [key]: [present] at [remotePath]; [status] is the row's status right after that check. */
 data class NasFact(val key: String, val remotePath: String, val sha256: String?, val status: BackupStatus, val present: Boolean)
 
-/** The facts of one successful NAS check in this process, for the NAS set up as [scope]. */
-data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, NasFact>)
+/**
+ * The facts of one successful NAS check in this process, for the NAS set up as [scope]. [outside]: the rows (key to NAS
+ * path) that check says nothing about because their copy is not in the NAS folder set up now; they stay UNKNOWN.
+ */
+data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, NasFact>, val outside: Map<String, String> = emptyMap())
 
 /** One applied phone scan of this process ([generation]) with the rows as they were then. */
 data class PhoneEvidence(val generation: Long, val at: Long, val presence: PhonePresenceIndex, val rows: Map<String, RowFingerprint>)
@@ -123,7 +126,8 @@ object DifferencesIndex {
 
     fun completeNasCheck(rows: List<BackupFileEntity>, nas: NasEvidence): Boolean =
         rows.filter { it.status in CHECKED && it.remotePath != null }.all { row ->
-            nas.facts[row.key]?.let { it.remotePath == row.remotePath && it.sha256 == row.sha256 && it.status == row.status } == true
+            nas.outside[row.key] == row.remotePath ||
+                nas.facts[row.key]?.let { it.remotePath == row.remotePath && it.sha256 == row.sha256 && it.status == row.status } == true
         }
 
     fun comparison(

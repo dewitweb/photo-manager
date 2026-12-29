@@ -307,7 +307,7 @@ class DeleteExecutorTest {
         db.files().upsert(listOf(row(1), row(2).copy(sha256 = "sha2")))
         executor().execute(planFor(DeleteTarget.Phone(target(1))))
 
-        db.files().applyScan("media", emptyList(), covers = { it.key == "media:1" })
+        db.files().applyScan("media", emptyList(), covers = { it.key == "media:1" }) { true }
 
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
         assertTrue(db.files().gone().first().isEmpty())
@@ -319,7 +319,7 @@ class DeleteExecutorTest {
         mode = PhoneDeleteMode.PHONE_ONLY
         db.files().upsert(listOf(row(1)))
         assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), executor().execute(planFor(DeleteTarget.Phone(target(1)))))
-        db.files().applyScan("media", emptyList())
+        db.files().applyScan("media", emptyList()) { true }
 
         suspend fun presence(scanned: Set<String>) = PhonePresenceIndex.of(db.files().bySource("media"), scanned, { true }, { true }).of(path)
         assertEquals(PhonePresence.ABSENT, presence(emptySet()))
@@ -1501,7 +1501,7 @@ class DeleteExecutorTest {
         // The remove went out and got no answer.
         db.openHelper.writableDatabase.execSQL("UPDATE nas_delete_intents SET state = 'NEEDS_REVIEW', note = 'SENT_UNKNOWN', sent_at = 1")
         phone["content://media/1"] = phone.getValue("content://media/1").copy(trashed = false)
-        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1))) { true }
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
         mode = PhoneDeleteMode.PHONE_IF_ON_NAS
 
@@ -1523,7 +1523,7 @@ class DeleteExecutorTest {
         trashed.clear()
         // Taken back from Android's trash and seen by a scan.
         phone["content://media/1"] = phone.getValue("content://media/1").copy(trashed = false)
-        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1))) { true }
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
 
         mode = PhoneDeleteMode.PHONE_IF_ON_NAS
@@ -1979,12 +1979,24 @@ class DeleteExecutorTest {
         afterNasDelete = { nas.failConnects = 1; throw RemoteFsException("connection dropped") }
 
         val outcome = executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) as DeleteOutcome.Failed
-        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1))) { true }
 
         assertFalse(path in nas.files)
         assertEquals(DeleteDecision.NotOnNas, executor().decide(DeleteTarget.Phone(target(1))))
         assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
         assertTrue("${outcome.cause}", outcome.cause is NasDeleteUnknown)
         assertTrue(trashed.isEmpty())
+    }
+
+    @Test
+    fun `regression - trashing a photo backed up in the NAS folder set now keeps its record when a twin is backed up in an earlier one`() = runTest {
+        mode = PhoneDeleteMode.PHONE_ONLY
+        db.files().upsert(listOf(row(1, "/other/a.jpg"), row(2)))
+        changeFolder()
+
+        executor().execute(planFor(DeleteTarget.Phone(target(1))))
+
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")?.status)
+        assertEquals("/other/a.jpg", db.files().get("media:1")?.remotePath)
     }
 }

@@ -17,6 +17,10 @@
     <string name="attention_not_configured">De backup is nog niet volledig ingesteld.</string>
     <string name="attention_media_unreadable">De foto\'s en video\'s konden niet worden gelezen. Er is niets van geback-upt; de app probeert het later opnieuw.</string>
     <string name="attention_folder_unreadable">Geen toegang meer tot map(pen): %1$s. Kies ze opnieuw in de instellingen.</string>
+    <plurals name="attention_not_copied">
+        <item quantity="one">1 bestand met een kopie in een eerdere NAS-map kon niet in de nu ingestelde NAS-map worden gezet. De volgende back-up probeert het opnieuw.</item>
+        <item quantity="other">%1$d bestanden met een kopie in een eerdere NAS-map konden niet in de nu ingestelde NAS-map worden gezet. De volgende back-up probeert het opnieuw.</item>
+    </plurals>
 
     <string name="tab_phone">Telefoon</string>
     <string name="tab_nas">NAS</string>
@@ -50,7 +54,7 @@
     <string name="delete_failed_after_phone">Van telefoon verwijderd. De foto op de NAS is bewaard.</string>
     <string name="delete_cancelled">Verwijderen geannuleerd.</string>
     <string name="delete_changed_waiting">Er is niets verwijderd. De foto is veranderd, is weg of kon niet worden gelezen terwijl het verwijderen wachtte. Bekijk de foto en probeer het opnieuw.</string>
-    <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Wacht op de back-up en probeer het dan opnieuw.</string>
+    <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Verwijderde bestanden bekijken. Wacht daarna op de back-up en probeer het opnieuw.</string>
     <string name="delete_nas_deleting">Niet verwijderd. De kopie van deze foto op de NAS wordt nu verwijderd. Controleer daarna of de foto nog op de NAS staat.</string>
     <string name="delete_nas_delete_open">Niet verwijderd. Een eerdere opdracht om de NAS-kopie van deze foto te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
     <string name="delete_trash_unknown">Het is niet bekend of de foto in de prullenbak van de telefoon staat. Kijk in de prullenbak van Android.</string>
@@ -66,7 +70,7 @@
     <string name="delete_nas_unrecorded">Van de NAS verwijderd, maar de app kon dit niet opslaan. Staat de opdracht nog open bij Status, Verschillen telefoon en NAS? Sluit die dan na een uur. Tik daarna bij Status op NAS controleren om dit bij te werken.</string>
     <string name="delete_trashed_without_backup">De foto staat in de prullenbak van de telefoon, maar de app heeft geen bewijs van een back-up van deze versie. Zet de foto terug uit de prullenbak om hem te bewaren.</string>
     <string name="delete_not_on_nas_title">Nog niet veilig op de NAS</string>
-    <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert.</string>
+    <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Verwijderde bestanden bekijken.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Staat ook op de telefoon</string>
     <string name="delete_phone_copies">Deze foto staat ook nog op de telefoon. Bij elke keuze hieronder wordt het bestand op de NAS verwijderd. Met Annuleren verwijder je niets. Wat wil je met de foto op de telefoon doen?</string>
@@ -138,8 +142,8 @@
         <item quantity="other">%1$d zijn niet verwijderd en staan nog op de telefoon.</item>
     </plurals>
     <plurals name="delete_batch_done_unproven">
-        <item quantity="one">%1$d is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up.</item>
-        <item quantity="other">%1$d zijn na de back-up gewijzigd of staan niet meer veilig op de NAS; wacht op de back-up.</item>
+        <item quantity="one">%1$d is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status.</item>
+        <item quantity="other">%1$d zijn na de back-up gewijzigd of staan niet meer veilig op de NAS; wacht op de back-up. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status.</item>
     </plurals>
     <plurals name="delete_batch_done_nas_deleting">
         <item quantity="one">Van %1$d wordt de NAS-kopie nu verwijderd.</item>
@@ -196,7 +200,7 @@
     <string name="status_go_to_settings">Naar instellingen</string>
     <string name="status_done">Veilig op de NAS</string>
     <string name="status_other_folder">In een eerdere NAS-map</string>
-    <string name="status_other_folder_explanation">Deze bestanden staan niet in de NAS-map die nu is ingesteld. De app telt ze niet als veilig.</string>
+    <string name="status_other_folder_explanation">Deze bestanden staan niet in de NAS-map die nu is ingesteld. De app telt ze niet als veilig. De volgende back-up zet de bestanden die nog op de telefoon staan en in je back-up zitten ook in de ingestelde map. De oude kopieën blijven staan.</string>
     <string name="status_on_nas_at_verification">Op NAS (laatste controle)</string>
     <string name="status_count_unknown">Onbekend</string>
     <string name="status_pending">Nog te back-uppen</string>

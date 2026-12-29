@@ -37,15 +37,15 @@ class BackupDatabaseTest {
 
     @Test
     fun `new files become pending`() = runTest {
-        assertEquals(2, dao.applyScan("media", listOf(scanned(1), scanned(2))))
+        assertEquals(2, dao.applyScan("media", listOf(scanned(1), scanned(2))) { true })
         assertEquals(listOf("media:2", "media:1"), dao.pending().map { it.key })
     }
 
     @Test
     fun `unchanged done files stay done`() = runTest {
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         dao.markDone("media:1", "abc", "/photo/2026/03/IMG_1.jpg", at = 9)
-        assertEquals(0, dao.applyScan("media", listOf(scanned(1))))
+        assertEquals(0, dao.applyScan("media", listOf(scanned(1))) { true })
         val entity = dao.get("media:1")!!
         assertEquals(BackupStatus.DONE, entity.status)
         assertEquals("/photo/2026/03/IMG_1.jpg", entity.remotePath)
@@ -53,9 +53,9 @@ class BackupDatabaseTest {
 
     @Test
     fun `regression - modified file is backed up again`() = runTest {
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         dao.markDone("media:1", "abc", "/p", at = 9)
-        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))))
+        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))) { true })
         val entity = dao.get("media:1")!!
         assertEquals(BackupStatus.PENDING, entity.status)
         assertNull(entity.sha256)
@@ -63,9 +63,9 @@ class BackupDatabaseTest {
 
     @Test
     fun `rename only updates metadata and keeps done state`() = runTest {
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         dao.markDone("media:1", "abc", "/p", at = 9)
-        dao.applyScan("media", listOf(scanned(1, name = "renamed.jpg")))
+        dao.applyScan("media", listOf(scanned(1, name = "renamed.jpg"))) { true }
         val entity = dao.get("media:1")!!
         assertEquals("renamed.jpg", entity.name)
         assertEquals(BackupStatus.DONE, entity.status)
@@ -73,31 +73,31 @@ class BackupDatabaseTest {
 
     @Test
     fun `files deleted locally are forgotten only for the scanned source`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2))) { true }
         dao.upsert(listOf(BackupFileEntity("folder:x:1", "folder:x", "content://docs/1", "a.pdf", "a.pdf", 1, 1, 1)))
-        dao.applyScan("media", listOf(scanned(2)))
+        dao.applyScan("media", listOf(scanned(2))) { true }
         assertNull(dao.get("media:1"))
         assertEquals("a.pdf", dao.get("folder:x:1")!!.name)
     }
 
     @Test
     fun `large scans with many deletions work`() = runTest {
-        dao.applyScan("media", (1..1_200).map { scanned(it) })
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", (1..1_200).map { scanned(it) }) { true }
+        dao.applyScan("media", listOf(scanned(1))) { true }
         assertEquals(listOf("media:1"), dao.bySource("media").map { it.key })
     }
 
     private suspend fun backedUp(vararg ids: Int) {
-        dao.applyScan("media", ids.map { scanned(it) })
+        dao.applyScan("media", ids.map { scanned(it) }) { true }
         ids.forEach { dao.markDone("media:$it", "sha$it", "/p/$it.jpg", at = 9) }
     }
 
     @Test
     fun `a backed-up file removed by another app keeps its evidence, a file without backup is forgotten`() = runTest {
         backedUp(1)
-        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2))) { true }
 
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
 
         val gone = dao.get("media:1")!!
         assertEquals(BackupStatus.PHONE_GONE, gone.status)
@@ -111,10 +111,10 @@ class BackupDatabaseTest {
     @Test
     fun `files outside the scan are never taken for removed`() = runTest {
         backedUp(1, 2)
-        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(9)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(9))) { true }
         dao.markExcluded("media:9")
 
-        dao.applyScan("media", emptyList(), covers = { it.key == "media:2" })
+        dao.applyScan("media", emptyList(), covers = { it.key == "media:2" }) { true }
 
         assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:2")!!.status)
@@ -124,18 +124,18 @@ class BackupDatabaseTest {
     @Test
     fun `waiting files outside the scan are not kept for upload, consented and excluded files keep their state`() = runTest {
         backedUp(2)
-        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3))) { true }
         dao.markExcluded("media:3")
         dao.transition("media:2", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/2.jpg")
         assertEquals(1, dao.rebackup(listOf("media:2")))
 
-        dao.applyScan("media", emptyList(), covers = { false })
+        dao.applyScan("media", emptyList(), covers = { false }) { true }
 
         assertNull(dao.get("media:1"))
         assertEquals(listOf("media:2"), dao.pending().map { it.key })
         assertEquals(BackupStatus.EXCLUDED, dao.get("media:3")!!.status)
 
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
 
         assertEquals(BackupStatus.BOTH_GONE, dao.get("media:2")!!.status)
         assertEquals("sha2", dao.get("media:2")!!.sha256)
@@ -146,12 +146,12 @@ class BackupDatabaseTest {
     @Test
     fun `a backed-up file under a new key is matched by content and not reported missing`() = runTest {
         backedUp(1)
-        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg")))
+        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg"))) { true }
 
         assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
         assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
 
-        val settled = dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        val settled = dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "sha1" }
 
         assertEquals(Settled(listOf("media:1" to "media:100")), settled)
         assertNull(dao.get("media:1"))
@@ -166,9 +166,9 @@ class BackupDatabaseTest {
     @Test
     fun `a new file of the same size and name with other content does not hide a removed file`() = runTest {
         backedUp(1)
-        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg")))
+        dao.applyScan("media", listOf(scanned(100, name = "IMG_1.jpg"))) { true }
 
-        dao.settleMoves("media", setOf("media:100"), { true }) { "other" }
+        dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "other" }
 
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
         assertEquals(listOf("media:100"), dao.pending().map { it.key })
@@ -177,16 +177,16 @@ class BackupDatabaseTest {
     @Test
     fun `a missing file stays held while a new file of its size cannot be read`() = runTest {
         backedUp(1)
-        dao.applyScan("media", listOf(scanned(100)))
+        dao.applyScan("media", listOf(scanned(100))) { true }
 
-        val failed = dao.settleMoves("media", setOf("media:100"), { true }) { throw java.io.IOException("busy") }
+        val failed = dao.settleMoves("media", setOf("media:100"), { true }, { true }) { throw java.io.IOException("busy") }
 
         assertEquals(Settled(unreadable = 1), failed)
         assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
         assertEquals(emptyList<BackupFileEntity>(), dao.gone().first())
 
-        dao.applyScan("media", listOf(scanned(100)))
-        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        dao.applyScan("media", listOf(scanned(100))) { true }
+        dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "sha1" }
         assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
         assertNull(dao.get("media:1"))
     }
@@ -194,11 +194,11 @@ class BackupDatabaseTest {
     @Test
     fun `a file already reported missing is settled when its content is found under a new key`() = runTest {
         backedUp(1)
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
 
-        dao.applyScan("media", listOf(scanned(100)))
-        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        dao.applyScan("media", listOf(scanned(100))) { true }
+        dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "sha1" }
 
         assertNull(dao.get("media:1"))
         assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
@@ -209,18 +209,18 @@ class BackupDatabaseTest {
     fun `regression - a moved file and its lock settle together or not at all`() = runTest {
         backedUp(1)
         db.locks().lock(LockEntity(LockScope.PHONE, "media:1"))
-        dao.applyScan("media", listOf(scanned(100)))
+        dao.applyScan("media", listOf(scanned(100))) { true }
         val before = dao.bySource("media")
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
 
-        val failed = runCatching { dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" } }.exceptionOrNull()
+        val failed = runCatching { dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "sha1" } }.exceptionOrNull()
 
         assertTrue("$failed", failed is SQLException)
         assertEquals(before, dao.bySource("media"))
         assertEquals(listOf("media:1"), db.locks().locked(LockScope.PHONE).first())
 
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
-        dao.settleMoves("media", setOf("media:100"), { true }) { "sha1" }
+        dao.settleMoves("media", setOf("media:100"), { true }, { true }) { "sha1" }
         assertNull(dao.get("media:1"))
         assertEquals(BackupStatus.DONE, dao.get("media:100")!!.status)
         assertEquals(listOf("media:100"), db.locks().locked(LockScope.PHONE).first())
@@ -229,12 +229,12 @@ class BackupDatabaseTest {
     @Test
     fun `settling leaves rows alone that changed after they were read`() = runTest {
         backedUp(1)
-        dao.applyScan("media", listOf(scanned(100)))
+        dao.applyScan("media", listOf(scanned(100))) { true }
         val old = dao.get("media:1")!!
         val found = dao.get("media:100")!!
         dao.markDone("media:100", "sha100", "/p/100.jpg", at = 10)
 
-        assertEquals(emptyList<Pair<String, String>>(), dao.settle(listOf(Move(old, found)), listOf(old.copy(size = 1))))
+        assertEquals(emptyList<Pair<String, String>>(), dao.settle(listOf(Move(old, found)), listOf(old.copy(size = 1))) { true })
 
         assertEquals(old, dao.get("media:1"))
         assertEquals("/p/100.jpg", dao.get("media:100")!!.remotePath)
@@ -243,20 +243,20 @@ class BackupDatabaseTest {
     @Test
     fun `acknowledging keeps the evidence and a new case warns again`() = runTest {
         backedUp(1)
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
         dao.acknowledgeGone(listOf("media:1"))
         assertEquals(GONE_ACKNOWLEDGED, dao.get("media:1")!!.lastError)
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
         assertEquals(0, dao.countNewPhoneGone())
 
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         assertEquals(BackupStatus.DONE, dao.get("media:1")!!.status)
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
         assertNull(dao.get("media:1")!!.lastError)
         assertEquals(1, dao.countNewPhoneGone())
 
         assertEquals(1, dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/p/1.jpg"))
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         assertEquals(BackupStatus.NAS_GONE, dao.get("media:1")!!.status)
     }
 
@@ -264,14 +264,14 @@ class BackupDatabaseTest {
     fun `a file missing on the NAS is only backed up again with consent, also after it changed`() = runTest {
         backedUp(1)
         dao.transition("media:1", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/1.jpg")
-        assertEquals(0, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))))
+        assertEquals(0, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000))) { true })
         assertEquals(BackupStatus.NAS_GONE, dao.get("media:1")!!.status)
 
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
         assertEquals(BackupStatus.BOTH_GONE, dao.get("media:1")!!.status)
         assertEquals(0, dao.rebackup(listOf("media:1")))
 
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         assertEquals(1, dao.rebackup(listOf("media:1")))
         assertEquals(listOf("media:1"), dao.pending().map { it.key })
         assertNull(dao.get("media:1")!!.remotePath)
@@ -280,7 +280,7 @@ class BackupDatabaseTest {
     @Test
     fun `a status change wins over a late upload result and a stale check`() = runTest {
         backedUp(1)
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
         dao.markDone("media:1", "other", "/q", at = 10)
         dao.markFailed("media:1", "late")
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
@@ -294,7 +294,7 @@ class BackupDatabaseTest {
     @Test
     fun `missing phone files are resolved only when their content is back`() = runTest {
         backedUp(1, 2)
-        dao.applyScan("media", emptyList())
+        dao.applyScan("media", emptyList()) { true }
 
         // Restore queued or failed: nothing changes.
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
@@ -304,7 +304,7 @@ class BackupDatabaseTest {
         assertNull(dao.get("media:1"))
         assertEquals(BackupStatus.DONE, dao.get("media:50")!!.status)
 
-        dao.applyScan("media", listOf(scanned(50), scanned(60)))
+        dao.applyScan("media", listOf(scanned(50), scanned(60))) { true }
         dao.markDone("media:60", "sha2", "/p/60.jpg", at = 9)
         assertNull(dao.get("media:2"))
     }
@@ -377,7 +377,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `failures count attempts and can be retried`() = runTest {
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         dao.markFailed("media:1", "timeout")
         dao.markFailed("media:1", "timeout")
         assertEquals(2, dao.get("media:1")!!.attempts)
@@ -391,7 +391,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `status counts per status`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3))) { true }
         dao.markDone("media:1", "a", "/p", 1)
         dao.markFailed("media:2", "x")
         val counts = dao.statusCounts().first().associate { it.status to it.count }
@@ -416,12 +416,12 @@ class BackupDatabaseTest {
 
     @Test
     fun `excluded file is not pending and stays excluded after it changed`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2))) { true }
         dao.markDone("media:1", "abc", "/p", at = 9)
         dao.markExcluded("media:1")
         assertEquals(listOf("media:2"), dao.pending().map { it.key })
 
-        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000), scanned(2))))
+        assertEquals(1, dao.applyScan("media", listOf(scanned(1, size = 200, modified = 2_000), scanned(2))) { true })
         val entity = dao.get("media:1")!!
         assertEquals(BackupStatus.EXCLUDED, entity.status)
         assertEquals(200, entity.size)
@@ -444,7 +444,7 @@ class BackupDatabaseTest {
     @Test
     fun `regression - a reused MediaStore id with another photo is pending for every excluded or gone status`() = runTest {
         val rows = recordedExcludedAndGone()
-        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "IMG_77.jpg", size = 200, modified = 2_000) })
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "IMG_77.jpg", size = 200, modified = 2_000) }) { true }
         rows.forEach { (id, status) ->
             val entity = dao.get("media:$id")!!
             assertEquals("status before: $status", BackupStatus.PENDING, entity.status)
@@ -457,7 +457,7 @@ class BackupDatabaseTest {
     @Test
     fun `regression - a reused MediaStore id in another folder is pending for every excluded or gone status`() = runTest {
         val rows = recordedExcludedAndGone()
-        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000).copy(relativePath = "Camera/IMG_$id.jpg") })
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000).copy(relativePath = "Camera/IMG_$id.jpg") }) { true }
         rows.forEach { (id, status) ->
             val entity = dao.get("media:$id")!!
             assertEquals("status before: $status", BackupStatus.PENDING, entity.status)
@@ -469,7 +469,7 @@ class BackupDatabaseTest {
     @Test
     fun `an edit in place keeps the status of an excluded or NAS gone file`() = runTest {
         val rows = recordedExcludedAndGone().filter { it.second != BackupStatus.BOTH_GONE }
-        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000) })
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, size = 200, modified = 2_000) }) { true }
         rows.forEach { (id, status) ->
             val entity = dao.get("media:$id")!!
             assertEquals("status: $status", status, entity.status)
@@ -480,7 +480,7 @@ class BackupDatabaseTest {
     @Test
     fun `a rename without content change keeps the status of every excluded or gone file`() = runTest {
         val rows = recordedExcludedAndGone()
-        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "renamed_$id.jpg") })
+        dao.applyScan("media", rows.map { (id, _) -> scanned(id, name = "renamed_$id.jpg") }) { true }
         rows.forEach { (id, status) ->
             val entity = dao.get("media:$id")!!
             // A BOTH_GONE file that is on the phone again becomes NAS_GONE; that rule is unchanged.
@@ -494,7 +494,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `by remote path finds all files sharing a nas file`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3))) { true }
         dao.markDone("media:1", "abc", "/p/a.jpg", at = 9)
         dao.markDone("media:2", "abc", "/p/a.jpg", at = 9)
         dao.markDone("media:3", "def", "/p/b.jpg", at = 9)
@@ -535,7 +535,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `capture dates come from the content index, else from the backed-up phone files, for many paths`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2))) { true }
         dao.markDone("media:1", "abc", "/p/a.jpg", at = 9)
         dao.markDone("media:2", "def", "/p/b.jpg", at = 9)
         db.contentIndex().put("abc", "/p/a.jpg", 1, 42)
@@ -547,7 +547,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `known capture date comes from the content first, then from the NAS path`() = runTest {
-        dao.applyScan("media", listOf(scanned(1)))
+        dao.applyScan("media", listOf(scanned(1))) { true }
         dao.markDone("media:1", "old", "/p/a.jpg", at = 9)
         assertEquals(5_001L, db.contentIndex().knownCapturedAt("new", "/p/a.jpg"))
         db.contentIndex().put("other", "/p/a.jpg", 1, 42)
@@ -561,7 +561,7 @@ class BackupDatabaseTest {
 
     @Test
     fun `search match is saved only for a free record with the same file`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3), scanned(4), scanned(5)))
+        dao.applyScan("media", listOf(scanned(1), scanned(2), scanned(3), scanned(4), scanned(5))) { true }
         dao.markExcluded("media:2")
         dao.markDone("media:3", "other", "/p/elsewhere.jpg", at = 9)
         dao.upsert(listOf(dao.get("media:4")!!.copy(status = BackupStatus.NAS_GONE)))
@@ -588,10 +588,41 @@ class BackupDatabaseTest {
 
     @Test
     fun `search match is not saved while an import holds the content`() = runTest {
-        dao.applyScan("media", listOf(scanned(1), scanned(9)))
+        dao.applyScan("media", listOf(scanned(1), scanned(9))) { true }
         dao.upsert(listOf(dao.get("media:9")!!.copy(key = "${IMPORTED_PREFIX}9", status = BackupStatus.EXCLUDED, sha256 = "abc")))
 
         assertEquals(false, dao.saveFound(scanned(1), "abc", "/p/a.jpg"))
         assertEquals(BackupStatus.PENDING, dao.get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - a backup in an earlier NAS folder does not make a missing file with a copy in the folder set now forgotten`() = runTest {
+        val inNasRoot = { e: BackupFileEntity -> e.remotePath?.startsWith("/new/") == true }
+        suspend fun resolved(gone: String, vararg done: String): Boolean {
+            dao.delete(dao.bySource("media").map { it.key })
+            dao.applyScan("media", (1..1 + done.size).map { scanned(it) }) { true }
+            dao.markDone("media:1", "abc", gone, at = 9)
+            dao.upsert(listOf(dao.get("media:1")!!.copy(status = BackupStatus.PHONE_GONE)))
+            done.forEachIndexed { i, path ->
+                dao.upsert(listOf(dao.get("media:${i + 2}")!!.copy(status = BackupStatus.DONE, sha256 = "abc", remotePath = path)))
+            }
+            val before = dao.bySource("media")
+            val kept = listOf<suspend () -> Unit>(
+                { dao.applyScan("media", done.indices.map { scanned(it + 2) }, inNasRoot = inNasRoot) },
+                { dao.forgetTrashed(emptyList(), inNasRoot) },
+                { dao.settle(emptyList(), emptyList(), inNasRoot) },
+            ).map { step ->
+                dao.upsert(before)
+                step()
+                dao.get("media:1") != null
+            }
+            assertEquals(1, kept.distinct().size)
+            return !kept.first()
+        }
+
+        assertEquals(false, resolved("/new/a.jpg", "/old/b.jpg"))
+        assertTrue(resolved("/new/a.jpg", "/old/b.jpg", "/new/c.jpg"))
+        assertTrue(resolved("/old/a.jpg", "/old/b.jpg"))
+        assertTrue(resolved("/old/a.jpg", "/new/b.jpg"))
     }
 }

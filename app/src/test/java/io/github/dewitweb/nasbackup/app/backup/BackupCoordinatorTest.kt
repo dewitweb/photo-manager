@@ -19,6 +19,7 @@ import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.core.backup.RetryPolicy
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
@@ -370,7 +371,7 @@ class BackupCoordinatorTest {
         val video = ScannedFile("media:2", "media", "content://media/2", "VID_2.mp4", "DCIM/Camera/VID_2.mp4", 500, 1, march)
         localData[video.key] = Random(2).nextBytes(500)
         mediaFiles += video
-        db.files().applyScan("media", mediaFiles.toList())
+        db.files().applyScan("media", mediaFiles.toList()) { true }
         covers = { it != "media:3" }
 
         val outcome = coordinator().run(settings.copy(includeVideos = false, folders = emptyList()))
@@ -386,7 +387,7 @@ class BackupCoordinatorTest {
     @Test
     fun `a failed media scan is reported and backs up nothing`() = runTest {
         photo(1)
-        db.files().applyScan("media", mediaFiles.toList())
+        db.files().applyScan("media", mediaFiles.toList()) { true }
         mediaScanFails = true
 
         val outcome = coordinator().run(settings.copy(folders = emptyList()))
@@ -421,8 +422,8 @@ class BackupCoordinatorTest {
 
         val outcome = coordinator().run(settings.copy(photoBaseDir = "/photo/Other"))
 
-        assertEquals(BackupOutcome.Finished(0, 0, 0), outcome)
-        assertEquals(setOf("/photo/Phone/2026/03/IMG_1.jpg"), nas.files.keys)
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertEquals(setOf("/photo/Phone/2026/03/IMG_1.jpg", "/photo/Other/Camera/2026/03/IMG_1.jpg"), nas.files.keys)
     }
 
     @Test
@@ -454,5 +455,200 @@ class BackupCoordinatorTest {
 
         assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(settings))
         assertEquals(first, db.files().get("media:1")!!.remotePath)
+    }
+
+    private val moved = settings.copy(photoBaseDir = "/new/Phone")
+    private val oldPath = "/photo/Phone/Camera/2026/03/IMG_1.jpg"
+    private val newPath = "/new/Phone/Camera/2026/03/IMG_1.jpg"
+
+    /** A connection that runs [onWrite] before each upload of data. */
+    private fun connectWith(onWrite: () -> Unit): () -> RemoteFs = {
+        val remote = nas.connect()
+        object : RemoteFs by remote {
+            override fun openWrite(path: String, offset: Long) = onWrite().let { remote.openWrite(path, offset) }
+        }
+    }
+
+    @Test
+    fun `regression - after another NAS folder the photo is copied there once and the old file and both locks stay`() = runTest {
+        photo(1)
+        coordinator().run(settings)
+        db.locks().lock(LockEntity(LockScope.NAS, oldPath))
+        photo(2)
+        val updates = mutableListOf<Pair<Int, Int>>()
+
+        val outcome = coordinator().run(moved) { done, total, _, _, _ -> updates += done to total }
+
+        assertEquals(BackupOutcome.Finished(uploaded = 2, alreadyPresent = 0, failed = 0), outcome)
+        assertEquals(2 to 2, updates.last())
+        assertArrayEquals(localData["media:1"], nas.files[oldPath])
+        assertArrayEquals(localData["media:1"], nas.files[newPath])
+        val row = db.files().get("media:1")!!
+        assertEquals(BackupStatus.DONE to newPath, row.status to row.remotePath)
+        assertEquals(newPath, db.contentIndex().find(row.sha256!!)!!.remotePath)
+        assertEquals(setOf(oldPath, newPath), db.locks().locked(LockScope.NAS).first().toSet())
+
+        val written = nas.bytesWritten
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(moved))
+        assertEquals(written, nas.bytesWritten)
+    }
+
+    @Test
+    fun `regression - a copy to another NAS folder that fails or stops keeps the record of the old copy and is tried again`() = runTest {
+        photo(1)
+        coordinator().run(settings)
+        val before = db.files().get("media:1")!!
+
+        connect = connectWith { throw RemoteFsException("disk full") }
+        assertEquals(BackupOutcome.Finished(0, 0, failed = 1, notCopied = 1), coordinator().run(moved))
+        assertEquals(before, db.files().get("media:1"))
+
+        nas.failConnects = 10
+        assertEquals(BackupOutcome.Unreachable(remaining = 1, uploaded = 0), coordinator().run(moved))
+        assertEquals(before, db.files().get("media:1"))
+        nas.failConnects = 0
+
+        lateinit var run: Job
+        connect = connectWith { run.cancel() }
+        run = launch(start = CoroutineStart.LAZY) { coordinator().run(moved) }
+        run.join()
+        assertTrue(run.isCancelled)
+        assertEquals(before, db.files().get("media:1"))
+        assertArrayEquals(localData["media:1"], nas.files[oldPath])
+
+        connect = nas::connect
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), coordinator().run(moved))
+        assertEquals(newPath, db.files().get("media:1")!!.remotePath)
+    }
+
+    @Test
+    fun `a photo that left the phone or was not scanned keeps the path in the earlier NAS folder`() = runTest {
+        photo(1)
+        photo(2)
+        coordinator().run(settings)
+        mediaFiles.clear()
+        covers = { it == "media:1" }
+
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(moved))
+
+        val rows = listOf("media:1", "media:2").map { db.files().get(it)!! }
+        assertEquals(listOf(BackupStatus.PHONE_GONE, BackupStatus.DONE), rows.map { it.status })
+        assertEquals(listOf(oldPath, "/photo/Phone/Camera/2026/03/IMG_2.jpg"), rows.map { it.remotePath })
+        assertTrue(nas.files.keys.none { it.startsWith("/new/") })
+    }
+
+    @Test
+    fun `regression - identical photos that shared one old NAS file share the new one, also with a new third one`() = runTest {
+        fun copy(id: Int) = ScannedFile("media:$id", "media", "content://media/$id", "copy$id.jpg", "Download/copy$id.jpg", 1000, 1, march)
+            .also { localData[it.key] = localData.getValue("media:1"); mediaFiles += it }
+        photo(1)
+        copy(2)
+        coordinator().run(settings)
+        val shared = db.files().get("media:1")!!.remotePath!!
+        assertEquals(shared, db.files().get("media:2")!!.remotePath)
+        copy(3)
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 2, failed = 0), coordinator().run(moved))
+
+        val rows = (1..3).map { db.files().get("media:$it")!! }
+        assertEquals(1, rows.map { it.status to it.remotePath }.distinct().size)
+        assertEquals(BackupStatus.DONE, rows.first().status)
+        assertEquals(setOf(shared, rows.first().remotePath), nas.files.keys)
+        assertTrue(rows.first().remotePath!!.startsWith("/new/Phone/"))
+    }
+
+    @Test
+    fun `regression - a photo that changed on the phone while it was copied is not touched by the result`() = runTest {
+        val old = photo(1)
+        coordinator().run(settings)
+        val changed = old.copy(size = 7, modifiedAt = 2)
+        connect = connectWith { kotlinx.coroutines.runBlocking { db.files().applyScan("media", listOf(changed)) { true } } }
+
+        coordinator().run(moved)
+
+        val row = db.files().get("media:1")!!
+        assertEquals(BackupStatus.PENDING, row.status)
+        assertEquals(null, row.remotePath)
+        assertEquals(null, row.sha256)
+        assertTrue(oldPath in nas.files)
+    }
+
+    @Test
+    fun `regression - a file of a chosen folder is stored next to an edited file at its new path, once`() = runTest {
+        doc(1, "Work/report.pdf")
+        coordinator().run(settings)
+        val old = "/backup/Phone/Download/Work/report.pdf"
+        nas.put("/new/Docs/Download/Work/report.pdf", byteArrayOf(1))
+        val changed = settings.copy(folderBaseDir = "/new/Docs")
+
+        val outcome = coordinator().run(changed)
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertArrayEquals(localData["${download.source}:1"], nas.files[old])
+        assertArrayEquals(byteArrayOf(1), nas.files["/new/Docs/Download/Work/report.pdf"])
+        assertArrayEquals(localData["${download.source}:1"], nas.files["/new/Docs/Download/Work/report (1).pdf"])
+        assertEquals("/new/Docs/Download/Work/report (1).pdf", db.files().get("${download.source}:1")!!.remotePath)
+
+        val written = nas.bytesWritten
+        assertEquals(BackupOutcome.Finished(0, 0, 0), coordinator().run(changed))
+        assertEquals(written, nas.bytesWritten)
+        assertEquals(3, nas.files.size)
+    }
+
+    @Test
+    fun `a file of a chosen folder that is already at its new path is not uploaded again`() = runTest {
+        doc(1, "Work/report.pdf")
+        coordinator().run(settings)
+        nas.put("/new/Docs/Download/Work/report.pdf", localData.getValue("${download.source}:1"))
+
+        val outcome = coordinator().run(settings.copy(folderBaseDir = "/new/Docs"))
+
+        assertEquals(BackupOutcome.Finished(uploaded = 0, alreadyPresent = 1, failed = 0), outcome)
+        assertEquals("/new/Docs/Download/Work/report.pdf", db.files().get("${download.source}:1")!!.remotePath)
+        assertEquals(2, nas.files.size)
+    }
+
+    @Test
+    fun `regression - a file deleted from the phone while its copy failed is not reported as tried again`() = runTest {
+        photo(1)
+        photo(2)
+        coordinator().run(settings)
+        connect = connectWith {
+            kotlinx.coroutines.runBlocking { db.files().applyScan("media", mediaFiles.filter { it.key == "media:2" }) { true } }
+            throw RemoteFsException("disk full")
+        }
+
+        assertEquals(BackupOutcome.Finished(0, 0, failed = 2, notCopied = 1), coordinator().run(moved))
+
+        assertEquals(BackupStatus.PHONE_GONE to oldPath, db.files().get("media:1")!!.let { it.status to it.remotePath })
+    }
+
+    @Test
+    fun `regression - a new folder inside the old one never replaces the copy of another file`() = runTest {
+        doc(1, "x.pdf")
+        doc(2, "sub/Download/x.pdf")
+        coordinator().run(settings)
+        val other = "/backup/Phone/Download/sub/Download/x.pdf"
+
+        val outcome = coordinator().run(settings.copy(folderBaseDir = "/backup/Phone/Download/sub"))
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertArrayEquals(localData["${download.source}:2"], nas.files[other])
+        assertArrayEquals(localData["${download.source}:1"], nas.files["/backup/Phone/Download/sub/Download/x (1).pdf"])
+        assertEquals("/backup/Phone/Download/sub/Download/x (1).pdf", db.files().get("${download.source}:1")!!.remotePath)
+        assertEquals(BackupStatus.DONE, db.files().get("${download.source}:2")!!.status)
+    }
+
+    @Test
+    fun `regression - a scan during a backup keeps a missing photo whose copy is in the NAS folder set now`() = runTest {
+        photo(1)
+        coordinator().run(settings)
+        val twin = db.files().get("media:1")!!
+        db.files().upsert(listOf(twin.copy(key = "media:9", uri = "content://media/9", status = BackupStatus.PHONE_GONE, remotePath = "/new/Phone/lost.jpg")))
+        nas.failConnects = 10
+
+        coordinator().run(moved)
+
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:9")?.status)
     }
 }

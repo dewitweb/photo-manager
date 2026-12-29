@@ -19,6 +19,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Conflict handling**: if a photo with the same name exists, the app keeps both: `photo.jpg` and `photo (1).jpg`.
 - **Conditions**: configure backup to run only on wifi (default: yes) and only while charging (default: no). Both conditions are independent; charging is NOT required unless you explicitly enable **Only while charging**.
 - **Changed target**: if you change the NAS, account or a NAS folder during a backup, that backup stops and starts again for the new target. Other settings do not stop a running backup.
+- **Changed NAS folder**: the next backup copies files that are still on the phone and part of your backup to the new folder. A file keeps the record of its old copy until the new one succeeded. A different file with the same name in the new folder is kept next to the copy. The old files stay on the NAS; the app never removes them after a folder change. Exception: if the new photo folder contains the old one, those files are in the folder that is set now, and the next backup may move those photos and videos to the layout of the new folder and remove the emptied old subfolders.
 
 ### Outside-home connections
 - **Multiple NAS addresses**: the app tries the addresses in the order you entered them (for example the home IP first, then an external or VPN address).
@@ -75,13 +76,14 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.
 - **On NAS (last verification)**: tracked backup records found in reachable configured base folders at the last successful NAS check, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
-- **In an earlier NAS folder**: files backed up to a NAS folder that is not set now. They have their own count, shown only when there are any, and do not count as safely on the NAS.
+- **In an earlier NAS folder**: files backed up to a NAS folder that is not set now. They have their own count, shown only when there are any, and do not count as safely on the NAS until the next backup copied them to the folder that is set now.
 - **Indexed NAS inventory**: a separate count of distinct physical NAS paths in the current photo root. It can be partial or historical and is not the tracked backup count or proof that a file is safe now.
 - **Notifications**: when backup needs attention (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable), a notification shows "Backup needs attention".
 - **Offline waits**: if wifi or charging conditions are not met, backup status shows "Waiting for wifi or charging...".
 - **Failed files list**: appears automatically in Status when any files fail to back up.
 - **Verify NAS**: check that files backed up are still there. The result also tells how many files were not checked, because they belong to another NAS folder or their folder is not there. The app categorizes missing files:
   - **On NAS, gone from phone**: can be restored to phone
+  - **Gone from phone, copy in an earlier NAS folder**: not checked; photos and videos can be restored if that copy is still there
   - **On phone, gone from NAS**: can be backed up again
   - **Gone from both**: only reported for awareness
   - **Phone folder files**: gone from phone but kept on NAS in the custom folder backup (restore manually from the NAS using an SFTP client or browser)
