@@ -149,8 +149,9 @@ class PhoneGalleryViewModel(
     trashed: Flow<Set<String>> = emptyFlow(),
     /** Emits when the phone's media changed, e.g. after a restore; only collected while the gallery is shown. */
     private val changes: Flow<Unit> = emptyFlow(),
-    /** Decides a grouped delete of the selection, with the same rules as a swipe ([io.github.dewitweb.nasbackup.app.delete.DeleteExecutor.decide]). */
-    private val decideDelete: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
+    /** Decides a grouped delete of the selection, with the same rules as a swipe ([io.github.dewitweb.nasbackup.app.delete.DeleteExecutor.decide]).
+     * The set holds the keys that the answered question showed as on the NAS. */
+    private val decideDelete: suspend (List<PhoneTarget>, PhoneChoice?, Set<String>) -> BatchDecision = { _, _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
     /** True when "Media beheren" should be asked about first, as before a swipe delete. */
     private val askManageMedia: suspend () -> Boolean = { false },
     /** Remembers that the user goes on without "Media beheren". */
@@ -311,7 +312,7 @@ class PhoneGalleryViewModel(
         val request = deleteRequest ?: return
         if (deciding?.isActive == true || ask.targets != request.targets) return
         _deleteStep.value = null
-        decide(request, choice)
+        decide(request, choice, ask.question.shownOnNas)
     }
 
     /** Goes on without "Media beheren" from [PhoneDeleteStep.ManageMedia]. */
@@ -371,11 +372,11 @@ class PhoneGalleryViewModel(
         deciding = null
     }
 
-    private fun decide(request: DeleteRequest, choice: PhoneChoice?) {
+    private fun decide(request: DeleteRequest, choice: PhoneChoice?, shownOnNas: Set<String> = emptySet()) {
         if (deleteRequest !== request || deciding?.isActive == true || _deleteStep.value != null) return
         deciding = viewModelScope.launch {
             try {
-                val decision = decideDelete(request.targets, choice)
+                val decision = decideDelete(request.targets, choice, shownOnNas)
                 currentCoroutineContext().ensureActive()
                 if (deleteRequest !== request) return@launch
                 val step = when (decision) {

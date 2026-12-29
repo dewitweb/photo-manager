@@ -219,6 +219,22 @@ class SftpRemoteFsTest {
     }
 
     @Test
+    fun `regression - only no permission and not supported prove that a remove was refused`() {
+        write("/a.jpg", byteArrayOf(1))
+        // 2 no such file, 3 permission denied, 4 failure, 5 bad message, 6 no connection, 7 connection lost, 8 not supported, 99 unknown.
+        val refused = listOf(2, 3, 4, 5, 6, 7, 8, 99).filter { status ->
+            server.removeStatus = status
+            assertThrows<RemoteFsException> { fs.removeFile("/a.jpg") } is RemoveRefusedException
+        }
+        assertEquals(listOf(3, 8), refused)
+        server.removeStatus = null
+        fs.removeFile("/a.jpg")
+        assertFalse(root.resolve("a.jpg").exists())
+        // Really gone now, so not refused.
+        assertFalse(assertThrows<RemoteFsException> { fs.removeFile("/a.jpg") } is RemoveRefusedException)
+    }
+
+    @Test
     fun `reading a missing file raises RemoteFsException`() {
         assertThrows<RemoteFsException> { fs.openRead("/nope.jpg") }
     }

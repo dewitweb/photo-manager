@@ -68,7 +68,22 @@ interface BackupFileDao {
     @Transaction
     fun markDone(key: String, sha256: String, remotePath: String, at: Long) {
         if (setDone(key, sha256, remotePath, at) > 0) resolvePhoneGone(sha256, key)
+        disproveOthers(remotePath, sha256)
     }
+
+    /**
+     * The NAS file [remotePath] is known to hold the content [sha256] now, so it is no backup of other content recorded
+     * there. Those rows become NAS_GONE or BOTH_GONE and lose their hash and NAS path: a NAS check compares names, and
+     * would take the file for theirs. Rows with the same content stay. Every method that ties a row to a NAS path calls
+     * it in the same transaction. Blocking, like [markDone].
+     */
+    @Query(
+        "UPDATE backup_files SET status = CASE WHEN status IN ('PHONE_GONE', 'BOTH_GONE') THEN 'BOTH_GONE' ELSE 'NAS_GONE' END, " +
+            "last_error = CASE WHEN status IN ('NAS_GONE', 'BOTH_GONE') OR last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') " +
+            "THEN last_error ELSE NULL END, sha256 = NULL, remote_path = NULL " +
+            "WHERE remote_path = :remotePath AND sha256 IS NOT :sha256 AND status IN ('DONE', 'PHONE_GONE', 'NAS_GONE', 'BOTH_GONE')",
+    )
+    fun disproveOthers(remotePath: String, sha256: String)
 
     /** Blocking on purpose: called from the upload thread while a backup runs. */
     @Query("UPDATE backup_files SET status = 'FAILED', attempts = attempts + 1, last_error = :error WHERE `key` = :key AND status IN ('PENDING', 'FAILED')")
@@ -84,19 +99,36 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE status IN ('DONE', 'PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') AND remote_path IS NOT NULL")
     suspend fun checkable(): List<BackupFileEntity>
 
+    /** The size of the content [sha256] as it was uploaded or found on the NAS; null when the content index does not know it. */
+    @Query("SELECT size FROM content_index WHERE sha256 = :sha256")
+    suspend fun indexedSize(sha256: String): Long?
+
     /**
      * Compare-and-set for the NAS check: changes [key] from [from] to [to] only when its status and NAS path are still
      * the ones that were checked. A new gone status starts a new warning, except for an imported row not compared with
      * the phone yet ([IMPORT_UNSETTLED]) and a file the app trashed itself ([DELETED_IN_APP]): their marker stays, so a NAS
-     * copy that is missing and back later never makes the own delete look like one by another app. Returns whether the
-     * row changed.
+     * copy that is missing and back later never makes the own delete look like one by another app. Without a content hash,
+     * also one a scan cleared meanwhile, no NAS copy counts as found ([applyScan]). Returns whether the row changed.
      */
     @Query(
         "UPDATE backup_files SET status = :to, " +
             "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error ELSE NULL END " +
-            "WHERE `key` = :key AND status = :from AND remote_path = :remotePath",
+            "WHERE `key` = :key AND status = :from AND remote_path = :remotePath " +
+            "AND (sha256 IS NOT NULL OR :to NOT IN ('DONE', 'PHONE_GONE'))",
     )
     suspend fun transition(key: String, from: BackupStatus, to: BackupStatus, remotePath: String): Int
+
+    /**
+     * A remove of the NAS file [remotePath] was sent, but its result is not known: no row may prove a backup with it until
+     * a NAS check finds it again ([transition]). The user knows of the delete, so the rows count as already shown; a
+     * [DELETED_IN_APP] or [IMPORT_UNSETTLED] marker, which also keeps a row out of the warning, stays.
+     */
+    @Query(
+        "UPDATE backup_files SET status = CASE status WHEN 'DONE' THEN 'NAS_GONE' ELSE 'BOTH_GONE' END, " +
+            "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error ELSE '$GONE_ACKNOWLEDGED' END " +
+            "WHERE remote_path = :remotePath AND status IN ('DONE', 'PHONE_GONE')",
+    )
+    suspend fun nasCopyUnknown(remotePath: String)
 
     /**
      * All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. A file the app trashed
@@ -116,6 +148,10 @@ interface BackupFileDao {
     /** Whether a phone file with this content is backed up to the NAS file [remotePath] now, e.g. after it was restored. */
     @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND remote_path = :remotePath AND status = 'DONE')")
     suspend fun hasDoneAt(sha256: String, remotePath: String): Boolean
+
+    /** Whether another file than [key] with this content is backed up, e.g. after the row of a duplicate was resolved. */
+    @Query("SELECT EXISTS(SELECT 1 FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status = 'DONE' AND remote_path IS NOT NULL)")
+    suspend fun hasOtherDone(sha256: String, key: String): Boolean
 
     /** Files missing on the phone that the user was not told about yet. */
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")
@@ -163,9 +199,21 @@ interface BackupFileDao {
     @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` IN (:keys) AND status = 'NAS_GONE'")
     suspend fun rebackup(keys: List<String>): Int
 
-    /** A NAS file moved: every row with its path follows, including rows that are missing on the phone. */
+    /**
+     * A NAS file moved: every row with its path follows, including rows that are missing on the phone. Nothing was at [to],
+     * so older rows there with other content have no NAS copy ([disproveOthers]).
+     */
+    @Transaction
+    suspend fun moveRemotePath(from: String, to: String) {
+        if (from == to) return
+        val moved = byRemotePath(from).filter { it.status == BackupStatus.DONE || it.status == BackupStatus.PHONE_GONE }.map { it.sha256 }.distinct()
+        // Without one known content no older row at the new path keeps its proof.
+        disproveOthers(to, moved.singleOrNull().orEmpty())
+        setRemotePath(from, to)
+    }
+
     @Query("UPDATE backup_files SET remote_path = :to WHERE remote_path = :from")
-    suspend fun moveRemotePath(from: String, to: String)
+    suspend fun setRemotePath(from: String, to: String)
 
     /**
      * Records a restored phone file as backed up and resolves the rows of the same content that were missing on the phone.
@@ -176,6 +224,8 @@ interface BackupFileDao {
         val resolved = file.sha256?.let { goneOnPhone(it, file.key) }.orEmpty()
         upsert(listOf(file))
         if (resolved.isNotEmpty()) delete(resolved)
+        val path = file.remotePath
+        if (path != null && file.sha256 != null) disproveOthers(path, file.sha256)
         return resolved
     }
 
@@ -203,6 +253,8 @@ interface BackupFileDao {
      * mounted) keep their evidence.
      * New files and files whose size or modification time changed become PENDING; unchanged files keep their state.
      * EXCLUDED and NAS_GONE files keep their status even when they changed: they are only backed up with the user's consent.
+     * A NAS_GONE or BOTH_GONE file that changed loses its content hash: the NAS path is of the older version, so a NAS check
+     * that finds a file there proves no backup of this one.
      * A backed-up file that is no longer on the phone becomes PHONE_GONE (BOTH_GONE when its NAS copy is missing too), so the
      * user can be told and restore it. A file the user chose to back up again ([rebackup], [markPending]) that is gone
      * becomes BOTH_GONE. Waiting files without a backup that the scan did not find are forgotten, also outside [covers]: they
@@ -223,9 +275,13 @@ interface BackupFileDao {
                 old == null -> file.toEntity()
                 old.status == BackupStatus.PHONE_GONE ->
                     if (contentChanged) file.toEntity() else old.withFile(file).copy(status = BackupStatus.DONE, lastError = null)
-                old.status == BackupStatus.BOTH_GONE -> old.withFile(file).copy(status = BackupStatus.NAS_GONE, lastError = null)
-                contentChanged ->
-                    if (old.status == BackupStatus.EXCLUDED || old.status == BackupStatus.NAS_GONE) old.withFile(file) else file.toEntity()
+                old.status == BackupStatus.BOTH_GONE ->
+                    old.withFile(file).copy(status = BackupStatus.NAS_GONE, sha256 = old.sha256.takeUnless { contentChanged }, lastError = null)
+                contentChanged -> when (old.status) {
+                    BackupStatus.EXCLUDED -> old.withFile(file)
+                    BackupStatus.NAS_GONE -> old.withFile(file).copy(sha256 = null)
+                    else -> file.toEntity()
+                }
                 old.name != file.name || old.relativePath != file.relativePath || old.capturedAt != file.capturedAt || old.uri != file.uri ->
                     old.copy(uri = file.uri, name = file.name, relativePath = file.relativePath, capturedAt = file.capturedAt)
                 else -> null
@@ -262,9 +318,11 @@ interface BackupFileDao {
         if (importHolds(sha256, file.size) > 0) return false
         if (get(file.key) == null) {
             upsert(listOf(file.toEntity().copy(status = BackupStatus.DONE, sha256 = sha256, remotePath = remotePath)))
-            return true
+        } else if (setFound(file.key, sha256, remotePath, file.uri, file.size, file.modifiedAt) == 0) {
+            return false
         }
-        return setFound(file.key, sha256, remotePath, file.uri, file.size, file.modifiedAt) > 0
+        disproveOthers(remotePath, sha256)
+        return true
     }
 
     @Query(

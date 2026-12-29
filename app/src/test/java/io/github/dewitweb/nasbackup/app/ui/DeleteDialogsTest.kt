@@ -4,16 +4,29 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.delete.BackupUnproven
 import io.github.dewitweb.nasbackup.app.delete.BatchChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.BatchDecision
 import io.github.dewitweb.nasbackup.app.delete.BatchNote
@@ -22,23 +35,43 @@ import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.BatchReport
 import io.github.dewitweb.nasbackup.app.delete.BatchSkip
 import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.ConfirmNasDialog
 import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
+import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.DeleteResult
 import io.github.dewitweb.nasbackup.app.delete.NasFileReport
+import io.github.dewitweb.nasbackup.app.delete.OriginalDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneFate
 import io.github.dewitweb.nasbackup.app.delete.PhoneItemReport
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteBusy
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteRefused
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteOpen
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteUnknown
+import io.github.dewitweb.nasbackup.app.delete.SoleCopyKeep
+import io.github.dewitweb.nasbackup.app.delete.SoleCopyKept
+import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
+import io.github.dewitweb.nasbackup.app.delete.TrashedWithoutBackup
 import io.github.dewitweb.nasbackup.app.delete.batchFinishedText
+import io.github.dewitweb.nasbackup.app.delete.finishedMessage
+import io.github.dewitweb.nasbackup.app.delete.scheduledMessage
 import io.github.dewitweb.nasbackup.app.delete.NasKeepReason
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoiceDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopyChoice
+import io.github.dewitweb.nasbackup.core.media.RecycleBin
+import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "nl")
@@ -83,10 +116,145 @@ class DeleteDialogsTest {
 
     @Test
     fun phone_copies_dialog_disables_deleting_from_the_phone_when_not_allowed() {
-        compose.setContent { PhoneCopiesDialog(canDeleteFromPhone = false, onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
+        compose.setContent { PhoneCopiesDialog("/photo/2026/a.jpg", canDeleteFromPhone = false, RecycleBin.UNKNOWN, onChoose = { chosen += it }, onDismiss = { dismissed++ }) }
+        compose.onNodeWithText("a.jpg").assertExists()
+        compose.onNodeWithText("/photo/2026").assertExists()
+        // Every choice deletes the NAS file, and the dialog says so.
+        compose.onNodeWithText("Bij elke keuze hieronder wordt het bestand op de NAS verwijderd.", substring = true).assertExists()
         compose.onNodeWithTag("choiceDeleteFromPhone").assertIsNotEnabled()
         compose.onNodeWithTag("choiceExclude").performClick()
         assertEquals(listOf<Any>(PhoneCopyChoice.KEEP_EXCLUDED), chosen)
+    }
+
+    @Test
+    fun NAS_confirmation_names_the_file_and_only_its_button_confirms() {
+        compose.setContent { ConfirmNasDialog("/photo/2026/a.jpg", RecycleBin.UNKNOWN, onConfirm = { chosen += "nas" }, onDismiss = { dismissed++ }) }
+        compose.onNodeWithText("a.jpg").assertExists()
+        compose.onNodeWithText("Annuleren").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(emptyList<Any>(), chosen)
+        compose.onNodeWithText("Van NAS verwijderen").performClick()
+        assertEquals(listOf<Any>("nas"), chosen)
+    }
+
+    private val dutchBinTexts = mapOf(
+        RecycleBin.UNKNOWN to "Het NAS-bestand wordt mogelijk definitief verwijderd.",
+        RecycleBin.FOUND to "Op de NAS is een prullenbakmap gevonden. Als de prullenbak uit staat, wordt het NAS-bestand definitief verwijderd.",
+        RecycleBin.NOT_FOUND to "Op de NAS is geen prullenbak gevonden. Het NAS-bestand wordt mogelijk definitief verwijderd.",
+    )
+    private val englishBinTexts = mapOf(
+        RecycleBin.UNKNOWN to "The delete of the NAS file can be permanent.",
+        RecycleBin.FOUND to "A recycle bin folder was found on the NAS. If the recycle bin is off, the delete of the NAS file is permanent.",
+        RecycleBin.NOT_FOUND to "No recycle bin was found on the NAS. The delete of the NAS file can be permanent.",
+    )
+
+    /** Shows [dialog] for each result: the text changes, and no button moves. */
+    private fun assertTellsAboutTheRecycleBin(
+        buttons: Int,
+        texts: Map<RecycleBin, String> = dutchBinTexts,
+        permanent: String = "definitief",
+        dialog: @Composable (RecycleBin) -> Unit,
+    ) {
+        var bin by mutableStateOf(RecycleBin.UNKNOWN)
+        compose.setContent { dialog(bin) }
+        fun buttons() = compose.onAllNodes(hasClickAction()).let { all ->
+            all.assertCountEquals(buttons)
+            List(buttons) { all[it].getUnclippedBoundsInRoot() }
+        }
+        val before = buttons()
+        texts.forEach { (result, text) ->
+            bin = result
+            compose.onNodeWithTag("recycleBinText").assertTextEquals(text)
+            compose.onAllNodesWithText(permanent, substring = true).assertCountEquals(1)
+            assertEquals("$result", before, buttons())
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun NAS_confirmation_tells_about_the_recycle_bin_without_moving_its_buttons() =
+        assertTellsAboutTheRecycleBin(buttons = 2) { ConfirmNasDialog("/photo/2026/a.jpg", it, onConfirm = {}, onDismiss = {}) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun original_dialog_tells_about_the_recycle_bin_without_moving_its_buttons() =
+        assertTellsAboutTheRecycleBin(buttons = 2) { OriginalDialog("/photo/2026/a.jpg", it, onConfirm = {}, onDismiss = {}) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun phone_copies_dialog_tells_about_the_recycle_bin_without_moving_its_buttons() =
+        assertTellsAboutTheRecycleBin(buttons = 4) { PhoneCopiesDialog("/photo/2026/a.jpg", canDeleteFromPhone = true, it, onChoose = {}, onDismiss = {}) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en")
+    fun NAS_confirmation_in_English_does_not_move_its_buttons() =
+        assertTellsAboutTheRecycleBin(2, englishBinTexts, "permanent") { ConfirmNasDialog("/photo/2026/a.jpg", it, onConfirm = {}, onDismiss = {}) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en")
+    fun original_dialog_in_English_does_not_move_its_buttons() =
+        assertTellsAboutTheRecycleBin(2, englishBinTexts, "permanent") { OriginalDialog("/photo/2026/a.jpg", it, onConfirm = {}, onDismiss = {}) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en")
+    fun phone_copies_dialog_in_English_does_not_move_its_buttons() = assertTellsAboutTheRecycleBin(4, englishBinTexts, "permanent") {
+        PhoneCopiesDialog("/photo/2026/a.jpg", canDeleteFromPhone = true, it, onChoose = {}, onDismiss = {})
+    }
+
+    /** The whole button is on the screen and takes a tap; [scroll]: it is in the part of the dialog that scrolls. */
+    private fun tapReachable(text: String, scroll: Boolean = false) {
+        val button = compose.onNode(hasText(text) and hasClickAction())
+        if (scroll) button.performScrollTo()
+        assertEquals(text, button.getUnclippedBoundsInRoot(), button.getBoundsInRoot())
+        button.performClick()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "nl-w320dp-h480dp", fontScale = 2f)
+    fun NAS_confirmation_on_a_small_screen_with_a_large_font_keeps_its_buttons_reachable() {
+        compose.setContent {
+            assertEquals(2f, LocalDensity.current.fontScale)
+            ConfirmNasDialog("/photo/2026/a.jpg", RecycleBin.FOUND, onConfirm = { chosen += "nas" }, onDismiss = { dismissed++ })
+        }
+        tapReachable("Van NAS verwijderen")
+        tapReachable("Annuleren")
+        assertEquals(listOf<Any>("nas") to 1, chosen to dismissed)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "nl-w320dp-h480dp", fontScale = 2f)
+    fun original_dialog_on_a_small_screen_with_a_large_font_keeps_its_buttons_reachable() {
+        compose.setContent {
+            OriginalDialog("/photo/2026/a.jpg", RecycleBin.FOUND, onConfirm = { chosen += "original" }, onDismiss = { dismissed++ })
+        }
+        tapReachable("Origineel verwijderen")
+        tapReachable("Annuleren")
+        assertEquals(listOf<Any>("original") to 1, chosen to dismissed)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "nl-w320dp-h480dp", fontScale = 2f)
+    fun phone_copies_dialog_on_a_small_screen_with_a_large_font_keeps_every_choice_reachable() {
+        compose.setContent {
+            PhoneCopiesDialog("/photo/2026/a.jpg", canDeleteFromPhone = true, RecycleBin.FOUND, onChoose = { chosen += it }, onDismiss = { dismissed++ })
+        }
+        tapReachable("Ook van de telefoon verwijderen", scroll = true)
+        tapReachable("Op telefoon houden, niet meer back-uppen", scroll = true)
+        tapReachable("Op telefoon houden, volgende keer weer back-uppen", scroll = true)
+        tapReachable("Annuleren")
+        assertEquals(PhoneCopyChoice.entries.toSet() to 1, chosen.toSet() to dismissed)
+    }
+
+    @Test
+    fun a_NAS_delete_is_not_announced_as_permanent() {
+        val text = ApplicationProvider.getApplicationContext<Context>().getString(scheduledMessage(DeletePlan(nasPath = "/a.jpg")))
+        assertEquals("Van NAS verwijderd", text)
     }
 
     @Test
@@ -123,5 +291,61 @@ class DeleteDialogsTest {
                 "Er wordt een app-update geïnstalleerd; probeer de rest na de update opnieuw.",
             batchFinishedText(resources, BatchNotice.Finished(plan, report)),
         )
+    }
+
+    @Test
+    fun grouped_result_tells_why_items_without_a_proven_backup_stay_or_must_be_restored() {
+        val plans = (1..5).map { DeletePlan(phone = listOf(PhoneTarget("media:$it", "u$it")), requireBackup = true) }
+        fun text(vararg items: PhoneItemReport) =
+            batchFinishedText(ApplicationProvider.getApplicationContext<Context>().resources, BatchNotice.Finished(BatchPlan(plans), BatchReport(items.toList(), emptyList())))
+        val changed = PhoneItemReport("media:1", PhoneFate.SKIPPED, BatchNote.CHANGED)
+        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up."
+
+        // Trying again at once does not help before the next backup.
+        assertEquals("1 is niet verwijderd en staat nog op de telefoon. 1 $unproven", text(changed))
+        assertEquals(
+            "2 staan in de prullenbak van de telefoon. 2 zijn niet verwijderd en staan nog op de telefoon. 1 $unproven " +
+                "Van 1 wordt de NAS-kopie nu verwijderd. " +
+                "1 staat in de prullenbak zonder bewezen back-up van deze versie; zet het terug uit de prullenbak om het te bewaren. " +
+                "Selecteer ze opnieuw om het nog eens te proberen.",
+            text(
+                changed, PhoneItemReport("media:2", PhoneFate.SKIPPED, BatchNote.NAS_DELETING), PhoneItemReport("media:3", PhoneFate.TRASHED),
+                PhoneItemReport("media:4", PhoneFate.TRASHED, BatchNote.NOT_BACKED_UP),
+            ),
+        )
+    }
+
+    @Test
+    fun single_result_names_a_missing_backup_proof() {
+        val plan = DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")), requireBackup = true)
+        fun message(trashed: Boolean, cause: Throwable) = finishedMessage(DeleteResult(plan, DeleteOutcome.Failed(trashed, cause)))
+        assertEquals(R.string.delete_backup_unproven, message(false, BackupUnproven(BatchNote.CHANGED)))
+        assertEquals(R.string.delete_nas_deleting, message(false, BackupUnproven(BatchNote.NAS_DELETING)))
+        assertEquals(R.string.delete_nas_delete_open, message(false, BackupUnproven(BatchNote.NAS_DELETE_OPEN)))
+        assertEquals(R.string.delete_trash_unknown, message(false, TrashUnknown(null)))
+        assertEquals(R.string.delete_nas_in_use, message(false, NasDeleteRefused(phoneCopyGone = false)))
+        assertEquals(R.string.delete_phone_copies_gone, message(false, NasDeleteRefused(phoneCopyGone = true)))
+        assertEquals(R.string.delete_trashed_without_backup, message(true, TrashedWithoutBackup()))
+    }
+
+    @Test
+    fun a_NAS_delete_without_an_answer_or_a_record_never_says_that_the_photo_is_kept() {
+        fun message(cause: Throwable) = finishedMessage(DeleteResult(DeletePlan(nasPath = "/a.jpg"), DeleteOutcome.Failed(false, cause)))
+        assertEquals(R.string.delete_nas_unknown, message(NasDeleteUnknown(IllegalStateException())))
+        assertEquals(R.string.delete_nas_unrecorded, message(NasCopyUnrecorded(IllegalStateException())))
+        assertEquals(R.string.delete_nas_still_there, message(RemoveResultUnknown(IllegalStateException("refused"))))
+        assertEquals(
+            mapOf(
+                SoleCopyKeep.LOCKED to R.string.gallery_locked, SoleCopyKeep.CHANGED to R.string.delete_nas_changed,
+                SoleCopyKeep.RESTORING to R.string.delete_nas_restoring, SoleCopyKeep.ORIGINAL to R.string.nas_original_changed,
+            ),
+            SoleCopyKeep.entries.associateWith { message(SoleCopyKept(it)) },
+        )
+        val stillThere = ApplicationProvider.getApplicationContext<Context>().getString(message(RemoveResultUnknown(IllegalStateException("timeout"))))
+        assertTrue(stillThere, "De NAS kan het verwijderen later nog afmaken." in stillThere)
+        assertEquals(R.string.delete_nas_refused, message(RemoveRefusedException("permission denied")))
+        assertEquals(R.string.delete_nas_still_open, message(NasDeleteOpen()))
+        assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
+        assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }
 }

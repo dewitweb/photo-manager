@@ -5,8 +5,11 @@ package io.github.dewitweb.nasbackup.app.delete
 
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -16,13 +19,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import io.github.dewitweb.nasbackup.core.media.RecycleBin
+import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -61,6 +72,27 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
     is DeleteOutcome.Failed -> when {
         // Refused before anything was changed, because an app update is being installed.
         outcome.cause is UpdatePendingException -> R.string.update_pending_blocked
+        outcome.cause is BackupUnproven -> when (outcome.cause.note) {
+            BatchNote.NAS_DELETING -> R.string.delete_nas_deleting
+            BatchNote.NAS_DELETE_OPEN -> R.string.delete_nas_delete_open
+            else -> R.string.delete_backup_unproven
+        }
+        outcome.cause is TrashUnknown -> R.string.delete_trash_unknown
+        outcome.cause is NasDeleteRefused -> if (outcome.cause.phoneCopyGone) R.string.delete_phone_copies_gone else R.string.delete_nas_in_use
+        outcome.cause is SoleCopyKept -> when (outcome.cause.reason) {
+            SoleCopyKeep.LOCKED -> R.string.gallery_locked
+            SoleCopyKeep.CHANGED -> R.string.delete_nas_changed
+            SoleCopyKeep.RESTORING -> R.string.delete_nas_restoring
+            SoleCopyKeep.ORIGINAL -> R.string.nas_original_changed
+        }
+        outcome.cause is NasDeleteBusy -> R.string.delete_nas_busy
+        outcome.cause is NasDeleteOpen -> R.string.delete_nas_still_open
+        outcome.cause is RemoveRefusedException -> R.string.delete_nas_refused
+        // Only reported when the NAS still had the file after the remove without an answer.
+        outcome.cause is RemoveResultUnknown -> R.string.delete_nas_still_there
+        outcome.cause is NasDeleteUnknown -> R.string.delete_nas_unknown
+        outcome.cause is NasCopyUnrecorded -> R.string.delete_nas_unrecorded
+        outcome.cause is TrashedWithoutBackup -> R.string.delete_trashed_without_backup
         outcome.phoneTrashed -> R.string.delete_failed_after_phone
         result.plan.nasPath != null -> R.string.delete_failed_nas
         else -> R.string.delete_failed
@@ -80,15 +112,48 @@ fun NotOnNasDialog(onDismiss: () -> Unit) {
 /** One option of a [ChoiceDialog]; [hint] is shown below the option. */
 data class DialogChoice(val label: String, val tag: String, val enabled: Boolean = true, val hint: String? = null, val onClick: () -> Unit)
 
-/** A question with a list of options and a cancel button; dismissing the dialog also cancels. */
+/** The NAS file a dialog is about; its folder too, as the same name can be in more folders. */
 @Composable
-fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, onDismiss: () -> Unit) {
+fun NasFileName(path: String) {
+    Column {
+        Text(path.substringAfterLast('/'), Modifier.testTag("nasFileName"))
+        Text(path.substringBeforeLast('/'), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** What the recycle bin on the NAS means for a delete. It always takes the space of its longest text, so a new [bin] moves nothing. */
+@Composable
+fun RecycleBinText(bin: RecycleBin) {
+    Box {
+        RecycleBin.entries.filter { it != bin }.forEach { Text(stringResource(it.message()), Modifier.alpha(0f).clearAndSetSemantics {}) }
+        Text(stringResource(bin.message()), Modifier.testTag("recycleBinText").semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+private fun RecycleBin.message() = when (this) {
+    RecycleBin.FOUND -> R.string.delete_recycle_bin_found
+    RecycleBin.NOT_FOUND -> R.string.delete_recycle_bin_not_found
+    RecycleBin.UNKNOWN -> R.string.delete_recycle_bin_unknown
+}
+
+/** A question with a list of options and a cancel button; dismissing the dialog also cancels. [nasPath]: the file it is about, [bin]: its recycle bin. */
+@Composable
+fun ChoiceDialog(
+    title: String,
+    message: String,
+    choices: List<DialogChoice>,
+    onDismiss: () -> Unit,
+    nasPath: String? = null,
+    bin: RecycleBin? = null,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                nasPath?.let { NasFileName(it) }
                 Text(message)
+                bin?.let { RecycleBinText(it) }
                 choices.forEach { choice ->
                     TextButton(onClick = choice.onClick, enabled = choice.enabled, modifier = Modifier.fillMaxWidth().testTag(choice.tag)) {
                         Column(Modifier.fillMaxWidth()) {
@@ -106,7 +171,13 @@ fun ChoiceDialog(title: String, message: String, choices: List<DialogChoice>, on
 
 /** NAS-tab delete of a file that is still on the phone: what happens to the phone copy. */
 @Composable
-fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -> Unit, onDismiss: () -> Unit) {
+fun PhoneCopiesDialog(
+    path: String,
+    canDeleteFromPhone: Boolean,
+    bin: RecycleBin,
+    onChoose: (PhoneCopyChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
     ChoiceDialog(
         title = stringResource(R.string.delete_phone_copies_title),
         message = stringResource(R.string.delete_phone_copies),
@@ -118,6 +189,48 @@ fun PhoneCopiesDialog(canDeleteFromPhone: Boolean, onChoose: (PhoneCopyChoice) -
             DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) },
         ),
         onDismiss = onDismiss,
+        nasPath = path,
+        bin = bin,
+    )
+}
+
+/** NAS-tab delete of a file without a known phone copy; only [onConfirm] deletes. */
+@Composable
+fun ConfirmNasDialog(path: String, bin: RecycleBin, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_confirm_nas_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NasFileName(path)
+                Text(stringResource(R.string.delete_confirm_nas))
+                RecycleBinText(bin)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirmNasDelete")) { Text(stringResource(R.string.delete_confirm_nas_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("confirmNasCancel")) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** The confirmation of a delete of the protected original at [path]. */
+@Composable
+fun OriginalDialog(path: String, bin: RecycleBin, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.nas_original_delete_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NasFileName(path)
+                Text(stringResource(R.string.nas_original_delete_message))
+                RecycleBinText(bin)
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.nas_original_delete_confirm)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -203,7 +316,7 @@ fun batchNothingText(resources: Resources, summary: BatchSummary): String =
 
 /**
  * The one notice of a grouped delete that did not fully go as announced: what is in the trash, what is still on the
- * phone, what is not known, which NAS files were deleted, queued or kept, and what the app could not record.
+ * phone and why, what has no proven backup, what is not known, which NAS files were deleted, queued or kept, and what the app could not record.
  */
 fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): String {
     val report = notice.report
@@ -211,12 +324,21 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
     val notDeleted = report.phone.count {
         it.fate == PhoneFate.DECLINED || it.fate == PhoneFate.NOT_RUN || (it.fate == PhoneFate.SKIPPED && it.key !in notice.plan.skipped)
     }
+    val needBackup = notice.plan.plans.filter { it.requireBackup }.flatMapTo(HashSet()) { plan -> plan.phone.map { it.key } }
+    fun kept(vararg notes: BatchNote) = report.phone.count { it.key in needBackup && it.fate == PhoneFate.SKIPPED && it.note in notes }
+    val unproven = kept(BatchNote.CHANGED, BatchNote.NOT_BACKED_UP)
+    val deleteOpen = kept(BatchNote.NAS_DELETE_OPEN)
+    val withoutBackup = report.phone.count { it.key in needBackup && it.fate == PhoneFate.TRASHED && it.note != null }
     val unrecorded = report.phone.count { it.fate == PhoneFate.TRASHED && (it.note == BatchNote.RECORD_FAILED || it.note == BatchNote.UPDATE_PENDING) } +
         report.nas.count { it.deleted && it.note == BatchNote.RECORD_FAILED }
     val updatePending = report.phone.any { it.note == BatchNote.UPDATE_PENDING } || report.nas.any { it.note == BatchNote.UPDATE_PENDING }
     return listOfNotNull(
         q(R.plurals.delete_batch_done_trashed, report.count(PhoneFate.TRASHED)),
         q(R.plurals.delete_batch_done_not_deleted, notDeleted),
+        q(R.plurals.delete_batch_done_unproven, unproven),
+        q(R.plurals.delete_batch_done_nas_deleting, kept(BatchNote.NAS_DELETING)),
+        q(R.plurals.delete_batch_done_nas_delete_open, deleteOpen),
+        q(R.plurals.delete_batch_done_without_backup, withoutBackup),
         q(R.plurals.delete_batch_done_unknown, report.count(PhoneFate.UNCONFIRMED)),
         q(R.plurals.delete_batch_done_nas, report.nas.count { it.deleted }),
         q(R.plurals.delete_batch_done_nas_queued, report.nas.count { it.queued }),
@@ -225,7 +347,7 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
         q(R.plurals.delete_batch_done_unrecorded, unrecorded),
         when {
             updatePending -> resources.getString(R.string.delete_batch_retry_after_update)
-            notDeleted > 0 -> resources.getString(R.string.delete_batch_retry)
+            notDeleted > unproven + deleteOpen -> resources.getString(R.string.delete_batch_retry)
             else -> null
         },
     ).joinToString(" ")

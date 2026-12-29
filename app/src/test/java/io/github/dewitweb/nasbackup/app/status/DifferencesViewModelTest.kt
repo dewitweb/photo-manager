@@ -12,6 +12,7 @@ import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.indexing.IndexedPhoneCheck
 import io.github.dewitweb.nasbackup.app.delete.CancelResult
+import io.github.dewitweb.nasbackup.app.delete.CloseResult
 import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
 import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.NasPin
@@ -54,6 +55,7 @@ class DifferencesViewModelTest {
     private var allowed = true
     private val watchers = mutableListOf<Job>()
     private var cancelResult: CancelResult = CancelResult.Cancelled
+    private var closeResult = CloseResult.CLOSED
     private var enqueueResult: (NasOnlyItem) -> EnqueueResult = { EnqueueResult.Queued(listOf("r")) }
     private var restoreGate: CompletableDeferred<Unit>? = null
     private var checkGate: CompletableDeferred<Unit>? = null
@@ -99,7 +101,7 @@ class DifferencesViewModelTest {
             cancels += id
             cancelResult
         },
-        closeReview = { _, _ -> true },
+        closeReview = { _, _ -> closeResult },
         confirmArm = { true },
         authoritative = { _, _, _, _, _ -> allowed },
         check = { checkGate?.await(); null },
@@ -419,5 +421,19 @@ class DifferencesViewModelTest {
 
         assertEquals(listOf("r1"), cancels)
         assertEquals(QueueNote.TOO_LATE, vm.state.value.note)
+    }
+
+    @Test
+    fun `a close that comes too early is told, and a close that worked clears the note`() {
+        val vm = vm()
+        closeResult = CloseResult.TOO_EARLY
+        vm.acknowledge("r1")
+        assertEquals(QueueNote.TOO_EARLY, vm.state.value.note)
+        closeResult = CloseResult.CLOSED
+        vm.acknowledge("r1")
+        assertNull(vm.state.value.note)
+        closeResult = CloseResult.NOT_CLOSED
+        vm.acknowledge("r1")
+        assertEquals(QueueNote.FAILED, vm.state.value.note)
     }
 }

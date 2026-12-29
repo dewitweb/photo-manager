@@ -76,6 +76,9 @@ class PhoneGalleryViewModelTest {
         return found
     }
 
+    /** What each decision was told the question showed as on the NAS. */
+    private val shownWithChoice = mutableListOf<Set<String>>()
+
     private fun vm(
         decide: suspend (List<PhoneTarget>, PhoneChoice?) -> BatchDecision = { _, _ -> BatchDecision.Delete(BatchPlan(emptyList())) },
         schedule: (BatchPlan) -> Boolean = { false },
@@ -95,7 +98,10 @@ class PhoneGalleryViewModelTest {
         hidden = hidden,
         trashed = trashed,
         changes = changes,
-        decideDelete = decide,
+        decideDelete = { targets, choice, shownOnNas ->
+            shownWithChoice += shownOnNas
+            decide(targets, choice)
+        },
         scheduleDelete = schedule,
         askManageMedia = askManageMedia,
         hasOriginals = hasOriginals,
@@ -419,7 +425,7 @@ class PhoneGalleryViewModelTest {
             decide = { targets, choice ->
                 asked += choice
                 assertEquals(listOf("media:1", "media:2"), targets.map { it.key }.sorted())
-                if (choice == null) BatchDecision.NeedsChoice(summary, summary) else BatchDecision.Delete(plan)
+                if (choice == null) BatchDecision.NeedsChoice(summary, summary, setOf("media:1")) else BatchDecision.Delete(plan)
             },
             schedule = { scheduled += it; true },
         )
@@ -433,6 +439,7 @@ class PhoneGalleryViewModelTest {
         vm.chooseDelete(PhoneChoice.PHONE_ONLY)
 
         assertEquals(listOf(null, PhoneChoice.PHONE_ONLY), asked)
+        assertEquals(listOf(emptySet(), setOf("media:1")), shownWithChoice)
         assertEquals(listOf(plan), scheduled)
         assertNull(vm.deleteStep.value)
         assertEquals(false, vm.state.value.selection.active)

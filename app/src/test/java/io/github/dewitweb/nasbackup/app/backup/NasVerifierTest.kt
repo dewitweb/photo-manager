@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -20,6 +22,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -97,6 +101,114 @@ class NasVerifierTest {
 
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `a NAS check settles rows whose NAS delete had an unknown result`() = runTest {
+        for (name in listOf("back", "gone")) {
+            backedUp("media:$name-1", "/photo/$name.jpg")
+            backedUp("media:$name-2", "/photo/$name.jpg", BackupStatus.PHONE_GONE)
+            db.files().nasCopyUnknown("/photo/$name.jpg")
+        }
+        nas.put("/photo/back.jpg", byteArrayOf(1))
+        suspend fun row(key: String) = db.files().get("media:$key")!!.let { it.status to it.lastError }
+
+        assertEquals(VerifyResult.Checked(checked = 4, missing = 2), verifier(StandardTestDispatcher(testScheduler)).verify(settings))
+
+        assertEquals(BackupStatus.DONE to null, row("back-1"))
+        assertEquals(BackupStatus.PHONE_GONE to null, row("back-2"))
+        assertEquals(BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, row("gone-1"))
+        assertEquals(BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, row("gone-2"))
+    }
+
+    @Test
+    fun `a missing copy is not found in a NAS file of another size, a recorded backup is never doubted for it`() = runTest {
+        for (name in listOf("other", "gone", "indexed", "nosize", "done", "trashed")) nas.put("/photo/$name.jpg", byteArrayOf(1, 2))
+        backedUp("media:other", "/photo/other.jpg", BackupStatus.NAS_GONE)
+        backedUp("media:gone", "/photo/gone.jpg", BackupStatus.BOTH_GONE)
+        // The phone reported another size than the upload had.
+        backedUp("media:indexed", "/photo/indexed.jpg", BackupStatus.NAS_GONE)
+        db.files().upsert(listOf(db.files().get("media:indexed")!!.copy(sha256 = "sha2")))
+        db.contentIndex().put("sha2", "/photo/indexed.jpg", 2, null)
+        // A folder provider that tells no size.
+        backedUp("folder:nosize", "/photo/nosize.jpg", BackupStatus.NAS_GONE)
+        db.files().upsert(listOf(db.files().get("folder:nosize")!!.copy(size = 0)))
+        backedUp("media:done", "/photo/done.jpg")
+        backedUp("media:trashed", "/photo/trashed.jpg", BackupStatus.PHONE_GONE)
+
+        val (result, facts) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings)
+
+        assertEquals(VerifyResult.Checked(checked = 6, missing = 2), result)
+        assertEquals(setOf("media:other", "media:gone"), facts.filterNot { it.present }.map { it.key }.toSet())
+        suspend fun status(key: String) = db.files().get(key)!!.status
+        assertEquals(BackupStatus.NAS_GONE, status("media:other"))
+        assertEquals(BackupStatus.BOTH_GONE, status("media:gone"))
+        assertEquals(BackupStatus.DONE, status("media:indexed"))
+        assertEquals(BackupStatus.DONE, status("folder:nosize"))
+        assertEquals(BackupStatus.DONE, status("media:done"))
+        assertEquals(BackupStatus.PHONE_GONE, status("media:trashed"))
+    }
+
+    @Test
+    fun `regression - a missing copy is not found in a NAS file recorded as the backup of another photo`() = runTest {
+        // Recorded by an older app version, which left the old row as it was.
+        backedUp("media:1", "/photo/a.jpg", BackupStatus.NAS_GONE)
+        backedUp("media:2", "/photo/a.jpg")
+        db.files().upsert(listOf(db.files().get("media:2")!!.copy(sha256 = "sha2")))
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+
+        verifier(StandardTestDispatcher(testScheduler)).verify(settings)
+
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+    }
+
+    private suspend fun scan(size: Long, modifiedAt: Long) =
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "u", "a.jpg", "a", size, modifiedAt, 1)))
+
+    @Test
+    fun `regression - an older version on the NAS is no backup of a photo edited while its NAS copy was missing`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        for (status in listOf(BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)) {
+            backedUp("media:1", "/photo/a.jpg", status)
+            // Edited: another time, the same size.
+            scan(size = 1, modifiedAt = 5)
+
+            val (result, facts) = verifier(StandardTestDispatcher(testScheduler)).verifyWithFacts(settings)
+
+            val row = db.files().get("media:1")!!
+            assertEquals("$status", BackupStatus.NAS_GONE, row.status)
+            assertNull(row.sha256)
+            assertEquals(VerifyResult.Checked(checked = 1, missing = 1), result)
+            // Still a fact, so the comparison is complete and offers to back it up again.
+            assertFalse(facts.single().present)
+        }
+    }
+
+    @Test
+    fun `a file back unchanged while its NAS copy was missing is backed up once a NAS check finds the copy`() = runTest {
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        for (status in listOf(BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)) {
+            backedUp("media:1", "/photo/a.jpg", status)
+            scan(size = 1, modifiedAt = 1)
+            verifier(StandardTestDispatcher(testScheduler)).verify(settings)
+            assertEquals(BackupStatus.DONE to "sha", db.files().get("media:1")!!.let { it.status to it.sha256 })
+        }
+    }
+
+    @Test
+    fun `regression - a photo edited while the NAS check runs does not become backed up`() = runTest {
+        backedUp("media:1", "/photo/a.jpg", BackupStatus.NAS_GONE)
+        nas.put("/photo/a.jpg", byteArrayOf(1))
+        connect = {
+            object : RemoteFs by nas.connect() {
+                override fun list(path: String) = nas.connect().list(path).also {
+                    kotlinx.coroutines.runBlocking { scan(size = 1, modifiedAt = 5) }
+                }
+            }
+        }
+        verifier(StandardTestDispatcher(testScheduler)).verify(settings)
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
     }
 
     @Test

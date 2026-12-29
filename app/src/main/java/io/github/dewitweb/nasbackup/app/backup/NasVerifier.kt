@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.backup
 
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.status.NasFact
@@ -32,7 +33,10 @@ sealed interface VerifyResult {
 /**
  * Checks that files recorded with a NAS path are still on the NAS (e.g. after another app deleted them there), listing
  * each NAS folder once. A missing NAS copy is recorded as NAS_GONE (BOTH_GONE when the phone file is gone too) and is
- * only backed up again when the user agrees; a copy that is back clears that state.
+ * only backed up again when the user agrees; a copy that is back clears that state. A missing file without a known content
+ * changed on the phone after its backup: a NAS file at its old path is an older version, so it stays missing. So does one
+ * whose NAS file has another size than its content, or is the proven copy of other content. Only a missing file is
+ * compared like this: a backed-up one was compared by content, so another size recorded for it never makes it missing.
  * A file counts as missing only when the NAS answered and its configured base folder exists: a failed connection or a
  * missing base folder (e.g. an unmounted share) never marks anything missing. Changes are compare-and-set on the status
  * and NAS path that were checked, under [nasLock], which NAS moves and deletes also hold.
@@ -69,13 +73,17 @@ class NasVerifier(
         val (present, absent) = connector(settings.sftpConfigs())().use { remote ->
             val reachable = roots.filter { remote.stat(it)?.isDirectory == true }
             val checked = rows.filter { row -> reachable.any { row.remotePath!!.startsWith("$it/") } }
+            val proven = rows.filterNot { it.nasCopyMissing }.groupBy({ it.remotePath!! }, { it.sha256 })
             val missing = checked.groupBy { RemotePaths.parent(it.remotePath!!) }.flatMap { (dir, files) ->
-                val names = if (remote.stat(dir)?.isDirectory == true) {
-                    remote.list(dir).filterNot { it.isDirectory }.mapTo(HashSet()) { it.name }
+                val sizes = if (remote.stat(dir)?.isDirectory == true) {
+                    remote.list(dir).filterNot { it.isDirectory }.associate { it.name to it.size }
                 } else {
-                    emptySet()
+                    emptyMap()
                 }
-                files.filter { it.remotePath!!.substringAfterLast('/') !in names }
+                files.filter { row ->
+                    val size = sizes[row.remotePath!!.substringAfterLast('/')]
+                    size == null || row.nasCopyMissing && (proven[row.remotePath].orEmpty().any { it != row.sha256 } || !mayBeCopy(row, size))
+                }
             }
             checked - missing.toSet() to missing
         }
@@ -99,5 +107,17 @@ class NasVerifier(
             if (now != null) facts += NasFact(row.key, row.remotePath!!, row.sha256, now, present = true)
         }
         return VerifyResult.Checked(present.size + absent.size, absent.size) to facts
+    }
+
+    private val BackupFileEntity.nasCopyMissing: Boolean
+        get() = status == BackupStatus.NAS_GONE || status == BackupStatus.BOTH_GONE
+
+    /**
+     * Whether a NAS file of [size] can be the missing copy of [row]. The phone may report another size than it uploaded, so
+     * the size in the content index counts too; a row without a size (some folder providers) is not compared.
+     */
+    private suspend fun mayBeCopy(row: BackupFileEntity, size: Long): Boolean {
+        val sha = row.sha256 ?: return false
+        return row.size <= 0 || size == row.size || size == dao.indexedSize(sha)
     }
 }

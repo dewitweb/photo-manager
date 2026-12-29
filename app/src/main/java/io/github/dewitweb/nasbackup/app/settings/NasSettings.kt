@@ -88,6 +88,11 @@ data class NasSettings(
     val pendingFolders: List<String> = emptyList(),
     /** Phone photos and videos left out of the backup; kept across restarts. */
     val exclusions: MediaExclusions = MediaExclusions(),
+    /**
+     * A stored password exists but could not be decrypted when these settings were read (e.g. a Keystore hiccup). Not
+     * stored itself: an empty [password] then keeps the stored one while the NAS account stays the same.
+     */
+    val passwordUnreadable: Boolean = false,
 ) {
     enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME }
 

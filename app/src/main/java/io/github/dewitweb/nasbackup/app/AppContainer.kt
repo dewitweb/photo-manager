@@ -58,6 +58,8 @@ import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.NasPin
 import io.github.dewitweb.nasbackup.app.delete.nasBaseFolderThere
+import io.github.dewitweb.nasbackup.app.delete.OriginalReader
+import io.github.dewitweb.nasbackup.app.delete.RecycleBinLookup
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteQueue
@@ -66,6 +68,8 @@ import io.github.dewitweb.nasbackup.app.delete.NasDeleteRunner
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker
 import io.github.dewitweb.nasbackup.app.delete.WaitReason
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
+import io.github.dewitweb.nasbackup.app.delete.removeSoleCopy
+import io.github.dewitweb.nasbackup.app.delete.statOnOwn
 import io.github.dewitweb.nasbackup.app.update.AndroidUpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.ApkDownloader
 import io.github.dewitweb.nasbackup.app.update.HttpsTransport
@@ -446,82 +450,46 @@ class AppContainer(private val context: Context) {
         NasImageStore(nasSessions, ThumbnailCache(File(context.cacheDir, "nas-images"), maxBytes = 300L * 1024 * 1024))
     }
 
+    /** Tells the NAS delete dialogs whether a recycle bin folder is there. */
+    val recycleBins: RecycleBinLookup by lazy { RecycleBinLookup(nasSessions, appScope) }
+
     val phoneTrash: PhoneTrash by lazy { PhoneTrash(context) }
 
     val deleteExecutor: DeleteExecutor by lazy {
         DeleteExecutor(
             database,
-            deleteOnNas = { path -> nasSessions.use { NasDeleter().delete(it, path) } },
-            existsOnNas = { path -> nasSessions.use { it.stat(path) != null } },
+            // Own connections: the shared one sends a request again after a reconnect, and may have to be waited for.
+            deleteOnNas = { path, beforeRemove -> nasSessions.useOwn { NasDeleter().delete(it, path, beforeRemove) } },
+            existsOnNas = { path -> nasSessions.useOwn { it.stat(path) != null } },
             trashPhone = phoneTrash::trash,
             settings = { settings.current() },
             mediaScanLock = mediaScanLock,
             nasLock = nasLock,
             phoneState = phoneTrash::state,
-            statOnNas = { path -> nasSessions.use { it.stat(path) } },
+            statOnNas = { path -> statOnOwn(nasSessions, path) },
             requestTrash = phoneTrash::request,
             runLock = dbBackup.runLock,
             restoring = { restoreQueue.allPaths() },
-            deleteSoleOnNas = ::removeSoleCopy,
+            deleteSoleOnNas = { path, beforeRemove ->
+                removeSoleCopy(nasSessions, path, beforeRemove) { e -> Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}") }
+            },
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
         )
     }
 
-    private suspend fun readOriginalForApproval(path: String): io.github.dewitweb.nasbackup.app.delete.OriginalContent? =
-        kotlinx.coroutines.supervisorScope {
-            val value = settings.current()
-            val binding = try {
-                val root = io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
-                io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding(value.deleteScope(), root, root, 0)
-            } catch (_: IllegalArgumentException) {
-                return@supervisorScope null
-            }
-            val deps = nasIndexWorkerDependencies()
-            if (!deps.current(binding)) return@supervisorScope null
-            val remote = try {
-                nasConnector(value.sftpConfigs())()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                return@supervisorScope null
-            }
-            val last = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
-            val work = async(Dispatchers.IO) {
-                val scan = io.github.dewitweb.nasbackup.app.indexing.NasIndexScan(
-                    remote, binding, current = deps::current,
-                    checkCancelled = {
-                        if (!isActive) throw CancellationException("Original check cancelled")
-                        last.set(System.nanoTime())
-                    },
-                )
-                val file = (scan.hashFile(path) as? io.github.dewitweb.nasbackup.app.indexing.NasIndexResult.Done<io.github.dewitweb.nasbackup.app.indexing.NasIndexFile>)?.value
-                val size = file?.node?.size
-                val modified = file?.node?.modifiedAt
-                if (file == null || size == null || modified == null) null else
-                    io.github.dewitweb.nasbackup.app.delete.OriginalContent(binding.scope, path, file.sha256, size, modified.toEpochMilli())
-            }
-            val watchdog = launch(Dispatchers.Default) {
-                while (isActive) {
-                    delay(1_000)
-                    if ((System.nanoTime() - last.get()) / 1_000_000 > 60_000) {
-                        runCatching { remote.close() }
-                        break
-                    }
-                }
-            }
-            try {
-                work.await()
-            } catch (e: CancellationException) {
-                runCatching { remote.close() }
-                throw e
-            } catch (_: Exception) {
-                null
-            } finally {
-                watchdog.cancelAndJoin()
-                runCatching { remote.close() }
-            }
+    private suspend fun readOriginalForApproval(path: String): io.github.dewitweb.nasbackup.app.delete.OriginalContent? {
+        val value = settings.current()
+        val binding = try {
+            val root = io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(value.photoBaseDir)
+            io.github.dewitweb.nasbackup.app.indexing.NasIndexBinding(value.deleteScope(), root, root, 0)
+        } catch (_: IllegalArgumentException) {
+            return null
         }
+        val deps = nasIndexWorkerDependencies()
+        if (!deps.current(binding)) return null
+        return OriginalReader(nasSessions, deps::current).read(binding, path)
+    }
 
     /** This installation's own id for queued NAS deletes; not in backups, so a restored database never runs them. */
     private val installIdentity: InstallIdentity by lazy { InstallIdentity(File(context.noBackupFilesDir, "nas-delete")) }
@@ -933,24 +901,6 @@ class AppContainer(private val context: Context) {
         val current = settings.current()
         if (!current.canConnect) throw NasNotConfiguredException()
         return withContext(Dispatchers.IO) { nasConnector(current.sftpConfigs())() }
-    }
-
-    /** Own connection, never retried: a remove sent once is not sent again to a file that may be new by then. */
-    private suspend fun removeSoleCopy(path: String): Boolean {
-        val remote = connectNas()
-        return withContext(Dispatchers.IO) {
-            try {
-                NasDeleter().deleteSoleCopy(remote, path) { e ->
-                    Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}")
-                }
-            } finally {
-                try {
-                    remote.close()
-                } catch (e: Exception) {
-                    Log.w(MISSING_TAG, "NAS connection not closed: ${e.javaClass.simpleName}")
-                }
-            }
-        }
     }
 
     /** Own NAS connection for one video player; it connects (on the player's loading thread) with the current settings. */
@@ -1376,10 +1326,12 @@ class AppContainer(private val context: Context) {
                         phone.isEmpty -> return@use MissingBlock.SURVIVOR_GONE
                         phone.get() != (snapshot.size to snapshot.modifiedAt) -> return@use MissingBlock.CHANGED
                     }
-                    if (path == null) return@use null
+                    // Without a known content the NAS path is of an older version: a file there is no copy of this one.
+                    if (path == null || snapshot.sha256 == null) return@use null
                     if (!baseThere(path)) return@use MissingBlock.UNKNOWN
                     val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
-                    if (entry.isPresent) MissingBlock.REAPPEARED else null
+                    // A NAS file of another size is no copy of this one either (see NasVerifier); an upload never overwrites it.
+                    if (entry.isPresent && (snapshot.size <= 0 || entry.get().size == snapshot.size)) MissingBlock.REAPPEARED else null
                 }
                 else -> MissingBlock.CHANGED
             }
@@ -1465,9 +1417,9 @@ class AppContainer(private val context: Context) {
         setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
         trashed = deletions.executed.filter { it.phoneTrashed }.map { result -> result.plan.phone.mapTo(HashSet()) { it.key } },
-        decideDelete = { targets, choice ->
+        decideDelete = { targets, choice, shownOnNas ->
             try {
-                deleteExecutor.decide(targets, choice)
+                deleteExecutor.decide(targets, choice, shownOnNas)
             } catch (e: Exception) {
                 if (e !is CancellationException) Log.w(PhoneTrash.TAG, "Cannot decide the grouped delete", e)
                 throw e

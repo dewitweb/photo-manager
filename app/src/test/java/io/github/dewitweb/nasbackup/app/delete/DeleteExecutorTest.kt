@@ -4,8 +4,10 @@
 package io.github.dewitweb.nasbackup.app.delete
 
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
@@ -16,18 +18,35 @@ import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
+import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +58,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeleteExecutorTest {
     private lateinit var db: BackupDatabase
@@ -50,7 +72,26 @@ class DeleteExecutorTest {
     private var mode = PhoneDeleteMode.PHONE_AND_NAS
     private var settings = NasSettings(listOf(NasAddress("nas.local")), "w", "p", photoBaseDir = "/photo")
 
+    /** Runs in the remove call of a NAS file: the NAS did it, but its answer can get lost here. */
     private var afterNasDelete: () -> Unit = {}
+    private var beforeNasStat: () -> Unit = {}
+    private var refuseRemove = false
+    private var removes = 0
+
+    /** A new connection of the NAS delete. */
+    private fun nasFiles(): RemoteFs = nas.connect().let { base ->
+        object : RemoteFs by base {
+            override fun stat(path: String) = beforeNasStat().let { base.stat(path) }
+
+            override fun removeFile(path: String) {
+                removes++
+                if (refuseRemove) throw RemoveRefusedException("permission denied")
+                base.removeFile(path)
+                afterNasDelete()
+            }
+        }
+    }
+
     private var beforeNasDelete: () -> Unit = {}
     private val cleanupFailures = mutableListOf<Exception>()
 
@@ -59,18 +100,22 @@ class DeleteExecutorTest {
 
     /** Phone URIs MediaStore reports in the trash after a confirmed [DeleteExecutor.execute]. */
     private val inTrash = mutableSetOf<String>()
+    private lateinit var identity: InstallIdentity
     private lateinit var queue: NasDeleteQueue
+    private var now = 1_000_000L
+
+    private fun newQueue(identity: InstallIdentity) = NasDeleteQueue(db, identity, scope = { settings.deleteScope() }, clock = { now })
 
     private fun executor(
         runLock: Mutex? = null, scanLock: Mutex = Mutex(), restoring: Set<String> = emptySet(),
         originalContent: suspend (String) -> OriginalContent? = { null },
+        sessions: NasSessionProvider? = null, nasLock: Mutex = Mutex(),
     ) = DeleteExecutor(
         db,
-        deleteOnNas = { p ->
-            nas.connect().use { NasDeleter().delete(it, p) }
-            afterNasDelete()
+        deleteOnNas = { p, beforeRemove ->
+            NasDeleter().delete(nasFiles(), p, beforeRemove)
         },
-        existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
+        existsOnNas = { p -> sessions?.useOwn { it.stat(p) != null } ?: nas.connect().use { it.stat(p) != null } },
         trashPhone = { uris ->
             trashed += uris
             if (confirmTrash) inTrash += uris
@@ -78,13 +123,15 @@ class DeleteExecutorTest {
         },
         settings = { settings.copy(phoneSwipeDelete = mode) },
         mediaScanLock = scanLock,
+        nasLock = nasLock,
         phoneState = { uris -> uris.associateWith { PhoneItemState(trashed = it in inTrash, size = 1, modifiedAt = 1) } },
-        statOnNas = { p -> nas.connect().use { it.stat(p) } },
+        statOnNas = { p -> if (sessions != null) statOnOwn(sessions, p) else nas.connect().use { it.stat(p) } },
         runLock = runLock,
         restoring = { restoring },
-        deleteSoleOnNas = { p ->
+        deleteSoleOnNas = { p, beforeRemove ->
             beforeNasDelete()
-            nas.connect().use { NasDeleter().deleteSoleCopy(it, p) { e -> cleanupFailures += e } }
+            sessions?.let { removeSoleCopy(it, p, beforeRemove) { e -> cleanupFailures += e } }
+                ?: nasFiles().use { NasDeleter().deleteSoleCopy(it, p, beforeRemove) { e -> cleanupFailures += e } }
         },
         queue = queue,
         originalContent = originalContent,
@@ -100,10 +147,13 @@ class DeleteExecutorTest {
 
     @Before
     fun setUp() {
-        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java)
+        // A file database in WAL mode, like the app's: a remove is only sent after a durable record.
+        db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, "delete-${System.nanoTime()}.db")
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .allowMainThreadQueries()
             .build()
-        queue = NasDeleteQueue(db, InstallIdentity(tmp.newFolder("install"), syncDir = {}), scope = { settings.deleteScope() })
+        identity = InstallIdentity(tmp.newFolder("install"), syncDir = {})
+        queue = newQueue(identity)
         nas.put(path, byteArrayOf(1))
         nas.put("/photo/Camera/2026/12/@eaDir/a.jpg/SYNOPHOTO_THUMB_M.jpg", byteArrayOf(2))
     }
@@ -122,7 +172,7 @@ class DeleteExecutorTest {
         db.nasOriginals().protect("host", "/photo", listOf(path))
         var current = OriginalContent(settings.deleteScope(), path, "sha", 1, 1)
         val executor = executor(originalContent = { current })
-        val plan = (executor.decide(DeleteTarget.Nas(path)) as DeleteDecision.Delete).plan
+        val plan = (executor.decide(DeleteTarget.Nas(path, confirmed = true)) as DeleteDecision.Delete).plan
         assertTrue(executor.execute(plan) is DeleteOutcome.Failed)
         val approved = executor.approveOriginal(plan)!!
         current = current.copy(sha256 = "changed")
@@ -135,7 +185,8 @@ class DeleteExecutorTest {
     @Test
     fun `NAS tab delete of a file no longer on the phone removes it with its thumbnails, index entry and lock`() = runTest {
         db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
-        val plan = planFor(DeleteTarget.Nas(path))
+        assertEquals(DeleteDecision.ConfirmNas(path), executor().decide(DeleteTarget.Nas(path)))
+        val plan = planFor(DeleteTarget.Nas(path, confirmed = true))
 
         assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor().execute(plan))
 
@@ -329,7 +380,7 @@ class DeleteExecutorTest {
         db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
         assertTrue(executor().nasFacts(path).phoneCopies.isEmpty())
 
-        val outcome = executor().execute(planFor(DeleteTarget.Nas(path)))
+        val outcome = executor().execute(planFor(DeleteTarget.Nas(path, confirmed = true)))
 
         assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), outcome)
         assertTrue(trashed.isEmpty())
@@ -435,17 +486,16 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `regression - rows are updated when the NAS delete fails after the file itself was removed`() = runTest {
+    fun `regression - a NAS file that looks gone after a remove without an answer is not taken as deleted`() = runTest {
         db.files().upsert(listOf(row(1), row(2)))
         db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
         afterNasDelete = { throw RemoteFsException("connection dropped") }
 
         val outcome = executor().execute(planFor(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_BACK_UP_AGAIN)))
 
-        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), outcome)
-        assertTrue(db.files().byRemotePath(path).isEmpty())
-        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
-        assertNull(db.contentIndex().find("sha1"))
+        assertTrue("$outcome", (outcome as DeleteOutcome.Failed).cause is NasDeleteUnknown)
+        assertEquals(listOf(BackupStatus.NAS_GONE, BackupStatus.NAS_GONE), listOf("media:1", "media:2").map { db.files().get(it)!!.status })
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intentOn(path).let { it.state to it.note })
     }
 
     private val phone = mutableMapOf<String, PhoneItemState>()
@@ -466,28 +516,46 @@ class DeleteExecutorTest {
 
     private fun trashOnPhone(uris: List<String>) = uris.forEach { phone[it] = phone.getValue(it).copy(trashed = true) }
 
-    private fun batchExecutor(max: Int = PhoneTrash.MAX_URIS_PER_REQUEST) = DeleteExecutor(
+    private val nasLock = Mutex()
+    private val claims = DeleteClaims()
+
+    /** Runs while a NAS-tab delete holds the NAS file, before the file is removed. */
+    private var duringNasDelete: suspend () -> Unit = {}
+    private var failRequest = false
+
+    /** Runs before each MediaStore read of the state of phone items, with the number of that read. */
+    private var beforePhoneRead: suspend (Int) -> Unit = {}
+    private var phoneReads = 0
+
+    /** [single]: used for one swipe, whose caller holds the operation ticket instead of the gate. */
+    private fun batchExecutor(max: Int = PhoneTrash.MAX_URIS_PER_REQUEST, single: Boolean = false, nasLock: Mutex = this.nasLock) = DeleteExecutor(
         db,
-        deleteOnNas = { p ->
-            nas.connect().use { NasDeleter().delete(it, p) }
-            afterNasDelete()
+        deleteOnNas = { p, beforeRemove ->
+            duringNasDelete()
+            NasDeleter().delete(nasFiles(), p, beforeRemove)
         },
         existsOnNas = { p -> nas.connect().use { it.stat(p) != null } },
         trashPhone = { uris ->
             // Neither the operation gate nor the scan lock is held while Android's confirmation is on screen.
             assertEquals(0, gateActive)
-            assertFalse(scanLock.isLocked)
+            // A swipe that needs no backup holds the scan lock itself.
+            assertEquals(single, scanLock.isLocked)
             trashed += uris
             answer(uris)
         },
         settings = { settings.copy(phoneSwipeDelete = mode) },
         mediaScanLock = scanLock,
-        phoneState = { uris -> uris.mapNotNull { u -> phone[u]?.let { u to it } }.toMap() },
+        nasLock = nasLock,
+        phoneState = { uris ->
+            beforePhoneRead(++phoneReads)
+            uris.mapNotNull { u -> phone[u]?.let { u to it } }.toMap()
+        },
         statOnNas = { p -> nas.connect().use { it.stat(p) } },
         maxUrisPerRequest = max,
         requestTrash = { id, uris ->
             // Android's request is built under the gate; it is shown and awaited only after the gate is free again.
-            assertEquals(1, gateActive)
+            assertEquals(if (single) 0 else 1, gateActive)
+            if (failRequest) throw IllegalStateException("No request")
             requestIds += id
             built += uris
             val ask: suspend () -> Boolean = {
@@ -499,6 +567,7 @@ class DeleteExecutorTest {
             ask
         },
         queue = queue,
+        claims = claims,
     )
 
     private val built = mutableListOf<List<String>>()
@@ -683,6 +752,741 @@ class DeleteExecutorTest {
         assertEquals(3, report.count(PhoneFate.TRASHED))
         assertTrue(report.nas.isEmpty())
         assertTrue(path in nas.files && "/photo/b.jpg" in nas.files)
+    }
+
+    /** The user edits the phone file in place; no scan has seen it yet. */
+    private fun edit(id: Int) {
+        phone["content://media/$id"] = phone.getValue("content://media/$id").copy(size = 999, modifiedAt = 5_000)
+    }
+
+    private suspend fun swipe(id: Int, choice: PhoneChoice? = null, shownOnNas: Boolean = false, beforeRun: suspend () -> Unit = {}): DeleteOutcome {
+        val ex = batchExecutor(single = true)
+        val plan = (ex.decide(DeleteTarget.Phone(target(id), choice, shownOnNas)) as DeleteDecision.Delete).plan
+        beforeRun()
+        return ex.execute(plan)
+    }
+
+    private fun assertKeptUnproven(outcome: DeleteOutcome, note: BatchNote? = null) {
+        outcome as DeleteOutcome.Failed
+        assertFalse(outcome.phoneTrashed)
+        val why = (outcome.cause as BackupUnproven).note
+        assertTrue("$why", if (note != null) why == note else why == BatchNote.CHANGED || why == BatchNote.NOT_BACKED_UP)
+        assertTrue(built.isEmpty() && trashed.isEmpty())
+        assertTrue(phone.values.none { it.trashed })
+        assertTrue(path in nas.files)
+    }
+
+    private fun assertTrashedWithoutBackup(outcome: DeleteOutcome) {
+        outcome as DeleteOutcome.Failed
+        assertTrue(outcome.phoneTrashed)
+        assertTrue(outcome.cause is TrashedWithoutBackup)
+    }
+
+    @Test
+    fun `regression - a photo edited after its backup stays on the phone in phone-if-on-NAS mode`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        edit(1)
+
+        assertKeptUnproven(swipe(1))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `regression - a grouped delete in phone-if-on-NAS mode keeps only the photo edited after its backup and tells it`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2, "/photo/b.jpg").copy(sha256 = "sha2"), row(3, "/photo/c.jpg").copy(sha256 = "sha3"))
+        edit(2)
+
+        val report = runBatch(1, 2, 3)
+
+        assertEquals(
+            mapOf("media:1" to (PhoneFate.TRASHED to null), "media:2" to (PhoneFate.SKIPPED to BatchNote.CHANGED), "media:3" to (PhoneFate.TRASHED to null)),
+            report.fates(),
+        )
+        assertEquals(listOf(listOf("content://media/1", "content://media/3")), built)
+        assertFalse(report.complete)
+        assertTrue(path in nas.files && "/photo/b.jpg" in nas.files && "/photo/c.jpg" in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `an unchanged photo is deleted in phone-if-on-NAS mode without a second notice and keeps its evidence`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        val ex = batchExecutor(single = true)
+        val plan = (ex.decide(DeleteTarget.Phone(target(1))) as DeleteDecision.Delete).plan
+        assertTrue(plan.requireBackup)
+        val outcomes = mutableListOf<DeleteOutcome>()
+        val controller = DeletionController(backgroundScope, { p -> ex.execute(p).also { outcomes += it } }, undoMillis = 0)
+        val notices = mutableListOf<DeletionNotice>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.notices.toList(notices) }
+
+        val ticket = controller.schedule(plan)
+        controller.hidden.first { it.isEmpty() }
+
+        assertEquals(listOf<DeleteOutcome>(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false)), outcomes)
+        assertEquals(listOf<DeletionNotice>(DeletionNotice.Scheduled(ticket, plan)), notices)
+        val evidence = db.files().get("media:1")!!
+        assertEquals(BackupStatus.PHONE_GONE to DELETED_IN_APP, evidence.status to evidence.lastError)
+        assertTrue(path in nas.files)
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a photo whose backup row changed during the undo time stays on the phone`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        val changed = listOf(
+            row(1, status = BackupStatus.PENDING), row(1, status = BackupStatus.NAS_GONE), row(1, remotePath = null), row(1).copy(sha256 = null),
+            row(1).copy(uri = "content://media/9"),
+        )
+        changed.forEach { now ->
+            db.files().upsert(listOf(row(1)))
+            assertKeptUnproven(swipe(1) { db.files().upsert(listOf(now)) })
+            assertEquals(now, db.files().get("media:1"))
+        }
+        db.files().upsert(listOf(row(1)))
+        assertKeptUnproven(swipe(1) { db.files().delete(listOf("media:1")) })
+    }
+
+    @Test
+    fun `a photo or row that changes between the first check and Android's request stays on the phone`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        // The second read is the check right before the request.
+        beforePhoneRead = { read -> if (read == 2) edit(1) }
+        assertKeptUnproven(swipe(1))
+
+        onPhone(row(1))
+        phoneReads = 0
+        beforePhoneRead = { read -> if (read == 2) db.files().upsert(listOf(row(1, status = BackupStatus.PENDING))) }
+        assertKeptUnproven(swipe(1))
+    }
+
+    @Test
+    fun `other modes and an answer to a question that showed no backup still delete an edited photo`() = runTest {
+        val done = DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false)
+        mode = PhoneDeleteMode.PHONE_ONLY
+        onPhone(row(1))
+        edit(1)
+        assertEquals(done, swipe(1))
+
+        mode = PhoneDeleteMode.ASK
+        onPhone(row(2, remotePath = null, status = BackupStatus.PENDING))
+        edit(2)
+        assertEquals(true, (batchExecutor().decide(DeleteTarget.Phone(target(2))) as DeleteDecision.NeedsChoice).notOnNas)
+        assertEquals(done, swipe(2, PhoneChoice.PHONE_ONLY))
+
+        // Another NAS file: the first one still has the evidence of the deleted photo.
+        onPhone(row(3, "/photo/c.jpg"))
+        edit(3)
+        val both = swipe(3, PhoneChoice.PHONE_AND_NAS)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasKept = NasKeepReason.NOT_BACKED_UP), both)
+        assertTrue("/photo/c.jpg" in nas.files)
+    }
+
+    @Test
+    fun `phone only after a question that showed the photo on the NAS keeps it once it is edited or no longer backed up`() = runTest {
+        mode = PhoneDeleteMode.ASK
+        onPhone(row(1))
+        assertEquals(false, (batchExecutor().decide(DeleteTarget.Phone(target(1))) as DeleteDecision.NeedsChoice).notOnNas)
+        assertKeptUnproven(swipe(1, PhoneChoice.PHONE_ONLY, shownOnNas = true) { db.files().upsert(listOf(row(1, status = BackupStatus.PENDING))) })
+        // Already changed when the answer is decided.
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor().decide(DeleteTarget.Phone(target(1), PhoneChoice.PHONE_ONLY, shownOnNas = true)))
+
+        db.files().upsert(listOf(row(1)))
+        edit(1)
+        assertKeptUnproven(swipe(1, PhoneChoice.PHONE_ONLY, shownOnNas = true))
+    }
+
+    @Test
+    fun `phone only for a group keeps edited and no longer backed up photos, but not the one shown as not on the NAS`() = runTest {
+        mode = PhoneDeleteMode.ASK
+        onPhone(
+            row(1).copy(sha256 = "s1"), row(2, "/photo/b.jpg").copy(sha256 = "s2"), row(3, "/photo/c.jpg").copy(sha256 = "s3"),
+            row(4, remotePath = null, status = BackupStatus.PENDING).copy(sha256 = null),
+        )
+        val ex = batchExecutor()
+        val targets = (1..4).map(::target)
+        val question = ex.decide(targets) as BatchDecision.NeedsChoice
+        db.files().upsert(listOf(row(3, "/photo/c.jpg", status = BackupStatus.NAS_GONE)))
+        edit(2)
+        edit(4)
+        val plan = (ex.decide(targets, PhoneChoice.PHONE_ONLY, question.shownOnNas) as BatchDecision.Delete).plan
+
+        val report = ex.executeBatch(plan, gate)
+
+        assertEquals(
+            mapOf(
+                "media:3" to (PhoneFate.SKIPPED to BatchNote.NOT_ON_NAS), "media:1" to (PhoneFate.TRASHED to null),
+                "media:2" to (PhoneFate.SKIPPED to BatchNote.CHANGED), "media:4" to (PhoneFate.TRASHED to null),
+            ),
+            report.fates(),
+        )
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `a photo edited while Android asks is reported as in the trash without a backup`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        answer = { uris -> edit(1); trashOnPhone(uris); true }
+
+        assertTrashedWithoutBackup(swipe(1))
+        assertEquals(row(1), db.files().get("media:1"))
+
+        onPhone(row(1))
+        val report = runBatch(1)
+        assertEquals(PhoneFate.TRASHED to BatchNote.CHANGED, report.fates()["media:1"])
+        assertTrashedWithoutBackup(report.results.single().outcome)
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `a NAS copy found missing while Android asks is reported and its row stays as evidence`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        val other = row(2, "/photo/b.jpg").copy(sha256 = "sha2")
+        onPhone(row(1), other)
+        val gone = row(1, status = BackupStatus.NAS_GONE)
+        answer = { uris -> trashOnPhone(uris); db.files().upsert(listOf(gone)); true }
+
+        assertTrashedWithoutBackup(swipe(1))
+        assertEquals(gone, db.files().get("media:1"))
+
+        onPhone(row(1))
+        val report = runBatch(1, 2)
+        assertEquals(mapOf("media:1" to (PhoneFate.TRASHED to BatchNote.NOT_BACKED_UP), "media:2" to (PhoneFate.TRASHED to null)), report.fates())
+        assertEquals(gone, db.files().get("media:1"))
+        assertEquals(DELETED_IN_APP, db.files().get("media:2")!!.lastError)
+        assertFalse(report.complete)
+    }
+
+    @Test
+    fun `a scan that marks the photo as removed while Android asks does not make its delete look unsafe`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        answer = { uris -> trashOnPhone(uris); db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE))); true }
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+    }
+
+    @Test
+    fun `a photo whose backup cannot be checked after Android's answer is never reported as done`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        answer = { uris -> trashOnPhone(uris); failRowUpdates(); true }
+
+        assertTrashedWithoutBackup(swipe(1))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    private val nasPlan = DeletePlan(nasPath = path, keptOnPhone = setOf("media:1"))
+
+    private fun assertNasKept(outcome: DeleteOutcome, phoneCopyGone: Boolean) {
+        assertEquals(phoneCopyGone, ((outcome as DeleteOutcome.Failed).cause as NasDeleteRefused).phoneCopyGone)
+        assertFalse(outcome.phoneTrashed)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `phone-if-on-NAS mode deletes a photo while a backup holds the NAS lock`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2, "/photo/b.jpg").copy(sha256 = "sha2"))
+        nasLock.withLock {
+            assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+            assertTrue(runBatch(2).complete)
+        }
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a photo stays on the phone while its NAS copy is being deleted`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        var checked = false
+        duringNasDelete = {
+            assertKeptUnproven(swipe(1), BatchNote.NAS_DELETING)
+            val report = runBatch(1)
+            assertEquals(PhoneFate.SKIPPED to BatchNote.NAS_DELETING, report.fates()["media:1"])
+            assertFalse(report.complete)
+            checked = true
+        }
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), batchExecutor(single = true).execute(nasPlan))
+
+        assertTrue(checked)
+        assertTrue(claims.isEmpty)
+        assertFalse(phone.getValue("content://media/1").trashed)
+    }
+
+    @Test
+    fun `a NAS copy stays while a phone delete that needs it waits for Android, also after the app moved it`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        val moved = "/photo/App/2026/12/a.jpg"
+        onPhone(row(1))
+        answer = { uris ->
+            assertNasKept(batchExecutor(single = true).execute(nasPlan), phoneCopyGone = false)
+            // Its path is free, but the row that uses it is claimed.
+            nas.put(moved, byteArrayOf(1))
+            db.files().moveRemotePath(path, moved)
+            assertNasKept(batchExecutor(single = true).execute(DeletePlan(nasPath = moved)), phoneCopyGone = false)
+            assertTrue(moved in nas.files)
+            trashOnPhone(uris)
+            true
+        }
+
+        // The app moved the NAS copy itself: still the same backup.
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+        assertEquals(moved to DELETED_IN_APP, db.files().get("media:1")!!.let { it.remotePath to it.lastError })
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a keep-on-phone NAS delete that waited for a backup keeps the NAS copy once the phone copy is gone`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        val ex = batchExecutor(single = true)
+        val plan = (ex.decide(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_BACK_UP_AGAIN)) as DeleteDecision.Delete).plan
+        assertEquals(nasPlan, plan)
+        nasLock.lock()
+        val waiting = async { ex.execute(plan) }
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+        assertFalse(waiting.isCompleted)
+        nasLock.unlock()
+
+        assertNasKept(waiting.await(), phoneCopyGone = true)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertTrue(claims.isEmpty)
+        // Chosen after the phone copy went: nothing is planned at all.
+        assertEquals(DeleteDecision.PhoneCopiesGone, ex.decide(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_EXCLUDED)))
+    }
+
+    @Test
+    fun `claims are free after an error, a decline and a cancellation of a phone delete`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2, "/photo/b.jpg").copy(sha256 = "sha2"))
+        var held = 0
+        answer = { held += if (claims.isEmpty) 0 else 1; false }
+        assertEquals(DeleteOutcome.Cancelled, swipe(1))
+        answer = { held += if (claims.isEmpty) 0 else 1; throw IllegalStateException("no dialog") }
+        assertTrue(swipe(1) is DeleteOutcome.Failed)
+        assertEquals(2, held)
+        assertTrue(claims.isEmpty)
+
+        // The request cannot be built.
+        failRequest = true
+        assertTrue(swipe(1) is DeleteOutcome.Failed)
+        assertTrue(claims.isEmpty)
+        failRequest = false
+
+        answer = { throw CancellationException("process died") }
+        try {
+            runBatch(1, 2, max = 1)
+            fail("The delete must stop with the process")
+        } catch (_: CancellationException) {
+        }
+        assertTrue(claims.isEmpty)
+
+        // The check of the second item fails after the first one was claimed.
+        db.openHelper.writableDatabase.execSQL("DROP TABLE nas_delete_intents")
+        assertEquals(setOf(BatchNote.FAILED), runBatch(1, 2).phone.map { it.note }.toSet())
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `claims are free after a refused, failed and cancelled NAS delete`() = runTest {
+        onPhone(row(1))
+        duringNasDelete = { throw CancellationException("process died") }
+        try {
+            batchExecutor(single = true).execute(nasPlan)
+            fail("The delete must stop with the process")
+        } catch (_: CancellationException) {
+        }
+        assertTrue(claims.isEmpty)
+        assertFalse(nasLock.isLocked)
+
+        duringNasDelete = { throw RemoteFsException("connection dropped") }
+        assertTrue(batchExecutor(single = true).execute(nasPlan) is DeleteOutcome.Failed)
+        assertTrue(claims.isEmpty)
+        // Nothing was sent: its backup stands.
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a NAS delete without any answer from the NAS leaves no row that proves a backup`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(
+            row(1), row(2), row(3, status = BackupStatus.PHONE_GONE), row(4, status = BackupStatus.PHONE_GONE).copy(lastError = DELETED_IN_APP),
+            row(5, "/photo/b.jpg").copy(sha256 = "sha2"),
+        )
+        // The file is removed, then the connection is gone for good.
+        afterNasDelete = { nas.failConnects = 1; throw RemoteFsException("connection dropped") }
+
+        val outcome = batchExecutor(single = true).execute(nasPlan) as DeleteOutcome.Failed
+
+        assertTrue("${outcome.cause}", outcome.cause is NasDeleteUnknown)
+        assertEquals(
+            listOf(
+                BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED,
+                BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, BackupStatus.BOTH_GONE to DELETED_IN_APP, BackupStatus.DONE to null,
+            ),
+            (1..5).map { id -> db.files().get("media:$id")!!.let { it.status to it.lastError } },
+        )
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor().decide(DeleteTarget.Phone(target(1))))
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a NAS delete that failed before its remove keeps every row, one without an answer takes their proof`() = runTest {
+        onPhone(row(1), row(2, status = BackupStatus.PHONE_GONE))
+        fun assertKept(outcome: DeleteOutcome, unknownFirst: Boolean) {
+            val cause = (outcome as DeleteOutcome.Failed).cause
+            assertEquals("$cause", unknownFirst, cause is RemoveResultUnknown)
+            assertTrue(path in nas.files)
+        }
+        suspend fun states() = listOf(1, 2).map { db.files().get("media:$it")!!.status }
+        val before = listOf(BackupStatus.DONE, BackupStatus.PHONE_GONE)
+
+        // Offline: only the connect is tried, no question about the file follows.
+        nas.failConnects = 1
+        assertKept(batchExecutor(single = true).execute(nasPlan), unknownFirst = false)
+        assertEquals(before, states())
+        // The connection drops at the check before the remove, and the NAS stays away.
+        beforeNasStat = { nas.failConnects = 1; throw RemoteFsException("connection dropped") }
+        assertKept(batchExecutor(single = true).execute(nasPlan), unknownFirst = false)
+        assertEquals(before, states())
+        // Nothing was sent, so nothing is left to review.
+        assertTrue(intents().isEmpty())
+        beforeNasStat = {}
+        nas.failConnects = 0
+        // The remove got no answer, but the NAS still has the file.
+        afterNasDelete = { nas.put(path, byteArrayOf(1)); throw RemoteFsException("connection dropped") }
+        assertKept(batchExecutor(single = true).execute(nasPlan), unknownFirst = true)
+        assertEquals(listOf(BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE), states())
+        assertEquals(IntentState.NEEDS_REVIEW, intentOn(path).state)
+        assertTrue(claims.isEmpty)
+    }
+
+    /** The user closes the request on [path] once that is allowed. */
+    private suspend fun endRequest() {
+        now += NasDeleteQueue.CLOSE_AFTER_MS
+        assertEquals(CloseResult.CLOSED, queue.closeReview(intents().single { !it.state.terminal }.id, ReviewDecision.ACKNOWLEDGE))
+    }
+
+    private suspend fun assertPhoneStays(vararg ids: Int) {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        built.clear()
+        trashed.clear()
+        ids.forEach { id ->
+            assertEquals("$id", BackupStatus.DONE, db.files().get("media:$id")!!.status)
+            assertKeptUnproven(swipe(id), BatchNote.NAS_DELETE_OPEN)
+            assertEquals(PhoneFate.SKIPPED to BatchNote.NAS_DELETE_OPEN, runBatch(id).fates()["media:$id"])
+        }
+    }
+
+    @Test
+    fun `regression - no record made after a remove without an answer proves a backup while the NAS may still finish it`() = runTest {
+        val scanned = ScannedFile("media:4", "media", "content://media/4", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)
+        onPhone(row(1), row(2), row(3, remotePath = null, status = BackupStatus.PENDING), row(4, remotePath = null, status = BackupStatus.PENDING), row(5))
+        db.files().delete(listOf("media:4", "media:5"))
+        // The answer is lost and the NAS did not remove the file yet.
+        afterNasDelete = { nas.put(path, byteArrayOf(1)); throw RemoteFsException("timeout") }
+        assertTrue(batchExecutor(single = true).execute(nasPlan) is DeleteOutcome.Failed)
+
+        // A NAS check, an upload that finds the content on the NAS, "Search on phone" and a restore.
+        NasVerifier(db.files(), { { nas.connect() } }).verify(settings)
+        db.files().markDone("media:3", "sha1", path, 1)
+        assertTrue(db.files().saveFound(scanned, "sha1", path))
+        db.files().recordRestored(row(5))
+
+        assertPhoneStays(1, 2, 3, 4, 5)
+
+        // Closing it takes the proof from all of them; only a NAS check after that gives it back.
+        endRequest()
+        (1..5).forEach { assertEquals(BackupStatus.NAS_GONE, db.files().get("media:$it")!!.status) }
+        NasVerifier(db.files(), { { nas.connect() } }).verify(settings)
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+    }
+
+    @Test
+    fun `regression - a new photo uploaded to the path of a removed one never proves a backup of the removed one`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(3, remotePath = null, status = BackupStatus.PENDING).copy(sha256 = null))
+        // The NAS removed photo 1, but its answer is lost.
+        afterNasDelete = { throw RemoteFsException("timeout") }
+        assertTrue(batchExecutor(single = true).execute(nasPlan) is DeleteOutcome.Failed)
+        assertFalse(path in nas.files)
+
+        // Another photo with the same name, month and size goes to the free path.
+        nas.put(path, byteArrayOf(3))
+        db.files().markDone("media:3", "sha3", path, 1)
+        endRequest()
+        NasVerifier(db.files(), { { nas.connect() } }).verify(settings)
+
+        assertEquals(BackupStatus.DONE, db.files().get("media:3")!!.status)
+        assertEquals(BackupStatus.NAS_GONE to null, db.files().get("media:1")!!.let { it.status to it.sha256 })
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor(single = true).decide(DeleteTarget.Phone(target(1))))
+        // Nor is photo 1 a phone copy of that NAS file.
+        assertEquals(listOf(target(3)), batchExecutor(single = true).nasFacts(path).phoneCopies.map { it.target })
+    }
+
+    @Test
+    fun `regression - a crash after the remove was sent never leaves proof of a backup`() = runTest {
+        onPhone(row(1), row(2))
+        // The process dies while the NAS has the remove: its request is on disk, its rows still say backed up.
+        var atRemove: IntentState? = null
+        afterNasDelete = { atRemove = runBlocking { intentOn(path).state } }
+        failRowUpdates()
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER process_died BEFORE UPDATE ON nas_delete_intents BEGIN SELECT RAISE(ABORT, 'process died'); END",
+        )
+        assertTrue(batchExecutor(single = true).execute(nasPlan) is DeleteOutcome.Failed)
+        assertEquals(IntentState.SENT, atRemove)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER process_died")
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_updates")
+        nas.put(path, byteArrayOf(1))
+
+        // A new process of the same installation.
+        queue = newQueue(InstallIdentity(java.io.File(tmp.root, "install"), syncDir = {}))
+        assertEquals(IntentState.SENT, intentOn(path).state)
+        assertPhoneStays(1, 2)
+        assertFalse(queue.recover())
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intentOn(path).let { it.state to it.note })
+        assertPhoneStays(1, 2)
+    }
+
+    @Test
+    fun `regression - no second remove is sent while an earlier delete of the NAS file is open`() = runTest {
+        onPhone(row(1))
+        afterNasDelete = { nas.put(path, byteArrayOf(1)); throw RemoteFsException("timeout") }
+        batchExecutor(single = true).execute(nasPlan)
+        assertEquals(1, removes)
+
+        fun assertOpen(outcome: DeleteOutcome) = assertTrue("$outcome", (outcome as DeleteOutcome.Failed).cause is NasDeleteOpen)
+        assertOpen(batchExecutor(single = true).execute(nasPlan))
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        assertOpen(executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))))
+        // Also when the earlier one is only seen at the last moment.
+        val late = queue.directDelete(path, AfterNasDelete.BACK_UP_AGAIN, null)
+        assertTrue(runCatching { queue.markDirectSent(late) }.exceptionOrNull() is NasDeleteOpen)
+        assertEquals(1, removes)
+        assertEquals(1, intents().size)
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a remove the NAS refused keeps the backup and leaves nothing to review`() = runTest {
+        onPhone(row(1))
+        refuseRemove = true
+        val direct = batchExecutor(single = true).execute(nasPlan) as DeleteOutcome.Failed
+        assertTrue("${direct.cause}", direct.cause is RemoveRefusedException)
+        assertEquals(IntentState.KEPT, intentOn(path).state)
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+
+        val sole = executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) as DeleteOutcome.Failed
+        assertTrue("${sole.cause}", sole.cause is RemoveRefusedException)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertTrue(intents().all { it.state == IntentState.KEPT })
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `regression - a remove that cannot be recorded first is not sent`() = runTest {
+        onPhone(row(1))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_intents BEFORE INSERT ON nas_delete_intents BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        assertTrue(batchExecutor(single = true).execute(nasPlan) is DeleteOutcome.Failed)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        assertTrue(executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) is DeleteOutcome.Failed)
+
+        assertEquals(0, removes)
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a normal NAS delete ends its request, also for a file without a backup record`() = runTest {
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor().execute(DeletePlan(nasPath = path)))
+        assertEquals(IntentState.DONE to null, intentOn(path).let { it.state to it.note })
+        assertFalse(queue.openOn(path))
+        assertFalse(queue.recover())
+        // Already gone: nothing is sent, so there is no new request.
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor().execute(DeletePlan(nasPath = path)))
+        assertEquals(1, intents().size)
+        assertEquals(1, removes)
+    }
+
+    @Test
+    fun `a NAS delete once started is finished and recorded when its caller is cancelled`() = runTest {
+        onPhone(row(1))
+        val started = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        duringNasDelete = { started.complete(Unit); go.await() }
+        afterNasDelete = { nas.failConnects = 1; throw RemoteFsException("connection dropped") }
+        val delete = launch { batchExecutor(single = true).execute(nasPlan) }
+        started.await()
+        delete.cancel()
+        assertTrue(nasLock.isLocked)
+        go.complete(Unit)
+        delete.join()
+
+        assertFalse(path in nas.files)
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+        assertTrue(claims.isEmpty)
+        assertFalse(nasLock.isLocked)
+    }
+
+    @Test
+    fun `a NAS file locked while its delete waited for a backup is kept`() = runTest {
+        onPhone(row(1))
+        nasLock.lock()
+        val asked = CompletableDeferred<Unit>()
+        val signalling = object : Mutex by nasLock {
+            override suspend fun lock(owner: Any?) {
+                asked.complete(Unit)
+                nasLock.lock(owner)
+            }
+        }
+        val waiting = async(UnconfinedTestDispatcher(testScheduler)) { batchExecutor(single = true, nasLock = signalling).execute(nasPlan) }
+        // Its first lock check is done once it asks for the NAS lock.
+        asked.await()
+        db.locks().lock(LockEntity(LockScope.NAS, path))
+        assertFalse(waiting.isCompleted)
+        nasLock.unlock()
+
+        assertEquals(DeleteOutcome.Locked, waiting.await())
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `a confirmed NAS delete that cannot be recorded is reported as such`() = runTest {
+        onPhone(row(1))
+        duringNasDelete = { failRowUpdates() }
+
+        val outcome = batchExecutor(single = true).execute(nasPlan) as DeleteOutcome.Failed
+
+        assertTrue("${outcome.cause}", outcome.cause is NasCopyUnrecorded)
+        assertFalse(path in nas.files)
+        assertTrue(claims.isEmpty)
+        // Its row still says backed up, but the open request takes that away.
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.ACK_UNRECORDED, intentOn(path).let { it.state to it.note })
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        assertEquals(PhoneFate.SKIPPED to BatchNote.NAS_DELETE_OPEN, runBatch(1).fates()["media:1"])
+    }
+
+    @Test
+    fun `regression - a photo taken back from the trash stays after the user closed the sent request for its NAS copy`() = runTest {
+        onPhone(row(1))
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasQueued = true), swipe(1))
+        built.clear()
+        trashed.clear()
+        // The remove went out and got no answer.
+        db.openHelper.writableDatabase.execSQL("UPDATE nas_delete_intents SET state = 'NEEDS_REVIEW', note = 'SENT_UNKNOWN', sent_at = 1")
+        phone["content://media/1"] = phone.getValue("content://media/1").copy(trashed = false)
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+
+        // Closed in the undo time of the delete, and before a new one.
+        assertKeptUnproven(swipe(1) {
+            now += NasDeleteQueue.CLOSE_AFTER_MS
+            assertEquals(CloseResult.CLOSED, queue.closeReview(intentOn(path).id, ReviewDecision.ACKNOWLEDGE))
+        }, BatchNote.NOT_BACKED_UP)
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor(single = true).decide(DeleteTarget.Phone(target(1))))
+        assertEquals(BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, db.files().get("media:1")!!.let { it.status to it.lastError })
+    }
+
+    @Test
+    fun `regression - a photo taken back from the trash stays while the old request to delete its NAS copy is open`() = runTest {
+        onPhone(row(1))
+        // From both while the NAS is offline: the NAS file waits.
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false, nasQueued = true), swipe(1))
+        built.clear()
+        trashed.clear()
+        // Taken back from Android's trash and seen by a scan.
+        phone["content://media/1"] = phone.getValue("content://media/1").copy(trashed = false)
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+        assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        assertKeptUnproven(swipe(1), BatchNote.NAS_DELETE_OPEN)
+        assertEquals(PhoneFate.SKIPPED to BatchNote.NAS_DELETE_OPEN, runBatch(1).fates()["media:1"])
+
+        // The NAS is back: the old request does not remove the copy.
+        val runner = NasDeleteRunner(
+            queue, identity, settings = { settings }, connect = { nas.connect() }, forget = batchExecutor()::forgetSent, gate = { AutoCloseable {} },
+            runLock = null, mediaScanLock = scanLock, nasLock = nasLock, phoneStates = { uris -> phone.filterKeys { it in uris } },
+        )
+        runner.run()
+        assertTrue(path in nas.files)
+        assertFalse(intentOn(path).sent)
+        assertTrue(claims.isEmpty)
+    }
+
+    @Test
+    fun `regression - a single delete that MediaStore does not confirm is reported as unknown`() = runTest {
+        fun assertUnknown(outcome: DeleteOutcome) {
+            assertTrue((outcome as DeleteOutcome.Failed).cause is TrashUnknown)
+            assertFalse(outcome.phoneTrashed)
+        }
+        for (deleteMode in listOf(PhoneDeleteMode.PHONE_IF_ON_NAS, PhoneDeleteMode.PHONE_AND_NAS)) {
+            mode = deleteMode
+            for (ok in listOf(true, false)) {
+                onPhone(row(1))
+                // MediaStore leaves out an item it cannot read.
+                answer = { uris -> uris.forEach(phone::remove); ok }
+                assertUnknown(swipe(1))
+            }
+            onPhone(row(1))
+            phoneReads = 0
+            answer = { uris -> trashOnPhone(uris); true }
+            beforePhoneRead = { read -> if (read == 3) throw IllegalStateException("MediaStore is gone") }
+            assertUnknown(swipe(1))
+            beforePhoneRead = {}
+            // Confirmed, but not in the trash.
+            onPhone(row(1))
+            queue.intents.first().forEach { queue.cancel(it.id) }
+            answer = { true }
+            assertUnknown(swipe(1))
+        }
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a photo whose row was resolved by a duplicate while Android asks still counts as backed up`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1), row(2))
+        answer = { uris -> trashOnPhone(uris); db.files().delete(listOf("media:1")); true }
+        assertEquals(DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false), swipe(1))
+
+        // No other file has this content on the NAS.
+        db.files().upsert(listOf(row(2, status = BackupStatus.NAS_GONE)))
+        onPhone(row(1))
+        assertTrashedWithoutBackup(swipe(1))
+    }
+
+    @Test
+    fun `phone-if-on-NAS mode deletes nothing when MediaStore cannot be read, and a decline stays cancelled`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        for (failing in 1..2) {
+            phoneReads = 0
+            beforePhoneRead = { read -> if (read == failing) throw IllegalStateException("MediaStore is gone") }
+            assertFalse((swipe(1) as DeleteOutcome.Failed).phoneTrashed)
+            assertTrue(built.isEmpty())
+        }
+
+        beforePhoneRead = {}
+        answer = { false }
+        assertEquals(DeleteOutcome.Cancelled, swipe(1))
+        assertEquals(row(1), db.files().get("media:1"))
     }
 
     @Test
@@ -920,6 +1724,8 @@ class DeleteExecutorTest {
         assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
     }
 
+    private fun keptFor(outcome: DeleteOutcome) = ((outcome as DeleteOutcome.Failed).cause as? SoleCopyKept)?.reason
+
     @Test
     fun `regression - a last NAS copy is kept unless it is unchanged since shown, alone and no other work runs`() = runTest {
         db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
@@ -927,12 +1733,14 @@ class DeleteExecutorTest {
         val busy = Mutex().also { it.lock() }
 
         assertTrue(executor().execute(plan.copy(nasPin = null)) is DeleteOutcome.Failed)
-        assertTrue(executor().execute(plan.copy(nasPin = NasPin(1, 5))) is DeleteOutcome.Failed)
-        assertTrue(executor(runLock = busy).execute(plan) is DeleteOutcome.Failed)
-        assertTrue(executor(scanLock = busy).execute(plan) is DeleteOutcome.Failed)
-        assertTrue(executor(restoring = setOf(path)).execute(plan) is DeleteOutcome.Failed)
+        assertEquals(SoleCopyKeep.CHANGED, keptFor(executor().execute(plan.copy(nasPin = NasPin(1, 5)))))
+        listOf(executor(runLock = busy), executor(scanLock = busy), executor(nasLock = busy)).forEach {
+            // The true reason, not an unreachable NAS.
+            assertTrue((it.execute(plan) as DeleteOutcome.Failed).cause is NasDeleteBusy)
+        }
+        assertEquals(SoleCopyKeep.RESTORING, keptFor(executor(restoring = setOf(path)).execute(plan)))
         db.contentIndex().put(ContentIndexEntity("other", path, 1))
-        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        assertEquals(SoleCopyKeep.CHANGED, keptFor(executor().execute(plan)))
         db.contentIndex().deleteByPath(path)
         nas.dirs.remove("/photo")
         assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
@@ -947,19 +1755,125 @@ class DeleteExecutorTest {
         db.contentIndex().put(ContentIndexEntity("sha1", path, 1))
         val plan = DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))
 
-        // The connection drops before the NAS answered.
+        suspend fun state() = db.files().get("media:1")!!.let { it.status to it.lastError }
+
+        // The connection drops before the remove was sent.
         beforeNasDelete = { throw RemoteFsException("connection dropped") }
-        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        val notSent = executor().execute(plan) as DeleteOutcome.Failed
+        assertTrue("${notSent.cause}", notSent.cause is RemoteFsException)
         assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PHONE_GONE to null, state())
+        // The remove got no answer, but the NAS still has the file.
+        beforeNasDelete = {}
+        afterNasDelete = { nas.put(path, byteArrayOf(1)); throw RemoteFsException("connection dropped") }
+        val stillThere = executor().execute(plan) as DeleteOutcome.Failed
+        assertTrue("${stillThere.cause}", stillThere.cause is RemoveResultUnknown)
+        assertEquals(BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, state())
+        afterNasDelete = {}
+        endRequest()
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
         // The share is unmounted after the checks: the file looks gone, but no remove was confirmed.
         beforeNasDelete = {
             nas.dirs.remove("/photo")
             nas.files.remove(path)
         }
-        assertTrue(executor().execute(plan) is DeleteOutcome.Failed)
+        val unknown = executor().execute(plan) as DeleteOutcome.Failed
 
-        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertTrue("${unknown.cause}", unknown.cause is NasDeleteUnknown)
+        assertEquals(BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, state())
         assertEquals(path, db.contentIndex().find("sha1")?.remotePath)
         assertTrue(cleanupFailures.isEmpty())
+    }
+
+    @Test
+    fun `regression - a last NAS copy is kept and its locks are free when a connect gets no answer in time`() = runBlocking {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        // The connects of a delete: the look at the base folder, the look at the file, the remove.
+        for (hangs in 1..3) {
+            val answer = CountDownLatch(1)
+            val connects = AtomicInteger()
+            val scope = CoroutineScope(SupervisorJob())
+            val connect = {
+                if (connects.incrementAndGet() >= hangs) answer.await()
+                nasFiles()
+            }
+            val sessions = NasSessionProvider({ settings }, scope, { connect }, connectLimitMillis = 500)
+            val locks = List(3) { Mutex() }
+            val delete = scope.async {
+                executor(runLock = locks[0], scanLock = locks[1], nasLock = locks[2], sessions = sessions)
+                    .execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0)))
+            }
+
+            val result = withTimeoutOrNull(10_000) { runCatching { delete.await() } }
+            val locked = locks.any { it.isLocked }
+            answer.countDown()
+
+            val cause = result?.fold({ (it as? DeleteOutcome.Failed)?.cause }, { it })
+            assertTrue("$hangs: $result", cause is RemoteFsException)
+            assertFalse(locked)
+            assertEquals(hangs, connects.get())
+            assertTrue(path in nas.files)
+            assertEquals(BackupStatus.PHONE_GONE to null, db.files().get("media:1")!!.let { it.status to it.lastError })
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `regression - a remove of a last NAS copy that gets no answer in time is sent once and stays unknown`() = runBlocking {
+        // The NAS did it or not: without an answer nobody knows.
+        for (done in listOf(true, false)) {
+            nas.put(path, byteArrayOf(1))
+            db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+            val away = CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob())
+            val removes = AtomicInteger()
+            val connect = {
+                if (removes.get() > 0) away.await()
+                val base = nas.connect()
+                object : RemoteFs by base {
+                    override fun removeFile(path: String) {
+                        removes.incrementAndGet()
+                        if (done) base.removeFile(path)
+                        base.close()
+                        throw RemoteFsException("SFTP removeFile $path failed: Timeout expired")
+                    }
+
+                    override fun stat(path: String) =
+                        if (removes.get() > 0) throw RemoteFsException("connection closed") else base.stat(path)
+                }
+            }
+            val sessions = NasSessionProvider({ settings }, scope, { connect }, connectLimitMillis = 1_000)
+            // The shared connection is in use already, so it would reconnect and repeat.
+            sessions.use { it.stat("/") }
+
+            val delete = scope.async { executor(sessions = sessions).execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) }
+            // A wrongly repeated connect may go on now, so that a second remove is seen.
+            val outcome = withTimeoutOrNull(5_000) { delete.await() } ?: away.countDown().let { delete.await() }
+
+            assertEquals(1, removes.get())
+            assertTrue("$outcome", (outcome as DeleteOutcome.Failed).cause is NasDeleteUnknown)
+            assertEquals(BackupStatus.BOTH_GONE to GONE_ACKNOWLEDGED, db.files().get("media:1")!!.let { it.status to it.lastError })
+            assertEquals(!done, path in nas.files)
+            endRequest()
+            away.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `regression - a photo taken back from the trash stays after the answer on the delete of its last NAS copy was lost`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        // The NAS removes the file, then the connection is gone for good.
+        afterNasDelete = { nas.failConnects = 1; throw RemoteFsException("connection dropped") }
+
+        val outcome = executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) as DeleteOutcome.Failed
+        db.files().applyScan("media", listOf(ScannedFile("media:1", "media", "content://media/1", "a.jpg", "DCIM/Camera/a.jpg", 1, 1, 1)))
+
+        assertFalse(path in nas.files)
+        assertEquals(DeleteDecision.NotOnNas, executor().decide(DeleteTarget.Phone(target(1))))
+        assertEquals(BackupStatus.NAS_GONE, db.files().get("media:1")!!.status)
+        assertTrue("${outcome.cause}", outcome.cause is NasDeleteUnknown)
+        assertTrue(trashed.isEmpty())
     }
 }

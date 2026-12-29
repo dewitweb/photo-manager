@@ -13,7 +13,7 @@ data class NasRef(val key: String, val status: BackupStatus, val sha256: String?
 
 /**
  * Queued NAS deletes. Every change is compare-and-set on the state (and the owner where one holds it), so a cancel and
- * the SENT step can never both win. Every query is limited to this installation. The blocking methods are for the SENT
+ * the SENT step can never both win. Every query is limited to this installation. The blocking methods are for a SENT
  * transaction only ([runDurableTransaction]).
  */
 @Dao
@@ -98,9 +98,9 @@ interface NasDeleteDao {
 
     @Query(
         "UPDATE nas_delete_intents SET state = 'CLOSED', updated_at = :at " +
-            "WHERE id = :id AND install_id = :install AND sent_at IS NOT NULL AND state = 'NEEDS_REVIEW'",
+            "WHERE id = :id AND install_id = :install AND sent_at <= :sentBefore AND state = 'NEEDS_REVIEW'",
     )
-    suspend fun close(id: String, install: String, at: Long): Int
+    suspend fun close(id: String, install: String, sentBefore: Long, at: Long): Int
 
     @Query(
         "UPDATE nas_delete_intents SET state = 'WAITING', owner = NULL, updated_at = :at " +
@@ -141,6 +141,9 @@ interface NasDeleteDao {
             "AND state IN ('ARMED', 'WAITING', 'CLAIMED', 'BLOCKED', 'NEEDS_REVIEW')",
     )
     suspend fun openOn(install: String, path: String): List<String>
+
+    @Insert
+    fun insertNow(row: NasDeleteIntentEntity)
 
     @Query("SELECT * FROM nas_delete_intents WHERE id = :id AND install_id = :install")
     fun getNow(id: String, install: String): NasDeleteIntentEntity?

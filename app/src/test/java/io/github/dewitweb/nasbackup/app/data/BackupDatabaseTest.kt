@@ -286,6 +286,72 @@ class BackupDatabaseTest {
         assertNull(dao.get("media:2"))
     }
 
+    /** Rows with content "old" and "new" in every backed-up or missing state on [path]. */
+    private suspend fun recordsOn(path: String) {
+        fun row(id: Int, sha: String, status: BackupStatus, lastError: String? = null) =
+            BackupFileEntity("media:$id", "media", "u$id", "a.jpg", "a", 100, 1, 1, status, sha, path, lastError = lastError)
+        dao.upsert(
+            listOf(
+                row(1, "old", BackupStatus.DONE), row(2, "old", BackupStatus.PHONE_GONE, DELETED_IN_APP),
+                row(3, "old", BackupStatus.NAS_GONE, GONE_ACKNOWLEDGED), row(4, "old", BackupStatus.BOTH_GONE),
+                row(5, "new", BackupStatus.DONE), row(6, "new", BackupStatus.NAS_GONE),
+            ),
+        )
+    }
+
+    private suspend fun assertOnlyNewContentOn(path: String) {
+        assertEquals(
+            listOf(
+                BackupStatus.NAS_GONE to null, BackupStatus.BOTH_GONE to DELETED_IN_APP,
+                BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, BackupStatus.BOTH_GONE to null,
+            ),
+            (1..4).map { id -> dao.get("media:$id")!!.let { it.status to it.lastError } },
+        )
+        (1..4).forEach { id -> dao.get("media:$id")!!.let { assertNull(it.sha256); assertNull(it.remotePath) } }
+        assertEquals(
+            listOf(BackupStatus.DONE, BackupStatus.NAS_GONE),
+            (5..6).map { id -> dao.get("media:$id")!!.also { assertEquals("new" to path, it.sha256 to it.remotePath) }.status },
+        )
+    }
+
+    @Test
+    fun `regression - a NAS path that holds new content proves no backup of the old content, however that was found`() = runTest {
+        val path = "/p/a.jpg"
+        recordsOn(path)
+        dao.upsert(listOf(scannedRow(9)))
+        dao.markDone("media:9", "new", path, at = 9)
+        assertOnlyNewContentOn(path)
+
+        // The upload is on the NAS, also when its row changed meanwhile.
+        recordsOn(path)
+        dao.upsert(listOf(scannedRow(9).copy(status = BackupStatus.EXCLUDED)))
+        dao.markDone("media:9", "new", path, at = 9)
+        assertOnlyNewContentOn(path)
+
+        recordsOn(path)
+        dao.recordRestored(scannedRow(9).copy(status = BackupStatus.DONE, sha256 = "new", remotePath = path))
+        assertOnlyNewContentOn(path)
+
+        dao.delete(listOf("media:9"))
+        recordsOn(path)
+        assertEquals(true, dao.saveFound(scanned(9), "new", path))
+        assertOnlyNewContentOn(path)
+        dao.upsert(listOf(scannedRow(9)))
+        recordsOn(path)
+        assertEquals(true, dao.saveFound(scanned(9), "new", path))
+        assertOnlyNewContentOn(path)
+
+        recordsOn(path)
+        dao.upsert(listOf(scannedRow(9).copy(status = BackupStatus.DONE, sha256 = "new", remotePath = "/p/from.jpg")))
+        dao.moveRemotePath("/p/from.jpg", path)
+        assertOnlyNewContentOn(path)
+        assertEquals(path, dao.get("media:9")!!.remotePath)
+    }
+
+    private fun scannedRow(id: Int) = scanned(id).let {
+        BackupFileEntity(it.key, it.source, it.uri, it.name, it.relativePath, it.size, it.modifiedAt, it.capturedAt)
+    }
+
     @Test
     fun `failures count attempts and can be retried`() = runTest {
         dao.applyScan("media", listOf(scanned(1)))

@@ -13,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.FULL_SYNCHRONOUS_SQL
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
@@ -259,9 +260,75 @@ class NasDeleteQueueTest {
         assertEquals(IntentNote.SENT_UNKNOWN, state(q, a).note)
         assertEquals(emptyList<Any>(), q.runnable())
         assertFalse(q.claim(a, owner))
-        assertFalse(q.closeReview(a, ReviewDecision.KEEP_NAS))
-        assertTrue(q.closeReview(a, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(CloseResult.NOT_CLOSED, q.closeReview(a, ReviewDecision.KEEP_NAS))
+        now += NasDeleteQueue.CLOSE_AFTER_MS
+        assertEquals(CloseResult.CLOSED, q.closeReview(a, ReviewDecision.ACKNOWLEDGE))
         assertEquals(IntentState.CLOSED, state(q, a).state)
+    }
+
+    @Test
+    fun `closing a sent request takes the proof of a backup from the rows of its NAS file only`() = runTest {
+        val q = queue()
+        val lost = waiting(q, "/p/a.jpg", "media:1")
+        val unrecorded = waiting(q, "/p/b.jpg", "media:2")
+        waiting(q, "/p/c.jpg", "media:3")
+        val owner = identity.owner("run")
+        listOf(lost, unrecorded).forEach {
+            assertTrue(q.claim(it, owner))
+            assertEquals(SendPermit.Sent, q.markSent(it, owner))
+        }
+        // Not ended yet: nothing to close, nothing changes.
+        assertEquals(CloseResult.NOT_CLOSED, q.closeReview(lost, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+        assertTrue(q.sentFailed(lost, owner))
+        assertTrue(q.completeAcked(unrecorded, owner) { false } is AckOutcome.Unrecorded)
+        // Taken back from the trash and seen by a scan.
+        db.files().upsert(listOf(row("media:2", "/p/b.jpg").copy(status = BackupStatus.DONE)))
+
+        // The NAS may still finish the remove: both stay open, also right before the hour is over.
+        now += NasDeleteQueue.CLOSE_AFTER_MS - 1
+        assertEquals(CloseResult.TOO_EARLY, q.closeReview(lost, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(CloseResult.TOO_EARLY, q.closeReview(unrecorded, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(IntentState.NEEDS_REVIEW, state(q, lost).state)
+        assertTrue(q.openOn("/p/b.jpg"))
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+        now += 1
+        assertEquals(CloseResult.CLOSED, q.closeReview(lost, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(CloseResult.CLOSED, q.closeReview(unrecorded, ReviewDecision.ACKNOWLEDGE))
+
+        suspend fun state(key: String) = db.files().get(key)!!.let { it.status to it.lastError }
+        assertEquals(BackupStatus.BOTH_GONE to DELETED_IN_APP, state("media:1"))
+        assertEquals(BackupStatus.NAS_GONE to GONE_ACKNOWLEDGED, state("media:2"))
+        assertEquals(BackupStatus.PHONE_GONE to DELETED_IN_APP, state("media:3"))
+        // Closed once: a later backup of the file keeps its proof.
+        db.files().upsert(listOf(row("media:2", "/p/b.jpg").copy(status = BackupStatus.DONE)))
+        assertEquals(CloseResult.NOT_CLOSED, q.closeReview(unrecorded, ReviewDecision.ACKNOWLEDGE))
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `with the clock set back a sent request only waits longer before it can be closed`() = runTest {
+        now = 10 * NasDeleteQueue.CLOSE_AFTER_MS
+        val q = queue()
+        val sent = waiting(q, "/p/a.jpg", "media:1")
+        val owner = identity.owner("run")
+        assertTrue(q.claim(sent, owner))
+        assertEquals(SendPermit.Sent, q.markSent(sent, owner))
+        assertTrue(q.sentFailed(sent, owner))
+        val sentAt = now
+
+        now = NasDeleteQueue.CLOSE_AFTER_MS
+        assertEquals(CloseResult.TOO_EARLY, q.closeReview(sent, ReviewDecision.ACKNOWLEDGE))
+        assertTrue(q.openOn("/p/a.jpg"))
+        // Other requests go on as usual.
+        val other = waiting(q, "/p/b.jpg", "media:2")
+        assertEquals(listOf(other), q.runnable().map { it.id })
+        assertTrue(q.claim(other, owner))
+        assertEquals(SendPermit.Sent, q.markSent(other, owner))
+        assertEquals(AckOutcome.Done, q.completeAcked(other, owner) { true })
+
+        now = sentAt + NasDeleteQueue.CLOSE_AFTER_MS
+        assertEquals(CloseResult.CLOSED, q.closeReview(sent, ReviewDecision.ACKNOWLEDGE))
     }
 
     @Test

@@ -90,7 +90,7 @@ object ConfigRestore {
         if (ConfigGroup.CONNECTION in groups) {
             val sameAccount = s.addresses.toSet() == saved.addresses.toSet() && s.username.trim() == saved.username
             s = s.copy(addresses = saved.addresses, username = saved.username)
-            if (!sameAccount) s = s.copy(password = "", hostKeyFingerprint = null)
+            if (!sameAccount) s = s.copy(password = "", passwordUnreadable = false, hostKeyFingerprint = null)
         }
         if (ConfigGroup.TARGETS in groups) {
             s = s.copy(photoBaseDir = saved.photoBaseDir, photoFolderPerApp = saved.photoFolderPerApp, folderBaseDir = saved.folderBaseDir)

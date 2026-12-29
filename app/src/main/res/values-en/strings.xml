@@ -40,7 +40,7 @@
     <string name="delete_undo">Undo</string>
     <string name="delete_scheduled_phone">Deleted from phone</string>
     <string name="delete_scheduled_phone_and_nas">Deleted from phone. The file on the NAS is deleted once the NAS can be reached.</string>
-    <string name="delete_scheduled_nas">Permanently deleted from NAS</string>
+    <string name="delete_scheduled_nas">Deleted from NAS</string>
     <string name="delete_kept_not_backed_up">Deleted from phone. The NAS was not modified: the photo was not yet safely on the NAS.</string>
     <string name="delete_kept_locked">Deleted from phone. The copy on the NAS is kept because it is locked.</string>
     <string name="delete_kept_shared">Deleted from phone. The copy on the NAS is kept because other backup records in the app refer to this NAS file.</string>
@@ -49,14 +49,35 @@
     <string name="delete_failed_nas">The NAS is not reachable. The photo on the NAS is preserved.</string>
     <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
+    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. Wait for the backup, then try again.</string>
+    <string name="delete_nas_deleting">Not deleted. The copy of this photo on the NAS is being deleted now. Check afterwards whether the photo is still on the NAS.</string>
+    <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
+    <string name="delete_trash_unknown">It is not known whether the photo is in the phone\'s trash. Check Android\'s trash.</string>
+    <string name="delete_nas_in_use">Not deleted from the NAS. This photo is being deleted from the phone now and that needs the NAS copy.</string>
+    <string name="delete_nas_busy">Not deleted from the NAS. A backup, check or other task with the NAS is running now. Try again when it is done.</string>
+    <string name="delete_phone_copies_gone">Not deleted from the NAS. The photo is no longer on the phone, so the NAS copy may be the last one.</string>
+    <string name="delete_nas_still_there">The NAS did not confirm the delete. The photo is still on the NAS now. The NAS may still finish the delete later. Close the request after one hour under Status, Differences between phone and NAS. Then tap Verify NAS under Status.</string>
+    <string name="delete_nas_changed">Not deleted from the NAS. The file on the NAS changed or is gone, or something else uses it now. View the file again.</string>
+    <string name="delete_nas_restoring">Not deleted from the NAS. This file is in the queue to be restored.</string>
+    <string name="delete_nas_unknown">It is not known whether the photo was deleted from the NAS. Close the request after one hour under Status, Differences between phone and NAS. Then tap Verify NAS under Status.</string>
+    <string name="delete_nas_refused">The NAS refused the delete. The file on the NAS is kept. Check whether your NAS account may delete files here.</string>
+    <string name="delete_nas_still_open">Not deleted from the NAS. An earlier request to delete this NAS file is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
+    <string name="delete_nas_unrecorded">Deleted from the NAS, but the app could not record this. Is the request still open under Status, Differences between phone and NAS? Then close it after one hour. After that, tap Verify NAS under Status to update it.</string>
+    <string name="delete_trashed_without_backup">The photo is in the phone\'s trash, but the app has no proof of a backup of this version. Restore it from the trash to keep it.</string>
     <string name="delete_not_on_nas_title">Not yet safely on NAS</string>
     <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Also on the phone</string>
-    <string name="delete_phone_copies">This photo is also still on the phone. What do you want to do with the photo on the phone?</string>
+    <string name="delete_phone_copies">This photo is also still on the phone. Every choice below deletes the file on the NAS. Cancel deletes nothing. What do you want to do with the photo on the phone?</string>
     <string name="delete_phone_copies_delete">Also delete from phone</string>
     <string name="delete_phone_copies_exclude">Keep on phone, don\'t back up anymore</string>
     <string name="delete_phone_copies_back_up">Keep on phone, back up again next time</string>
+    <string name="delete_confirm_nas_title">Delete from the NAS?</string>
+    <string name="delete_confirm_nas">This NAS file will be deleted. The app knows no copy of this file on the phone.</string>
+    <string name="delete_recycle_bin_found">A recycle bin folder was found on the NAS. If the recycle bin is off, the delete of the NAS file is permanent.</string>
+    <string name="delete_recycle_bin_not_found">No recycle bin was found on the NAS. The delete of the NAS file can be permanent.</string>
+    <string name="delete_recycle_bin_unknown">The delete of the NAS file can be permanent.</string>
+    <string name="delete_confirm_nas_confirm">Delete from NAS</string>
     <string name="delete_ask_title">Delete photo</string>
     <string name="delete_ask">Where do you want to delete this photo?</string>
     <string name="delete_ask_phone_only">Only from phone</string>
@@ -114,6 +135,22 @@
     <plurals name="delete_batch_done_not_deleted">
         <item quantity="one">%1$d was not deleted and is still on the phone.</item>
         <item quantity="other">%1$d were not deleted and are still on the phone.</item>
+    </plurals>
+    <plurals name="delete_batch_done_unproven">
+        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup.</item>
+        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_deleting">
+        <item quantity="one">The NAS copy of %1$d is being deleted now.</item>
+        <item quantity="other">The NAS copies of %1$d are being deleted now.</item>
+    </plurals>
+    <plurals name="delete_batch_done_nas_delete_open">
+        <item quantity="one">A request to delete the NAS copy of %1$d is still open; close or cancel it first under Status, Differences between phone and NAS.</item>
+        <item quantity="other">Requests to delete the NAS copies of %1$d are still open; close or cancel them first under Status, Differences between phone and NAS.</item>
+    </plurals>
+    <plurals name="delete_batch_done_without_backup">
+        <item quantity="one">%1$d is in the trash without a proven backup of this version; restore it from the trash to keep it.</item>
+        <item quantity="other">%1$d are in the trash without a proven backup of this version; restore them from the trash to keep them.</item>
     </plurals>
     <plurals name="delete_batch_done_unknown">
         <item quantity="one">For %1$d it is not known whether it is in the trash; check Android\'s trash.</item>
@@ -183,7 +220,7 @@
     <string name="missing_phone">Deleted from phone, still on NAS:</string>
     <string name="missing_phone_folder">Deleted from phone, still on NAS (can only be restored via NAS):</string>
     <string name="missing_nas">Deleted from NAS, still on phone:</string>
-    <string name="missing_both">Deleted from both phone and NAS (cannot be restored):</string>
+    <string name="missing_both">Deleted from both phone and NAS (the app cannot restore them):</string>
     <plurals name="missing_more">
         <item quantity="one">and 1 more file</item>
         <item quantity="other">and %1$d more files</item>
@@ -201,7 +238,7 @@
     <string name="missing_group_delete_nas">Delete NAS copy</string>
     <string name="missing_group_delete_phone">Delete from phone</string>
     <string name="missing_group_confirm_title">Delete the last copy?</string>
-    <string name="missing_group_confirm_nas">This file was already deleted from the phone. The NAS copy can be the last copy. After deleting, the file cannot be restored.</string>
+    <string name="missing_group_confirm_nas">This file was already deleted from the phone. The NAS copy can be the last copy. After deleting, the app cannot restore the file. The delete of the NAS file can be permanent.</string>
     <string name="missing_group_confirm_phone">The NAS copy of this file was already deleted. The file on the phone can be the last copy. It goes to the phone\'s trash.</string>
     <string name="missing_group_preview_checking">Checking the NAS copy...</string>
     <string name="missing_mark_restore">Restore is queued. The file stays in this group until it is back.</string>
@@ -258,15 +295,16 @@
     <string name="diff_untracked">Not in the app\'s backup list. View only.</string>
     <string name="diff_check_indexed_phone">Check content on phone</string>
     <string name="diff_index_match_viewonly">Content matches. View only.</string>
-    <string name="nas_original_batch_message">The selection contains protected, existing NAS files. Deletion is permanent. Confirm that you also want to delete these NAS files.</string>
+    <string name="nas_original_batch_message">The selection contains protected, existing NAS files. The delete can be permanent. Confirm that you also want to delete these NAS files.</string>
     <string name="diff_intentional">Of these, deleted from the phone with this app: %1$d</string>
     <string name="diff_queue_title">NAS delete queue</string>
     <string name="diff_queue_empty">The queue is empty.</string>
     <string name="diff_history_title">Last results</string>
-    <string name="diff_queue_help">The app deletes a NAS file only when the NAS can be reached. Android decides the exact time; with Wi-Fi only it waits for Wi-Fi. You can cancel until the request is sent to the NAS. Cancelling does not put anything back on the phone. A completed restore to the phone cancels a request that was not sent yet. Earlier ordinary deletes are not in this queue.</string>
+    <string name="diff_queue_help">The app deletes a NAS file only when the NAS can be reached. Android decides the exact time; with Wi-Fi only it waits for Wi-Fi. You can cancel until the request is sent to the NAS. Cancelling does not put anything back on the phone. A completed restore to the phone cancels a request that was not sent yet. If you delete only the NAS file, without the queue, the app sends the request at once. Then only the result is shown here.</string>
     <string name="diff_queue_cancel">Cancel</string>
     <string name="diff_review_acknowledge">Seen: close</string>
-    <string name="diff_review_help">The app does not try again. Check on the NAS whether the file is still there. Closing undoes nothing.</string>
+    <string name="diff_review_help">The app does not try again. Check on the NAS whether the file is still there. You can close the request only one hour after it was sent. Closing undoes nothing.</string>
+    <string name="diff_review_too_early">You can close the request only one hour after it was sent. Try again later.</string>
     <string name="diff_arm_check">Check trash</string>
     <string name="diff_queue_too_late">Too late to cancel: the request was already sent to the NAS.</string>
     <string name="diff_queue_not_found">This request is no longer open.</string>
@@ -322,7 +360,7 @@
     <string name="diff_mark_back_up">Backup is queued.</string>
     <string name="diff_mark_delete_phone">Handed to the usual delete. Refresh to see the result.</string>
     <string name="diff_queue_confirm_title">Delete NAS file?</string>
-    <string name="diff_queue_confirm">The NAS file as you see it now goes into the queue and is deleted permanently when the NAS can be reached. This may be the last copy. You can cancel until it is sent, not after.</string>
+    <string name="diff_queue_confirm">The NAS file as you see it now goes into the queue and is deleted when the NAS can be reached. The delete can be permanent. This may be the last copy. You can cancel until it is sent, not after.</string>
     <string name="status_verify_unreachable">The NAS is not reachable. Try again later.</string>
     <string name="status_verify_needs_user">Cannot log in to NAS: check the password or host key in settings.</string>
     <string name="status_failed_files">Failed files</string>

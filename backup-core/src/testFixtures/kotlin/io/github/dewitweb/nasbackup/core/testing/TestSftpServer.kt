@@ -8,6 +8,9 @@ import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory
 import org.apache.sshd.server.SshServer
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
+import org.apache.sshd.server.session.ServerSession
+import org.apache.sshd.sftp.common.SftpException
+import org.apache.sshd.sftp.server.SftpEventListener
 import org.apache.sshd.sftp.server.SftpSubsystemFactory
 import org.apache.sshd.core.CoreModuleProperties
 import java.nio.file.Path
@@ -21,11 +24,23 @@ class TestSftpServer(
     idleTimeout: Duration? = null,
     port: Int = 0,
 ) : AutoCloseable {
+    /** When set, the server answers each remove with this SFTP status code and removes nothing. */
+    @Volatile
+    var removeStatus: Int? = null
+
     private val server: SshServer = SshServer.setUpDefaultServer().apply {
         this.port = port
         keyPairProvider = SimpleGeneratorHostKeyProvider(keyDir.resolve("hostkey.ser"))
         setPasswordAuthenticator { user, pass, _ -> user == USER && pass == PASSWORD }
-        subsystemFactories = listOf(SftpSubsystemFactory())
+        subsystemFactories = listOf(
+            SftpSubsystemFactory().apply {
+                addSftpEventListener(object : SftpEventListener {
+                    override fun removing(session: ServerSession, path: Path, isDirectory: Boolean) {
+                        removeStatus?.let { throw SftpException(it, "status $it") }
+                    }
+                })
+            },
+        )
         fileSystemFactory = VirtualFileSystemFactory(root)
         idleTimeout?.let { CoreModuleProperties.IDLE_TIMEOUT.set(this, it) }
         start()

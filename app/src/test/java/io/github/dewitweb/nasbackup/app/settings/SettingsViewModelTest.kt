@@ -33,6 +33,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,13 +47,17 @@ class SettingsViewModelTest {
     private val tested = mutableListOf<NasSettings>()
     private val saved = mutableListOf<NasSettings>()
     private var nextResult: ConnectionTestResult = ConnectionTestResult.WrongPassword
+    private var keyAvailable = true
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val store = PreferenceDataStoreFactory.create(scope = scope.backgroundScope) { tmp.newFile("s.preferences_pb").also { it.delete() } }
-        repository = SettingsRepository(store, SecretCipher { key })
+        repository = SettingsRepository(store, SecretCipher {
+            if (!keyAvailable) throw GeneralSecurityException("Keystore busy")
+            key
+        })
     }
 
     @After
@@ -349,5 +354,32 @@ class SettingsViewModelTest {
         grants.releaseUnused()
         assertTrue(released.isEmpty())
         assertTrue(repository.pendingGrantReleases().isEmpty())
+    }
+
+    @Test
+    fun `regression - a form loaded while the key is unavailable keeps the password when another setting is saved`() = scope.runTest {
+        repository.save(NasSettings(addresses = listOf(NasAddress("nas.local")), username = "w", password = "p"))
+        keyAvailable = false
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        keyAvailable = true
+        vm.edit { it.copy(wifiOnly = false) }
+        vm.save()
+        vm.awaitSaved()
+        assertEquals("p", repository.current().password)
+    }
+
+    @Test
+    fun `a form loaded while the key is unavailable removes the password when the user clears it and saves`() = scope.runTest {
+        repository.save(NasSettings(addresses = listOf(NasAddress("nas.local")), username = "w", password = "p"))
+        keyAvailable = false
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        keyAvailable = true
+        vm.edit { it.copy(password = "x") }
+        vm.edit { it.copy(password = "") }
+        vm.save()
+        vm.awaitSaved()
+        assertEquals("", repository.current().password)
     }
 }

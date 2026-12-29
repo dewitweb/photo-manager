@@ -70,6 +70,12 @@ android {
         compose = true
     }
 
+    // This encrypted block can only be read by Google and hinders others who check the build.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         resources {
             excludes += setOf(
