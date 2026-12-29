@@ -253,6 +253,26 @@ class UpdateControllerTest {
     }
 
     @Test
+    fun `a debug build gets the debug message even when its version is not older than the release`() = scope.runTest {
+        platform.facts = platform.facts.copy(versionCode = latestCode, debugBuild = true)
+        controller.checkNow()
+        advanceUntilIdle()
+        controller.startInstall()
+        advanceUntilIdle()
+        assertEquals(UpdatePhase.Failed(UpdateProblem.DEBUG_BUILD), controller.phase.value)
+        assertFalse(requests.contains(assetUrl))
+        assertTrue(platform.sessions.isEmpty())
+    }
+
+    @Test
+    fun `a test build makes no background check and notifies nothing`() = scope.runTest {
+        platform.facts = platform.facts.copy(debugBuild = true)
+        assertTrue(controller.debugBuild)
+        assertNull(controller.backgroundCheck())
+        assertTrue("no contact with GitHub in a test build", requests.isEmpty())
+    }
+
+    @Test
     fun `cancel abandons a waiting install and frees the gate`() = scope.runTest {
         controller.checkNow()
         advanceUntilIdle()

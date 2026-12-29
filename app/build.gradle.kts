@@ -59,6 +59,9 @@ android {
             isMinifyEnabled = false
             if (releaseSigning != null) signingConfig = signingConfigs.getByName("release")
         }
+        debug {
+            applicationIdSuffix = ".debug"
+        }
     }
 
     compileOptions {

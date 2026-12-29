@@ -1,5 +1,10 @@
 # Wijzigingslog
 
+## [0.1.1] - Nog niet uitgebracht
+
+### Testversie
+- De testversie (debug) is een aparte app, Photo Manager TEST, met een eigen icoon, zodat die naast de officiële release kan worden geïnstalleerd.
+
 ## [0.1.0] - 2026-12-29
 
 ### Back-up

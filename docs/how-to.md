@@ -272,7 +272,7 @@ A question mark means the app cannot prove whether the phone has the file, for e
 
 ## App updates
 
-The app can update itself to a newer official release. A debug or test build cannot be updated this way.
+The app can update itself to a newer official release. A test (debug) build is a separate app named Photo Manager TEST and does not get official updates. Install the official version from the download page; it installs next to the test version, and both have their own settings. Give the test version its own test folder on the NAS. Deleting a photo in the test version moves the real photo on the phone to the Android trash; it is the same photo that the official app shows. Test builds named Photo Manager (without TEST) still have the official package name: after a database backup, remove them yourself before you install the release. The app never removes anything itself.
 
 ### Install an update
 1. When a new version is found, the app shows a notification and a popup once.

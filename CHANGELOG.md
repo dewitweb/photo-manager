@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.1] - Unreleased
+
+### Test version
+- The test (debug) build is a separate app, Photo Manager TEST, with its own icon, so it installs next to the official release.
+
 ## [0.1.0] - 2026-12-29
 
 ### Backup

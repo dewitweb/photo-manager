@@ -109,7 +109,8 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [ ] Bij database terugzetten tonen dat op een lopende back-up wordt gewacht, en een back-up naar de oude map stoppen als de NAS-map wijzigt
   - [ ] Vergrendeling altijd samen met de back-upregel verplaatsen bij het terugzetten van een foto, en behouden bij identieke foto's
   - [ ] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
-  - [ ] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
+  - [x] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
+  - [ ] Bij extra mappen zonder NAS-map het veld "Map voor gekozen mappen" noemen in de foutmelding en dat veld als fout markeren
 - [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
 - [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
 - [ ] Fastlane-metadata: beschrijving (NL/EN), schermafbeeldingen, pictogram, changelogs

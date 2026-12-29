@@ -646,7 +646,7 @@
     <string name="update_problem_not_newer">You already have the newest version.</string>
     <string name="update_problem_incompatible">The new version does not work on this Android version.</string>
     <string name="update_problem_signer">The new version is not signed with the same key as the installed app. To prevent data loss, the app does not install it.</string>
-    <string name="update_problem_debug_build">This app is a test version (debug). An official version cannot be installed over it. To switch, first make a database backup, remove the test version yourself and install the official version from the download page. The app never removes anything itself.</string>
+    <string name="update_problem_debug_build">This is the test version (debug). It is a separate app and does not get official updates. Install the official version from the download page; it installs next to the test version. Both apps have their own settings. Give the test version its own folder on the NAS.</string>
     <string name="update_problem_install_aborted">The installation was stopped. Nothing changed.</string>
     <string name="update_problem_install_blocked">Android refused the installation. Nothing changed.</string>
     <string name="update_problem_install_failed">The installation failed. Nothing changed.</string>

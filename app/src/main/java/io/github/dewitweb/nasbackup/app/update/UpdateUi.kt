@@ -54,6 +54,7 @@ fun UpdateDialog(
     stored: StoredUpdate,
     installedCode: Long,
     phase: UpdatePhase,
+    debugBuild: Boolean,
     onInstall: () -> Unit,
     onLater: (Long) -> Unit,
     onOpenPermission: () -> Unit,
@@ -62,7 +63,7 @@ fun UpdateDialog(
 ) {
     val release = stored.newer(installedCode)
     when {
-        shouldOffer(stored, installedCode, phase) && release != null -> AlertDialog(
+        shouldOffer(stored, installedCode, phase) && release != null && !debugBuild -> AlertDialog(
             onDismissRequest = { onLater(release.versionCode) },
             title = { Text(stringResource(R.string.update_available_title)) },
             text = { Text(stringResource(R.string.update_available_text, release.versionName)) },
@@ -152,16 +153,17 @@ fun UpdateSettings(
     installedName: String,
     installedCode: Long,
     phase: UpdatePhase,
+    debugBuild: Boolean,
     onAutoCheck: (Boolean) -> Unit,
     onCheckNow: () -> Unit,
     onInstall: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    if (!debugBuild) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.update_auto_check), modifier = Modifier.weight(1f))
         Switch(checked = stored.autoCheck, onCheckedChange = onAutoCheck, modifier = Modifier.testTag("updateAutoCheck"))
     }
-    Text(stringResource(R.string.update_privacy), style = MaterialTheme.typography.bodySmall)
+    if (!debugBuild) Text(stringResource(R.string.update_privacy), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.update_installed_version, installedName))
     val last = stored.lastCheckAt
     Text(
@@ -171,6 +173,7 @@ fun UpdateSettings(
     )
     val release = stored.newer(installedCode)
     val status = when {
+        debugBuild -> problemText(UpdateProblem.DEBUG_BUILD)
         phase != UpdatePhase.Idle -> phaseText(phase)
         stored.lastProblem != null -> problemText(stored.lastProblem)
         release != null -> stringResource(R.string.update_available_text_short, release.versionName)
@@ -186,7 +189,7 @@ fun UpdateSettings(
         OutlinedButton(onClick = onCheckNow, enabled = !running, modifier = Modifier.testTag("updateCheckNow")) {
             Text(stringResource(R.string.update_check_now))
         }
-        if (release != null && !running) {
+        if (release != null && !running && !debugBuild) {
             Button(onClick = onInstall, modifier = Modifier.testTag("updateInstallSettings")) { Text(stringResource(R.string.update_install)) }
         }
         if (phase is UpdatePhase.Downloading || phase == UpdatePhase.Installing || phase == UpdatePhase.Failed(UpdateProblem.INSTALL_PENDING)) {

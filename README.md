@@ -49,7 +49,8 @@ export JAVA_HOME=/snap/android-studio/current/jbr   # of een andere JDK
 
 - **Sleutel bewaren:** alle updates moeten met dezelfde sleutel ondertekend zijn; zonder die sleutel kan geen enkele geïnstalleerde app nog worden bijgewerkt. Bewaar het sleutelbestand en de wachtwoorden versleuteld op minstens twee plekken buiten deze computer (bijv. een wachtwoordmanager en een offline kopie), en nooit in de repository of op GitHub.
 - **Release:** verhoog `versionCode` en `versionName`, bouw `:app:assembleRelease` en publiceer op GitHub een gewone release (geen concept, geen pre-release) met precies één bestand `nas-backup-<versionName>-<versionCode>.apk`. De app leest de versiecode uit die bestandsnaam en controleert die met de APK zelf.
-- **Van debug naar release:** een geïnstalleerde debug-versie is met een andere sleutel ondertekend. Maak eerst een databasebackup, verwijder de debug-versie zelf en installeer daarna de release.
+- **Testversie (debug):** de debug-build is een aparte app, `io.github.dewitweb.nasbackup.debug`, met de naam Photo Manager TEST en een ander icoon. Die krijgt geen officiële updates; de release installeert ernaast en beide hebben eigen instellingen. Geef de testversie een eigen testmap op de NAS. In de testversie verplaatst het verwijderen van een foto de echte foto op de telefoon naar de prullenbak van Android; het is dezelfde foto die de officiële app toont.
+- **Van debug naar release:** debug-builds met de naam Photo Manager (zonder TEST) hebben nog de officiële pakketnaam en zijn met een andere sleutel ondertekend. Maak eerst een databasebackup, verwijder die debug-versie zelf en installeer daarna de release. De app verwijdert nooit zelf iets.
 
 ### Een gedownloade APK controleren
 

@@ -648,7 +648,7 @@
     <string name="update_problem_not_newer">Je hebt de nieuwste versie al.</string>
     <string name="update_problem_incompatible">De nieuwe versie werkt niet op deze Android-versie.</string>
     <string name="update_problem_signer">De nieuwe versie is niet ondertekend met dezelfde sleutel als de geïnstalleerde app. Om dataverlies te voorkomen installeert de app deze niet.</string>
-    <string name="update_problem_debug_build">Deze app is een testversie (debug). Een officiële versie kan daar niet overheen worden geïnstalleerd. Wil je overstappen, maak dan eerst een databasebackup, verwijder de testversie zelf en installeer de officiële versie van de downloadpagina. De app verwijdert nooit zelf iets.</string>
+    <string name="update_problem_debug_build">Dit is de testversie (debug). Die is een aparte app en krijgt geen officiële updates. Installeer de officiële versie van de downloadpagina; die komt naast de testversie te staan. Beide apps hebben eigen instellingen. Geef de testversie een eigen map op de NAS.</string>
     <string name="update_problem_install_aborted">De installatie is gestopt. Er is niets veranderd.</string>
     <string name="update_problem_install_blocked">Android heeft de installatie geweigerd. Er is niets veranderd.</string>
     <string name="update_problem_install_failed">De installatie is mislukt. Er is niets veranderd.</string>

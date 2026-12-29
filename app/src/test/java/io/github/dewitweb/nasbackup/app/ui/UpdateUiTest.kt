@@ -38,9 +38,9 @@ class UpdateUiTest {
     private val release = ReleaseInfo(2, "0.2.0", "v0.2.0", UpdateSource.RELEASES_PAGE, UpdateSource.DOWNLOAD_PREFIX + "v0.2.0/nas-backup-0.2.0-2.apk", 5, null)
     private val events = mutableListOf<String>()
 
-    private fun dialog(stored: StoredUpdate, phase: UpdatePhase = UpdatePhase.Idle) = compose.setContent {
+    private fun dialog(stored: StoredUpdate, phase: UpdatePhase = UpdatePhase.Idle, debugBuild: Boolean = false) = compose.setContent {
         UpdateDialog(
-            stored, installedCode = 1, phase = phase,
+            stored, installedCode = 1, phase = phase, debugBuild = debugBuild,
             onInstall = { events += "install" }, onLater = { events += "later:$it" }, onOpenPermission = { events += "permission" },
             onCancel = { events += "cancel" }, onAcknowledge = { events += "ok" },
         )
@@ -58,6 +58,12 @@ class UpdateUiTest {
     }
 
     @Test
+    fun `a test build shows no update popup`() {
+        dialog(StoredUpdate(latest = release), debugBuild = true)
+        compose.onNodeWithTag("updateDialog").assertDoesNotExist()
+    }
+
+    @Test
     fun `a dismissed version shows no popup`() {
         dialog(StoredUpdate(latest = release, dismissedCode = 2))
         compose.onNodeWithTag("updateDialog").assertDoesNotExist()
@@ -66,7 +72,7 @@ class UpdateUiTest {
     @Test
     fun `the permission step and problems are explained`() {
         dialog(StoredUpdate(latest = release), UpdatePhase.Failed(UpdateProblem.DEBUG_BUILD))
-        compose.onNodeWithText("never removes anything itself", substring = true).assertExists()
+        compose.onNodeWithText("does not get official updates", substring = true).assertExists()
         compose.onNodeWithTag("updateOk").performClick()
         assertEquals(listOf("ok"), events)
     }
@@ -76,17 +82,50 @@ class UpdateUiTest {
         compose.setContent {
             Column {
                 UpdateSettings(
-                    StoredUpdate(latest = release, dismissedCode = 2, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle,
+                    StoredUpdate(latest = release, dismissedCode = 2, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle, debugBuild = false,
                     onAutoCheck = { events += "auto:$it" }, onCheckNow = { events += "check" }, onInstall = { events += "install" }, onCancel = {},
                 )
             }
         }
         compose.onNodeWithText("GitHub sees your IP address", substring = true).assertExists()
+        compose.onNodeWithTag("updateAutoCheck").assertExists()
         compose.onNodeWithText("Installed version: 0.1.0").assertExists()
         compose.onNodeWithTag("updateAutoCheck").performClick()
         compose.onNodeWithTag("updateCheckNow").performClick()
         compose.onNodeWithTag("updateInstallSettings").performClick()
         assertEquals(listOf("auto:false", "check", "install"), events)
+    }
+
+    @Test
+    fun `a test build says so in the settings and offers no install`() {
+        compose.setContent {
+            Column {
+                UpdateSettings(
+                    StoredUpdate(latest = release, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle, debugBuild = true,
+                    onAutoCheck = {}, onCheckNow = {}, onInstall = { events += "install" }, onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("does not get official updates", substring = true).assertExists()
+        compose.onNodeWithTag("updateAutoCheck").assertDoesNotExist()
+        compose.onNodeWithText("GitHub sees your IP address", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("updateInstallSettings").assertDoesNotExist()
+        compose.onNodeWithTag("updateLinkHowTo").assertExists()
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test
+    fun `a test build does not say it has the newest version`() {
+        compose.setContent {
+            Column {
+                UpdateSettings(
+                    StoredUpdate(lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle, debugBuild = true,
+                    onAutoCheck = {}, onCheckNow = {}, onInstall = {}, onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("does not get official updates", substring = true).assertExists()
+        compose.onNodeWithText("You have the newest version.").assertDoesNotExist()
     }
 
     private val opened = mutableListOf<String>()
@@ -98,7 +137,7 @@ class UpdateUiTest {
         CompositionLocalProvider(LocalUriHandler provides handler) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 UpdateSettings(
-                    StoredUpdate(latest = release, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle,
+                    StoredUpdate(latest = release, lastCheckAt = 1), "0.1.0", 1, UpdatePhase.Idle, debugBuild = false,
                     onAutoCheck = { events += "auto:$it" }, onCheckNow = { events += "check" },
                     onInstall = { events += "install" }, onCancel = { events += "cancel" },
                 )

@@ -72,13 +72,18 @@ class UpdateController(
     private val lock = Any()
     private var job: Job? = null
 
+    private val installedFacts by lazy { platform.installed() }
+
     /** The installed version code; it only changes with a new process. */
-    val installedCode: Long by lazy { platform.installed().versionCode }
+    val installedCode: Long by lazy { installedFacts.versionCode }
+
+    /** A test (debug) build gets no official updates. */
+    val debugBuild: Boolean by lazy { installedFacts.debugBuild }
 
     /** Background check: only reads release information and saves it. Returns a release to notify about once, or null. */
     suspend fun backgroundCheck(): ReleaseInfo? = withContext(io) {
         val before = prefs.current()
-        if (!before.autoCheck) return@withContext null
+        if (!before.autoCheck || debugBuild) return@withContext null
         val result = checker.check()
         prefs.recordCheck(clock(), result)
         val release = (result as? CheckResult.Available)?.release ?: return@withContext null
@@ -113,10 +118,10 @@ class UpdateController(
     private suspend fun CoroutineScope.install() {
         _userAction.value = null
         if (!endLeftoverInstall()) return
-        val release = prefs.current().latest
-        if (release == null || release.versionCode <= installedCode) return fail(UpdateProblem.NOT_NEWER)
         val installed = platform.installed()
         if (installed.debugBuild) return fail(UpdateProblem.DEBUG_BUILD)
+        val release = prefs.current().latest
+        if (release == null || release.versionCode <= installedCode) return fail(UpdateProblem.NOT_NEWER)
         if (!platform.canRequestInstalls()) {
             _phase.value = UpdatePhase.NeedsPermission
             return
