@@ -118,6 +118,15 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 - **Risk consent**: the app displays a warning on first launch and again if the warning version changes (not on every app update); must accept to proceed. No connection to NAS or background work until accepted (see [Important scope note](#important-scope-note)).
 - **No tracking**: no analytics, crash reporting, or cloud services. The only third party is GitHub: the daily update check (can be turned off), and when you check, install an update or open a help link yourself.
 
+### Exclude photos from the app
+
+- Leave phone photos and videos out of the backup by app, by folder, or one by one. A switch that is on leaves the app or folder out.
+- A folder rule also covers its subfolders.
+- Excluded photos and videos are not backed up and are hidden in the Phone tab.
+- Change the rules on the Exclusions screen in Settings. Nothing is deleted on the phone or on the NAS, and existing backups stay.
+- Files in an extra chosen folder are still backed up.
+- Exclusions are not part of the settings backup.
+
 ### Privacy and security
 - **Block screen capture**: **Settings > Privacy and security > Block screen capture** protects the whole app from normal screenshots, screen recordings and casting. It is on by default for new and existing installations. The switch takes effect immediately and stays set after restart. Turn it off to make your own captures; **Share photo** still works when it is on.
 - **Limits**: this protects the display, not the original files from other apps with photo access, root or an external camera. The choice stays on this phone and is not included in settings backups or changed by restoring them.

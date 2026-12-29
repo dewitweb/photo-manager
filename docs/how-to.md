@@ -236,6 +236,34 @@ A question mark means the app cannot prove whether the phone has the file, for e
 7. If the settings screen shows that settings were saved or restored meanwhile, tap **Load saved settings**.
 8. If a message says the language or the backup schedule could not be updated, tap **Try again**.
 
+## Exclude photos from the app
+
+Exclusions leave phone photos and videos out of the backup. They do not delete anything, on the phone or on the NAS, and existing backups stay. Files in an extra chosen folder are still backed up. An upload that is running is finished first. Exclusions are not part of the settings backup.
+
+### Open the Exclusions screen
+
+1. Open the Settings tab.
+2. Tap **Exclusions**. The row shows how many rules there are, or how many damaged exclusions. Before the rules are read, the row shows no summary.
+
+The explanation at the top of the screen says the same: a switch that is on leaves the app or folder out.
+
+### Leave out an app or folder
+
+- Switch an app on to leave out its photos and videos.
+- Switch a folder on to leave out its photos and videos. This also covers its subfolders. A subfolder shows "Through" and the folder it goes through, for example "Through DCIM/Camera"; you cannot switch it alone.
+- Folders and apps that are not on the phone now stay in the list, so you can still change them.
+- Excluded photos and videos are not backed up and are hidden in the Phone tab.
+
+### Leave out single photos or videos
+
+1. Select photos or videos in the Phone tab and tap **Exclude from the app** (the crossed-out eye icon). They are then hidden in the Phone tab.
+2. To include one again, tap **Include again** next to it on the Exclusions screen.
+3. To include all of them again, tap **Include all again** and confirm.
+
+### Remove damaged exclusions
+
+If the screen shows damaged exclusions, tap **Remove damaged exclusions** and confirm. The photos they still kept out are backed up again at the next backup.
+
 ## Privacy and security
 
 1. Open **Settings > Privacy and security**.

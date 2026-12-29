@@ -692,4 +692,46 @@
     <string name="nas_original_delete_confirm">Delete original</string>
     <string name="nas_original_changed">The original could not be checked. It was kept.</string>
     <string name="nas_original_possible">This NAS file may be an indexed original. Deletion removes it in place after its identity and shared references are checked.</string>
+    <string name="settings_exclusions">Exclusions</string>
+    <string name="settings_exclusions_none">Nothing excluded</string>
+    <string name="settings_exclusions_unknown">Cannot be read</string>
+    <string name="settings_exclusions_both">%1$s, %2$s</string>
+    <plurals name="settings_exclusions_rules">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <string name="exclusions_title">Exclusions</string>
+    <string name="exclusions_explain">Here you see and change what is left out of the backup. A switch that is on leaves the app or folder out. Excluded photos and videos are not backed up and are hidden in the Phone tab. Nothing is deleted on the phone or on the NAS. Existing backups stay. Files in an extra chosen folder are still backed up. An upload that is running is finished. Exclusions are not in the settings backup.</string>
+    <string name="exclusions_unreadable">The app cannot read the exclusions. You cannot change them now.</string>
+    <string name="exclusions_no_scan">The phone has not been scanned yet. The counts appear when the scan is done.</string>
+    <string name="exclusions_no_permission">No access to the photos and videos on the phone. That is why the counts are not known. You can still change the exclusions.</string>
+    <plurals name="exclusions_damaged">
+        <item quantity="one">%1$d damaged exclusion</item>
+        <item quantity="other">%1$d damaged exclusions</item>
+    </plurals>
+    <string name="exclusions_damaged_help">These exclusions cannot be read well. Photos they still keep out are then backed up again.</string>
+    <string name="exclusions_remove_damaged">Remove damaged exclusions</string>
+    <string name="exclusions_remove_damaged_title">Remove damaged exclusions?</string>
+    <string name="exclusions_remove_damaged_text">Photos and videos that these exclusions still kept out are backed up again at the next backup.</string>
+    <string name="exclusions_apps">Apps</string>
+    <string name="exclusions_folders">Folders</string>
+    <string name="exclusions_photos">Single photos and videos</string>
+    <plurals name="exclusions_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="exclusions_photo_count">
+        <item quantity="one">%1$d single photo or video excluded</item>
+        <item quantity="other">%1$d single photos and videos excluded</item>
+    </plurals>
+    <string name="exclusions_through">Through %1$s</string>
+    <string name="exclusions_include">Include again</string>
+    <string name="exclusions_include_all">Include all again</string>
+    <string name="exclusions_include_all_title">Include all again?</string>
+    <string name="exclusions_include_all_text">All single photos and videos are backed up again. A folder or app rule still applies.</string>
+    <string name="exclusions_confirm">Continue</string>
+    <string name="exclusions_none_apps">No apps found.</string>
+    <string name="exclusions_none_folders">No folders found.</string>
+    <string name="exclusions_none_photos">No single photos or videos excluded.</string>
+    <string name="exclusions_change_failed">The change was not saved. Try again.</string>
 </resources>

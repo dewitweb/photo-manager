@@ -29,6 +29,7 @@ import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTester
 import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
+import io.github.dewitweb.nasbackup.app.settings.ExclusionsViewModel
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
@@ -1460,8 +1461,11 @@ class AppContainer(private val context: Context) {
         if (locked) dao.lock(LockEntity(scope, id)) else dao.unlock(scope, id)
     }
 
+    /** The phone scan of the Phone tab; the exclusions screen uses the same one. */
+    private suspend fun scanPhoneMedia(): List<io.github.dewitweb.nasbackup.app.data.ScannedFile> = withContext(Dispatchers.IO) { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) }
+
     fun phoneGalleryViewModel() = PhoneGalleryViewModel(
-        scan = { withContext(Dispatchers.IO) { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) } },
+        scan = { scanPhoneMedia() },
         changes = MediaStoreChanges.of(context.contentResolver),
         statuses = database.files().statuses(MediaStoreScanner.SOURCE),
         locks = database.locks().locked(LockScope.PHONE),
@@ -1490,6 +1494,16 @@ class AppContainer(private val context: Context) {
         exclusions = shownExclusions,
         excludePhotos = { files -> exclusionStore.excludePhotos(files) },
         includePhotos = { keys -> exclusionStore.includePhotos(keys) },
+    )
+
+    fun exclusionsViewModel() = ExclusionsViewModel(
+        scan = { scanPhoneMedia() },
+        exclusions = exclusionStore.exclusions,
+        damaged = exclusionStore.damaged,
+        setFolderExcluded = { path, excluded -> exclusionStore.setFolderExcluded(path, excluded) },
+        setAppExcluded = { name, excluded -> exclusionStore.setAppExcluded(name, excluded) },
+        includePhotos = { keys -> exclusionStore.includePhotos(keys) },
+        removeDamaged = { exclusionStore.removeDamaged() },
     )
 
     /** As before a swipe delete: a grant clears a remembered decline; true when "Media beheren" should be asked about first. */

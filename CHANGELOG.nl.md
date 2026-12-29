@@ -1,5 +1,10 @@
 # Wijzigingslog
 
+## [Nog niet uitgebracht]
+
+### Uitsluitingen
+- Sluit foto's en video's van de telefoon per app, per map of één voor één uit van de back-up, op een nieuw scherm Uitsluitingen in de instellingen.
+
 ## [0.1.0] - Nog niet uitgebracht
 
 ### Back-up

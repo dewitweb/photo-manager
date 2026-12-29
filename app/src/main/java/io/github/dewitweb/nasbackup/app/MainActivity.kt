@@ -83,6 +83,9 @@ import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
+import io.github.dewitweb.nasbackup.app.settings.ExclusionsScreen
+import io.github.dewitweb.nasbackup.app.settings.ExclusionsViewModel
+import io.github.dewitweb.nasbackup.app.settings.exclusionsSummary
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
@@ -455,6 +458,10 @@ class MainActivity : ComponentActivity() {
         }
         var showAllMissing by rememberSaveable { mutableStateOf(false) }
         var showDifferences by rememberSaveable { mutableStateOf(false) }
+        var showExclusions by rememberSaveable { mutableStateOf(false) }
+        // Null while the exclusions are loading; the Settings row then shows no summary.
+        val exclusionsSummary by remember { exclusionsSummary(container.exclusionStore.exclusions, container.exclusionStore.damaged) }
+            .collectAsStateWithLifecycle(initialValue = null)
 
         Scaffold(
             bottomBar = {
@@ -562,6 +569,8 @@ class MainActivity : ComponentActivity() {
                         onDropPendingFolder = settingsVm::dropPendingFolder,
                         onReload = settingsVm::reload,
                         blockScreenCapture = blockScreenCapture,
+                        onOpenExclusions = { showExclusions = true },
+                        exclusionsSummary = exclusionsSummary,
                         onBlockScreenCaptureChange = { block ->
                             scope.launch {
                                 try {
@@ -648,6 +657,22 @@ class MainActivity : ComponentActivity() {
             onRestoreConfig = dbVm::restoreConfig,
             onCloseConfig = dbVm::closeConfig,
         )
+        if (showExclusions) {
+            // Full screen over the Settings tab; back returns to Settings. Its rules are read again each time it is shown.
+            val exclusionsVm: ExclusionsViewModel = viewModel(key = "exclusions") { container.exclusionsViewModel() }
+            LaunchedEffect(Unit) { exclusionsVm.refresh() }
+            ExclusionsScreen(
+                state = exclusionsVm.state.collectAsStateWithLifecycle().value,
+                onClose = { showExclusions = false },
+                onApp = exclusionsVm::setApp,
+                onFolder = exclusionsVm::setFolder,
+                onIncludePhoto = exclusionsVm::includePhoto,
+                onIncludeAll = exclusionsVm::includeAllPhotos,
+                onRemoveDamaged = exclusionsVm::removeDamagedExclusions,
+                snackbar = snackbar,
+                notices = exclusionsVm.changeNotices,
+            )
+        }
         if (showDifferences) {
             // Followed only while shown; the comparison is not built in the background for it.
             LaunchedEffect(Unit) { diffVm.watch() }

@@ -694,4 +694,46 @@
     <string name="nas_original_delete_confirm">Origineel verwijderen</string>
     <string name="nas_original_changed">Het origineel kon niet worden gecontroleerd en is behouden.</string>
     <string name="nas_original_possible">Dit NAS-bestand kan een geïndexeerd origineel zijn. Na controle van de inhoud en gedeelde verwijzingen wordt het op de NAS verwijderd.</string>
+    <string name="settings_exclusions">Uitsluitingen</string>
+    <string name="settings_exclusions_none">Niets uitgesloten</string>
+    <string name="settings_exclusions_unknown">Niet te lezen</string>
+    <string name="settings_exclusions_both">%1$s, %2$s</string>
+    <plurals name="settings_exclusions_rules">
+        <item quantity="one">%1$d regel</item>
+        <item quantity="other">%1$d regels</item>
+    </plurals>
+    <string name="exclusions_title">Uitsluitingen</string>
+    <string name="exclusions_explain">Hier zie en wijzig je wat niet in de back-up komt. Een schakelaar die aan staat, sluit de app of map uit. Uitgesloten foto\'s en video\'s worden niet geback-upt en zijn verborgen in het tabblad Telefoon. Er wordt niets verwijderd op de telefoon of op de NAS. Bestaande back-ups blijven staan. Bestanden in een extra gekozen map worden wel geback-upt. Een upload die bezig is, wordt afgemaakt. Uitsluitingen staan niet in de back-up van de instellingen.</string>
+    <string name="exclusions_unreadable">De app kan de uitsluitingen niet lezen. Je kunt ze nu niet wijzigen.</string>
+    <string name="exclusions_no_scan">Er is nog geen scan van de telefoon. De aantallen komen er zodra de scan klaar is.</string>
+    <string name="exclusions_no_permission">Geen toegang tot de foto\'s en video\'s op de telefoon. Daarom zijn de aantallen niet bekend. Je kunt de uitsluitingen wel wijzigen.</string>
+    <plurals name="exclusions_damaged">
+        <item quantity="one">%1$d beschadigde uitsluiting</item>
+        <item quantity="other">%1$d beschadigde uitsluitingen</item>
+    </plurals>
+    <string name="exclusions_damaged_help">Deze uitsluitingen kunnen niet goed worden gelezen. Foto\'s die ze nog tegenhouden, worden dan weer geback-upt.</string>
+    <string name="exclusions_remove_damaged">Verwijder beschadigde uitsluitingen</string>
+    <string name="exclusions_remove_damaged_title">Beschadigde uitsluitingen verwijderen?</string>
+    <string name="exclusions_remove_damaged_text">Foto\'s en video\'s die deze uitsluitingen nog tegenhielden, worden weer geback-upt bij de volgende back-up.</string>
+    <string name="exclusions_apps">Apps</string>
+    <string name="exclusions_folders">Mappen</string>
+    <string name="exclusions_photos">Losse foto\'s en video\'s</string>
+    <plurals name="exclusions_files">
+        <item quantity="one">%1$d bestand</item>
+        <item quantity="other">%1$d bestanden</item>
+    </plurals>
+    <plurals name="exclusions_photo_count">
+        <item quantity="one">%1$d losse foto of video uitgesloten</item>
+        <item quantity="other">%1$d losse foto\'s of video\'s uitgesloten</item>
+    </plurals>
+    <string name="exclusions_through">Via %1$s</string>
+    <string name="exclusions_include">Weer opnemen</string>
+    <string name="exclusions_include_all">Alles weer opnemen</string>
+    <string name="exclusions_include_all_title">Alles weer opnemen?</string>
+    <string name="exclusions_include_all_text">Alle losse foto\'s en video\'s worden weer geback-upt. Een map- of app-regel blijft wel gelden.</string>
+    <string name="exclusions_confirm">Doorgaan</string>
+    <string name="exclusions_none_apps">Geen apps gevonden.</string>
+    <string name="exclusions_none_folders">Geen mappen gevonden.</string>
+    <string name="exclusions_none_photos">Geen losse foto\'s of video\'s uitgesloten.</string>
+    <string name="exclusions_change_failed">De wijziging is niet opgeslagen. Probeer het opnieuw.</string>
 </resources>

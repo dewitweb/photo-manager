@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
@@ -97,11 +99,15 @@ fun SettingsScreen(
     onReload: () -> Unit = {},
     blockScreenCapture: Boolean? = null,
     onBlockScreenCaptureChange: (Boolean) -> Unit = {},
+    /** Opens the exclusions screen (a full screen of its own, see [ExclusionsScreen]); no row when null. */
+    onOpenExclusions: (() -> Unit)? = null,
+    /** What leaves phone media out of the backup; null while it is loading. */
+    exclusionsSummary: ExclusionsSummary? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     if (page == SettingsPage.MAIN) {
-        MainMenu(state, localOnly, language, onLanguageChange, updatesSummary, onOpen = { page = it }, modifier)
+        MainMenu(state, localOnly, language, onLanguageChange, updatesSummary, onOpen = { page = it }, modifier, onOpenExclusions, exclusionsSummary)
         return
     }
     val form = state.form
@@ -197,6 +203,8 @@ private fun MainMenu(
     updatesSummary: String,
     onOpen: (SettingsPage) -> Unit,
     modifier: Modifier,
+    onOpenExclusions: (() -> Unit)?,
+    exclusionsSummary: ExclusionsSummary?,
 ) {
     val form = state.form
     val notSet = stringResource(R.string.settings_not_set)
@@ -220,8 +228,37 @@ private fun MainMenu(
         )
         MenuEntry(SettingsPage.UPDATES, Icons.Default.SystemUpdate, summary = updatesSummary, hasProblem = false, onOpen = onOpen)
         MenuEntry(SettingsPage.PRIVACY, Icons.Default.Security, summary = stringResource(R.string.settings_block_screen_capture), hasProblem = false, onOpen = onOpen)
+        if (onOpenExclusions != null) ExclusionsEntry(exclusionsSummary, onOpenExclusions)
         LanguageChoice(language, onLanguageChange)
     }
+}
+
+/** The row for the exclusions; no summary text while [summary] is still null (loading). */
+@Composable
+internal fun ExclusionsEntry(summary: ExclusionsSummary?, onOpen: () -> Unit) {
+    val text: String? = when (summary) {
+        null -> null
+        ExclusionsSummary.Unreadable -> stringResource(R.string.settings_exclusions_unknown)
+        is ExclusionsSummary.Counts -> exclusionsCountText(summary)
+    }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_exclusions)) },
+        supportingContent = text?.let { t -> @Composable { Text(t) } },
+        leadingContent = { Icon(Icons.Default.Block, null) },
+        modifier = Modifier.clickable { onOpen() }.testTag("menu:EXCLUSIONS"),
+    )
+}
+
+@Composable
+private fun exclusionsCountText(counts: ExclusionsSummary.Counts): String = when {
+    counts.rules == 0 && counts.damaged == 0 -> stringResource(R.string.settings_exclusions_none)
+    counts.damaged == 0 -> pluralStringResource(R.plurals.settings_exclusions_rules, counts.rules, counts.rules)
+    counts.rules == 0 -> pluralStringResource(R.plurals.exclusions_damaged, counts.damaged, counts.damaged)
+    else -> stringResource(
+        R.string.settings_exclusions_both,
+        pluralStringResource(R.plurals.settings_exclusions_rules, counts.rules, counts.rules),
+        pluralStringResource(R.plurals.exclusions_damaged, counts.damaged, counts.damaged),
+    )
 }
 
 @Composable

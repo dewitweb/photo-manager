@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Exclusions
+- Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
+
 ## [0.1.0] - Unreleased
 
 ### Backup
