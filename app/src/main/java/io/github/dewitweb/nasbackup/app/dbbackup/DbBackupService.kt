@@ -21,6 +21,7 @@ import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -107,8 +108,19 @@ data class ConfigImportResult(
 /** A backup or restore kept running too long; the saved settings were not restored. */
 class ConfigImportBusyException : IOException("A backup is running")
 
-/** What a database restore did, and the [settings] it used; see [DbBackupService.restore]. */
-data class DbRestoreResult(val imported: ImportResult, val reconciled: ReconcileResult, val settings: NasSettings)
+/**
+ * What a database restore did, and the [settings] it used; see [DbBackupService.restore]. With a [compareError] the database
+ * is restored but not (completely) compared with this phone, and [reconciled] says nothing: the next backup compares again.
+ */
+data class DbRestoreResult(
+    val imported: ImportResult,
+    val reconciled: ReconcileResult,
+    val settings: NasSettings,
+    val compareError: Exception? = null,
+)
+
+/** The database was restored, but that the user chose for this NAS could not be saved: the choice must be made again. */
+class RestoreChoiceNotSavedException(cause: IOException) : IOException(cause.message ?: cause.javaClass.simpleName, cause)
 
 /** The NAS, account or a NAS folder changed after the database backups were listed; nothing was restored. */
 class RestoreTargetChangedException : IOException("The NAS settings were changed meanwhile")
@@ -352,7 +364,8 @@ class DbBackupService(
     /**
      * Restores [entry]: downloads and checks it, migrates a private copy, adds its rows to the live database (which is
      * never replaced) and compares them with this phone. Nothing is transferred: restores and new backups are offered.
-     * Throws on any problem; then the live database is unchanged.
+     * Throws on any problem; then the live database is unchanged, except with [RestoreChoiceNotSavedException]. A failed
+     * compare is no failed restore: see [DbRestoreResult.compareError].
      *
      * Waits for a running backup as long as it takes: [onWaiting] tells when the wait starts and ends. Cancelling stops
      * only that wait; once it runs, a restore always finishes. [listedFor] is the scope ([hasScope]) [entry] was listed
@@ -373,8 +386,7 @@ class DbBackupService(
                 val current = settings.current()
                 if (!current.hasScope(listedFor)) throw RestoreTargetChangedException()
                 withContext(NonCancellable) {
-                    val (imported, reconciled) = restoreLocked(current, entry)
-                    DbRestoreResult(imported, reconciled, current)
+                    restoreLocked(current, entry)
                 }
             } finally {
                 runLock.unlock()
@@ -384,7 +396,7 @@ class DbBackupService(
         }
     }
 
-    private suspend fun restoreLocked(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
+    private suspend fun restoreLocked(settings: NasSettings, entry: SnapshotEntry): DbRestoreResult {
         val importer = DbImporter(database)
         val (rows, present) = withContext(io) {
             if (!importDir.isDirectory && !importDir.mkdirs()) throw IOException("Cannot create ${importDir.name}")
@@ -398,10 +410,26 @@ class DbBackupService(
                 rows to NasPresence.check(remote, RemotePaths.normalizeBaseDir(settings.photoBaseDir), importer.nasChecks(rows, settings.photoBaseDir))
             }
         }
-        // Its durable transaction blocks the calling thread.
-        val result = withContext(io) { importer.merge(rows, settings.photoBaseDir, present) }
-        decide(settings)
-        return result to reconciler.reconcile(settings.includeVideos) { it.isInNasRoot(settings) }
+        // Its durable transaction blocks the calling thread. Once it returns, the database is restored.
+        val result = withContext(io) {
+            try {
+                importer.merge(rows, settings.photoBaseDir, present)
+            } catch (_: IllegalArgumentException) {
+                throw InvalidSnapshotException("Unexpected value in the database backup")
+            }
+        }
+        try {
+            decide(settings)
+        } catch (e: IOException) {
+            throw RestoreChoiceNotSavedException(e)
+        }
+        return try {
+            DbRestoreResult(result, reconcileLocked(settings), settings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DbRestoreResult(result, ReconcileResult(), settings, compareError = e)
+        }
     }
 
     private suspend fun readMigrated(importer: DbImporter, file: File): ImportedRows {

@@ -109,10 +109,12 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Na een andere NAS-map back-ups buiten de ingestelde map niet meer als "Veilig op de NAS" tellen, bij de NAS-controle melden en bij de volgende back-up automatisch naar de ingestelde map kopiëren
   - [x] Bij database terugzetten tonen dat op een lopende back-up wordt gewacht, en een back-up naar de oude map stoppen als de NAS-map wijzigt
   - [x] Vergrendeling altijd samen met de back-upregel verplaatsen bij het terugzetten van een foto, en behouden bij identieke foto's
-  - [ ] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
+  - [x] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
   - [x] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
   - [x] Bij extra mappen zonder NAS-map het veld "Map voor gekozen mappen" noemen in de foutmelding en dat veld als fout markeren
   - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
+  - [ ] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
+  - [ ] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
 - [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
 - [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)

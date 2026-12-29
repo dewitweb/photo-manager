@@ -27,6 +27,7 @@
 - Een schermafbeelding of WhatsApp-foto uit een eerdere NAS-map met een map per app gaat terug naar de eigen telefoonmap, niet naar de cameramap.
 - Als er een back-up loopt, toont het terugzetten van een database nu dat het wacht. Je kunt het wachten annuleren.
 - Als de NAS-instellingen zijn gewijzigd nadat de database-back-ups zijn opgezocht, wordt er niets teruggezet en vraagt de app je opnieuw te kiezen.
+- Als het terugzetten van een database maar deels lukt, zegt de app nu wat wel en niet is gelukt. "Er is niets gewijzigd" verschijnt alleen als dat klopt.
 
 ## [0.1.0] - 2026-12-29
 

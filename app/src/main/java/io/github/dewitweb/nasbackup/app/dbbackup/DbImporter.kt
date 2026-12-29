@@ -17,6 +17,7 @@ import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 
 /** The rows of an imported database backup, after its migration to the current version. */
@@ -63,51 +64,57 @@ class DbImporter(private val database: BackupDatabase) {
     }
 
     /**
-     * Adds the backup to the live database in one transaction. [present] tells for each path of [nasChecks] whether the
+     * Adds the backup to the live database in one transaction, with its protected NAS originals (then a durable one, which
+     * blocks the calling thread): all or nothing. [present] tells for each path of [nasChecks] whether the
      * NAS has it. Only index entries on the NAS are added; existing rows, index entries and locks win. A NAS file proves no
      * backup of a row when another row, here or in the backup, has it as the copy of other content: the check knows only
      * its name and size. The phone lock of a row that is not added because its content is known goes to the photo/video
-     * here with that content, or to the added row with it ([lockTarget]).
+     * here with that content, or to the added row with it ([lockTarget]). The code inside runs on the thread that holds the
+     * transaction, so it must not use withTransaction or switch dispatcher (deadlock).
      */
     suspend fun merge(rows: ImportedRows, photoBaseDir: String, present: Map<String, Boolean>): ImportResult {
+        if (rows.originals.isEmpty()) return database.withTransaction { mergeRows(rows, photoBaseDir, present) }
+        return database.runDurableTransaction {
+            database.nasOriginals().importRestrictions(rows.originals)
+            // Room runs the calls in it on this thread, which has the transaction open.
+            runBlocking { mergeRows(rows, photoBaseDir, present) }
+        }
+    }
+
+    private suspend fun mergeRows(rows: ImportedRows, photoBaseDir: String, present: Map<String, Boolean>): ImportResult {
         val base = RemotePaths.normalizeBaseDir(photoBaseDir)
         val imports = database.imports()
-        if (rows.originals.isNotEmpty()) {
-            database.runDurableTransaction { database.nasOriginals().importRestrictions(rows.originals) }
+        val known = imports.knownSha256().toHashSet()
+        val live = imports.allFiles()
+        val contents = (live + rows.files).filter { it.status in PROVEN && it.remotePath != null }.groupBy({ it.remotePath!! }, { it.sha256 })
+        val evidence = evidence(rows, base).filter { it.sha256 !in known }.map { row ->
+            val onNas = present[row.remotePath] ?: throw IOException("NAS copy not checked")
+            val otherContent = contents[row.remotePath].orEmpty().any { it != row.sha256 }
+            row.imported(if (onNas && !otherContent) BackupStatus.PHONE_GONE else BackupStatus.BOTH_GONE, IMPORT_UNSETTLED)
+                .let { if (otherContent) it.copy(remotePath = null) else it }
         }
-        return database.withTransaction {
-            val known = imports.knownSha256().toHashSet()
-            val live = imports.allFiles()
-            val contents = (live + rows.files).filter { it.status in PROVEN && it.remotePath != null }.groupBy({ it.remotePath!! }, { it.sha256 })
-            val evidence = evidence(rows, base).filter { it.sha256 !in known }.map { row ->
-                val onNas = present[row.remotePath] ?: throw IOException("NAS copy not checked")
-                val otherContent = contents[row.remotePath].orEmpty().any { it != row.sha256 }
-                row.imported(if (onNas && !otherContent) BackupStatus.PHONE_GONE else BackupStatus.BOTH_GONE, IMPORT_UNSETTLED)
-                    .let { if (otherContent) it.copy(remotePath = null) else it }
+        val exclusions = rows.files
+            .filter { it.source == MediaStoreScanner.SOURCE && it.status == BackupStatus.EXCLUDED && (it.sha256 == null || it.sha256 !in known) }
+            .distinctBy { it.sha256 ?: it.key }
+            .map { it.imported(BackupStatus.EXCLUDED, null).copy(remotePath = null) }
+        val added = (evidence + exclusions).zip(imports.insertFiles(evidence + exclusions)).filter { it.second != -1L }.map { it.first }
+        val index = imports.insertIndex(rows.index.filter { isUnder(it.remotePath, base) && present[it.remotePath] == true }).count { it != -1L }
+        val lockTarget = lockTarget(rows.files, live, added, imports.allLocks())
+        val locks = rows.locks.mapNotNull { lock ->
+            when (lock.scope) {
+                LockScope.NAS -> lock.takeIf { isUnder(it.id, base) }
+                LockScope.PHONE -> lockTarget(lock.id)?.let { LockEntity(LockScope.PHONE, it) }
             }
-            val exclusions = rows.files
-                .filter { it.source == MediaStoreScanner.SOURCE && it.status == BackupStatus.EXCLUDED && (it.sha256 == null || it.sha256 !in known) }
-                .distinctBy { it.sha256 ?: it.key }
-                .map { it.imported(BackupStatus.EXCLUDED, null).copy(remotePath = null) }
-            val added = (evidence + exclusions).zip(imports.insertFiles(evidence + exclusions)).filter { it.second != -1L }.map { it.first }
-            val index = imports.insertIndex(rows.index.filter { isUnder(it.remotePath, base) && present[it.remotePath] == true }).count { it != -1L }
-            val lockTarget = lockTarget(rows.files, live, added, imports.allLocks())
-            val locks = rows.locks.mapNotNull { lock ->
-                when (lock.scope) {
-                    LockScope.NAS -> lock.takeIf { isUnder(it.id, base) }
-                    LockScope.PHONE -> lockTarget(lock.id)?.let { LockEntity(LockScope.PHONE, it) }
-                }
-            }
-            val lockCount = imports.insertLocks(locks).count { it != -1L }
-            ImportResult(
-                onNas = added.count { it.status == BackupStatus.PHONE_GONE },
-                goneFromNas = added.count { it.status == BackupStatus.BOTH_GONE },
-                exclusions = added.count { it.status == BackupStatus.EXCLUDED },
-                index = index,
-                locks = lockCount,
-                skipped = rows.files.size - added.size,
-            )
         }
+        val lockCount = imports.insertLocks(locks).count { it != -1L }
+        return ImportResult(
+            onNas = added.count { it.status == BackupStatus.PHONE_GONE },
+            goneFromNas = added.count { it.status == BackupStatus.BOTH_GONE },
+            exclusions = added.count { it.status == BackupStatus.EXCLUDED },
+            index = index,
+            locks = lockCount,
+            skipped = rows.files.size - added.size,
+        )
     }
 
     /**

@@ -106,6 +106,15 @@ sealed interface DbBackupMessage {
     data class Restored(val result: ImportResult, val waiting: Int) : DbBackupMessage
     data class RestoreFailed(val error: String) : DbBackupMessage
 
+    /** The database was restored; comparing it with this phone failed and is done again by the next backup. */
+    data class RestoredNotCompared(val error: String) : DbBackupMessage
+
+    /** The database was restored, but the choice for this NAS was not saved: choose again. */
+    data class RestoreChoiceNotSaved(val error: String) : DbBackupMessage
+
+    /** The choice for this NAS was not saved; nothing was restored, so the choice stays open. */
+    data class ChoiceNotSaved(val error: String) : DbBackupMessage
+
     /** The NAS settings changed after the backups were listed: nothing was restored or chosen; choose again. */
     data object RestoreTargetChanged : DbBackupMessage
 
@@ -227,7 +236,7 @@ class DbBackupViewModel(
         }
         // No backups: nothing to choose, as on connecting; the waiting backup can start.
         if (list.isEmpty() && offer) {
-            service.decide(settings)
+            if (!decideOrReport(settings)) return@work
             ui.update { it.copy(undecided = false, offerFailed = null) }
             onDecided(settings)
         }
@@ -239,7 +248,7 @@ class DbBackupViewModel(
         if (choice?.offer == true) {
             val settings = repository.current()
             if (!settings.hasScope(choice.scope)) return@work targetChanged()
-            service.decide(settings)
+            if (!decideOrReport(settings)) return@work
             ui.update { it.copy(choice = null, undecided = false) }
             onDecided(settings)
         } else {
@@ -260,21 +269,34 @@ class DbBackupViewModel(
 
     private suspend fun restore(scope: String, entry: SnapshotEntry) {
         try {
-            val (result, reconciled, settings) = service.restore(scope, entry) { waiting -> ui.update { it.copy(waiting = waiting) } }
-            ui.update { it.copy(choice = null, undecided = false, message = DbBackupMessage.Restored(result, reconciled.waiting)) }
+            val (result, reconciled, settings, compareError) =
+                service.restore(scope, entry) { waiting -> ui.update { it.copy(waiting = waiting) } }
+            val message = compareError?.let { DbBackupMessage.RestoredNotCompared(describe(it)) } ?: DbBackupMessage.Restored(result, reconciled.waiting)
+            ui.update { it.copy(choice = null, undecided = false, message = message) }
             onDecided(settings)
         } catch (_: UpdatePendingException) {
             ui.update { it.copy(message = DbBackupMessage.UpdatePending) }
         } catch (_: RestoreTargetChangedException) {
             targetChanged()
+        } catch (e: RestoreChoiceNotSavedException) {
+            ui.update { it.copy(message = DbBackupMessage.RestoreChoiceNotSaved(describe(e))) }
         } catch (e: IOException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         } catch (e: SQLException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         } catch (e: DurabilityException) {
-            // From the first write of the restore, which is then rolled back: nothing was changed.
+            // From the only transaction of the restore, which is then rolled back: nothing was changed.
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         }
+    }
+
+    /** Remembers the choice for [settings]; false with a message when it could not be saved, so the choice stays open. */
+    private suspend fun decideOrReport(settings: NasSettings): Boolean = try {
+        service.decide(settings)
+        true
+    } catch (e: IOException) {
+        ui.update { it.copy(message = DbBackupMessage.ChoiceNotSaved(describe(e))) }
+        false
     }
 
     private fun targetChanged() {
@@ -552,6 +574,9 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
         R.string.db_restore_done, message.result.onNas, message.result.goneFromNas, message.result.exclusions, message.waiting,
     )
     is DbBackupMessage.RestoreFailed -> stringResource(R.string.db_restore_failed, message.error)
+    is DbBackupMessage.RestoredNotCompared -> stringResource(R.string.db_restore_not_compared, message.error)
+    is DbBackupMessage.RestoreChoiceNotSaved -> stringResource(R.string.db_restore_choice_not_saved, message.error)
+    is DbBackupMessage.ChoiceNotSaved -> stringResource(R.string.db_choice_not_saved, message.error)
     DbBackupMessage.RestoreTargetChanged -> stringResource(R.string.db_restore_target_changed)
     DbBackupMessage.UpdatePending -> stringResource(R.string.update_pending_blocked)
     is DbBackupMessage.ListFailed -> stringResource(R.string.db_restore_list_failed, message.error)

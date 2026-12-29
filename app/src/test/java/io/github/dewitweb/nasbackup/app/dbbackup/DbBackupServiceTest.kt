@@ -6,7 +6,9 @@ package io.github.dewitweb.nasbackup.app.dbbackup
 import android.content.Context
 import android.database.SQLException
 import android.os.Looper
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -44,6 +46,7 @@ import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -461,6 +464,31 @@ class DbBackupServiceTest {
         assertTrue(error != null)
         assertTrue(live.imports().allFiles().isEmpty())
         assertFalse(service().isDecided(settings))
+    }
+
+    @Test
+    fun `regression - a backup with an invalid protected path is rejected and changes nothing`() = scope.runTest {
+        oldPhone()
+        old.openHelper.writableDatabase.execSQL("INSERT INTO nas_originals (host, root, path) VALUES ('host', '/photo', '/photo/../x.jpg')")
+        val entry = publishOld()
+        // Protected paths are only stored durably, which needs a write-ahead log: not the in-memory database of this test.
+        val durable = Room.databaseBuilder(context, BackupDatabase::class.java, "durable-${System.nanoTime()}.db")
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).allowMainThreadQueries().build()
+        try {
+            val error = try {
+                service(durable).restoreListed(settings, entry)
+                null
+            } catch (e: InvalidSnapshotException) {
+                e
+            }
+
+            assertEquals("Unexpected value in the database backup", error?.message)
+            assertTrue(durable.nasOriginals().all().isEmpty())
+            assertTrue(durable.imports().allFiles().isEmpty())
+            assertFalse(service(durable).isDecided(settings))
+        } finally {
+            durable.close()
+        }
     }
 
     @Test
@@ -1411,6 +1439,193 @@ class DbBackupServiceTest {
         assertTrue(live.nasOriginals().all().isEmpty())
         assertFalse(service().isDecided(settings))
         assertTrue(decided.isEmpty())
+    }
+
+    private fun failLockMoves() =
+        live.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+    @Test
+    fun `regression - a restore whose compare fails is a restore, and the next backup compares again`() = scope.runTest {
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        onPhone("media:100", 10, sha('a'))
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        failLockMoves()
+
+        vm.restore(vm.state.value.choice!!.snapshots.single())
+        vm.until { it.message != null }
+
+        val message = vm.state.value.message
+        assertTrue("$message", message is DbBackupMessage.RestoredNotCompared && "no lock move" in message.error)
+        assertNull(vm.state.value.choice)
+        assertFalse(vm.state.value.undecided)
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+        assertEquals(IMPORT_UNSETTLED, live.files().get("imported:media:1")!!.lastError)
+
+        // As the backup worker does before it uploads.
+        live.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        assertEquals(0, service().reconcileLocked(settings).waiting)
+        assertEquals(BackupStatus.DONE, live.files().get("media:100")!!.status)
+        assertEquals(listOf("media:100"), live.locks().locked(LockScope.PHONE).first())
+    }
+
+    @Test
+    fun `a cancellation during the compare of a restore is passed on`() = scope.runTest {
+        oldPhone()
+        val entry = publishOld()
+        onPhone("media:100", 10, sha('a'))
+        onHash = { throw CancellationException("stopped") }
+        val service = service()
+
+        val failed = runCatching { service.restoreListed(settings, entry) }.exceptionOrNull()
+
+        assertTrue("$failed", failed is CancellationException)
+        assertFalse(service.runLock.isLocked)
+    }
+
+    /** Makes [repo] refuse to save anything while [diskFull] is set, as on a full phone. */
+    private fun useRepoThatFailsWhenDiskFull() {
+        val store = PreferenceDataStoreFactory.create(scope = scope.backgroundScope) { File(tmp.root, "full.preferences_pb") }
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        repo = SettingsRepository(
+            object : DataStore<Preferences> by store {
+                override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) =
+                    if (diskFull) throw IOException("disk full") else store.updateData(transform)
+            },
+            SecretCipher { key },
+        )
+    }
+
+    private var diskFull = false
+
+    @Test
+    fun `regression - a restore whose choice cannot be saved says so and the user can choose again`() = scope.runTest {
+        useRepoThatFailsWhenDiskFull()
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        val choice = vm.state.value.choice!!
+        diskFull = true
+
+        vm.restore(choice.snapshots.single())
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.RestoreChoiceNotSaved("disk full"), vm.state.value.message)
+        assertEquals(choice, vm.state.value.choice)
+        assertTrue(vm.state.value.undecided)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+        assertEquals(IMPORT_UNSETTLED, live.files().get("imported:media:1")!!.lastError)
+
+        vm.dismissMessage()
+        vm.until { it.message == null }
+        diskFull = false
+        vm.restore(choice.snapshots.single())
+        vm.until { it.message != null }
+        assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+    }
+
+    @Test
+    fun `regression - declining a choice that cannot be saved keeps the choice open and says so`() = scope.runTest {
+        useRepoThatFailsWhenDiskFull()
+        repo.save(settings)
+        oldPhone()
+        publishOld()
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.choice != null }
+        val choice = vm.state.value.choice!!
+        diskFull = true
+
+        vm.decline()
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.ChoiceNotSaved("disk full"), vm.state.value.message)
+        assertEquals(choice, vm.state.value.choice)
+        assertTrue(vm.state.value.undecided)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+
+        vm.dismissMessage()
+        vm.until { it.message == null }
+        diskFull = false
+        vm.decline()
+        vm.until { it.choice == null }
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+    }
+
+    @Test
+    fun `regression - choosing no backup when the choice cannot be saved says so and keeps it open`() = scope.runTest {
+        useRepoThatFailsWhenDiskFull()
+        repo.save(settings)
+        val vm = started(vm())
+        vm.until { true }
+        diskFull = true
+
+        vm.chooseBackup()
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.ChoiceNotSaved("disk full"), vm.state.value.message)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+
+        vm.dismissMessage()
+        vm.until { it.message == null }
+        diskFull = false
+        vm.chooseBackup()
+        vm.until { it.message != null }
+        assertEquals(DbBackupMessage.NoneFound, vm.state.value.message)
+        assertTrue(service().isDecided(settings))
+        assertEquals(listOf(settings), decided)
+    }
+
+    @Test
+    fun `regression - a failed restore keeps no protected NAS originals, and a retry adds all`() {
+        val entry = runBlocking {
+            repo.save(settings)
+            oldPhone()
+            old.nasOriginals().protect("host", "/photo", listOf("/photo/original.jpg"))
+            publishOld()
+        }
+        val probe = ThreadProbe().apply { release.countDown() }
+        onMainLooper(probe) { vm, db ->
+            fun sql(statement: String) = runBlocking(Dispatchers.IO) { db.openHelper.writableDatabase.execSQL(statement) }
+            pumpChoice(vm)
+            // The last write of the restore fails.
+            sql("CREATE TRIGGER fail_lock BEFORE INSERT ON locks BEGIN SELECT RAISE(ABORT, 'no lock'); END")
+            vm.restore(entry)
+            pumpMain { vm.state.value.message != null && !vm.state.value.busy }
+
+            assertTrue(vm.state.value.message is DbBackupMessage.RestoreFailed)
+            runBlocking(Dispatchers.IO) {
+                assertTrue(db.nasOriginals().all().isEmpty())
+                assertTrue(db.imports().allFiles().isEmpty())
+                assertTrue(db.imports().allIndex().isEmpty())
+            }
+
+            sql("DROP TRIGGER fail_lock")
+            vm.dismissMessage()
+            vm.restore(entry)
+            pumpMain { vm.state.value.message != null && !vm.state.value.busy }
+            assertTrue(vm.state.value.message is DbBackupMessage.Restored)
+            runBlocking(Dispatchers.IO) {
+                assertEquals(1, db.nasOriginals().all().size)
+                assertEquals(2, db.imports().allLocks().size)
+            }
+        }
     }
 
     private companion object {

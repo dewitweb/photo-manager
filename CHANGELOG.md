@@ -27,6 +27,7 @@
 - A screenshot or WhatsApp photo from an earlier NAS folder with a folder per app goes back to its own phone folder, not to the camera folder.
 - If a backup is running, restoring a database now shows that it waits. You can cancel the wait.
 - If the NAS settings changed after the database backups were listed, nothing is restored and the app asks you to choose again.
+- If restoring a database succeeds only in part, the app now tells what did and did not work. "Nothing was changed" appears only when that is true.
 
 ## [0.1.0] - 2026-12-29
 

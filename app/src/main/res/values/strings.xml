@@ -533,6 +533,9 @@
     <string name="db_restore_confirm">De back-up van %1$s wordt toegevoegd aan de huidige gegevens. Niets wordt overschreven of overgezet; terugzetten of opnieuw back-uppen wordt daarna aangeboden.</string>
     <string name="db_restore_done">Database teruggezet: %1$d op de NAS, %2$d verdwenen van de NAS, %3$d uitgesloten. Nog te vergelijken met deze telefoon: %4$d.</string>
     <string name="db_restore_failed">Terugzetten mislukt, er is niets gewijzigd: %1$s</string>
+    <string name="db_restore_not_compared">Database teruggezet, maar het vergelijken met deze telefoon is niet gelukt. De volgende back-up doet dat opnieuw. (%1$s)</string>
+    <string name="db_restore_choice_not_saved">Database teruggezet, maar je keuze voor deze NAS is niet opgeslagen. Kies opnieuw. (%1$s)</string>
+    <string name="db_choice_not_saved">Je keuze is niet opgeslagen. Probeer het opnieuw. (%1$s)</string>
     <string name="db_restore_waiting">Er loopt een back-up. Het terugzetten begint vanzelf als die klaar is.</string>
     <string name="db_restore_target_changed">De NAS-instellingen zijn intussen gewijzigd. Er is niets teruggezet. Kies opnieuw een database-back-up.</string>
     <string name="db_snapshot_newer">Gemaakt door een nieuwere app-versie</string>
