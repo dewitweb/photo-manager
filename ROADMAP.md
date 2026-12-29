@@ -106,6 +106,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Eerste release (0.1.0, 29-12-2026) publiceren op GitHub (één APK `nas-backup-<versionName>-<versionCode>.apk`)
 - [ ] Downloadpagina publiceren
 - [ ] Versie 0.1.1:
+  - [ ] Na een andere NAS-map back-ups buiten de ingestelde map niet meer als "Veilig op de NAS" tellen, bij de NAS-controle melden en opnieuw back-uppen aanbieden
   - [ ] Bij database terugzetten tonen dat op een lopende back-up wordt gewacht, en een back-up naar de oude map stoppen als de NAS-map wijzigt
   - [ ] Vergrendeling altijd samen met de back-upregel verplaatsen bij het terugzetten van een foto, en behouden bij identieke foto's
   - [ ] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
