@@ -54,6 +54,9 @@ sealed interface RestoreGate {
     /** Backups were found: no uploads until the user chooses. */
     data class Found(val snapshots: List<SnapshotEntry>) : RestoreGate
 
+    /** No backups, or only this installation's own, but the choice could not be saved: no uploads, and the question comes back. */
+    data class NotSaved(val error: IOException) : RestoreGate
+
     /** The backups could not be listed: unknown, so no uploads until a retry finds out. Never counts as a choice. */
     data class Failed(val error: IOException) : RestoreGate {
         /** Wrong password or host key: the user must fix the settings or confirm the key, as for a backup. Else null. */
@@ -170,9 +173,13 @@ class DbBackupService(
         } catch (e: IOException) {
             return RestoreGate.Failed(e)
         }
-        val installId = this.settings.installId()
-        if (snapshots.isNotEmpty() && snapshots.none { it.manifest?.origin == installId }) return RestoreGate.Found(snapshots)
-        decide(settings)
+        try {
+            val installId = this.settings.installId()
+            if (snapshots.isNotEmpty() && snapshots.none { it.manifest?.origin == installId }) return RestoreGate.Found(snapshots)
+            decide(settings)
+        } catch (e: IOException) {
+            return RestoreGate.NotSaved(e)
+        }
         return RestoreGate.Decided
     }
 

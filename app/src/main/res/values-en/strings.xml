@@ -533,6 +533,7 @@
     <string name="db_restore_not_compared">Database restored, but comparing it with this phone failed. The next backup does it again. (%1$s)</string>
     <string name="db_restore_choice_not_saved">Database restored, but your choice for this NAS was not saved. Choose again. (%1$s)</string>
     <string name="db_choice_not_saved">Your choice was not saved. Try again. (%1$s)</string>
+    <string name="db_offer_not_saved">The app could not save data on this phone: %1$s. Free up space and try again. Until then, no files are copied to the NAS.</string>
     <string name="db_restore_waiting">A backup is running. The restore starts by itself when it is done.</string>
     <string name="db_restore_target_changed">The NAS settings changed meanwhile. Nothing was restored. Choose a database backup again.</string>
     <string name="db_snapshot_newer">Created by a newer app version</string>

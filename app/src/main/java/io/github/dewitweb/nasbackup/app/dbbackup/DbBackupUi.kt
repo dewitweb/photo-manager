@@ -115,6 +115,9 @@ sealed interface DbBackupMessage {
     /** The choice for this NAS was not saved; nothing was restored, so the choice stays open. */
     data class ChoiceNotSaved(val error: String) : DbBackupMessage
 
+    /** Looking for backups found no choice yet, and the phone could not save what the app needs; no files are copied. */
+    data class OfferNotSaved(val error: String) : DbBackupMessage
+
     /** The NAS settings changed after the backups were listed: nothing was restored or chosen; choose again. */
     data object RestoreTargetChanged : DbBackupMessage
 
@@ -200,6 +203,7 @@ class DbBackupViewModel(
         if (settings.problems().isNotEmpty()) return
         when (val gate = service.gate(settings)) {
             RestoreGate.Decided -> ui.update { it.copy(offerFailed = null, undecided = false) }
+            is RestoreGate.NotSaved -> ui.update { it.copy(offerFailed = null, message = DbBackupMessage.OfferNotSaved(describe(gate.error)), undecided = true) }
             is RestoreGate.Found -> ui.update {
                 it.copy(choice = SnapshotChoice(gate.snapshots, offer = true, repository.installId(), settings.deleteScope()), offerFailed = null, undecided = true)
             }
@@ -577,6 +581,7 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
     is DbBackupMessage.RestoredNotCompared -> stringResource(R.string.db_restore_not_compared, message.error)
     is DbBackupMessage.RestoreChoiceNotSaved -> stringResource(R.string.db_restore_choice_not_saved, message.error)
     is DbBackupMessage.ChoiceNotSaved -> stringResource(R.string.db_choice_not_saved, message.error)
+    is DbBackupMessage.OfferNotSaved -> stringResource(R.string.db_offer_not_saved, message.error)
     DbBackupMessage.RestoreTargetChanged -> stringResource(R.string.db_restore_target_changed)
     DbBackupMessage.UpdatePending -> stringResource(R.string.update_pending_blocked)
     is DbBackupMessage.ListFailed -> stringResource(R.string.db_restore_list_failed, message.error)

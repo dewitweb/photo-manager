@@ -15,6 +15,7 @@
 - The NAS check now tells how many files it did not check, because they belong to another NAS folder or their folder is not there. It no longer says that all files are on the NAS in that case.
 - The differences between phone and NAS can be refreshed again when some files are in an earlier NAS folder. Those files are shown as not checked.
 - A file from an extra folder now replaces only its own older copy on the NAS. If another file has that place, or the copy was changed on the NAS, both files are kept, with a name like "report (1).pdf". Before, the NAS copy of another file could be lost.
+- The app no longer closes when the phone storage is full while it looks for database backups on the NAS. It says that nothing is copied to the NAS until there is room, and looks again later.
 
 ### Delete
 - "Delete only if on NAS" now keeps a photo whose NAS copy is not in the NAS folder that is set now. If you delete from both, that NAS copy is kept.

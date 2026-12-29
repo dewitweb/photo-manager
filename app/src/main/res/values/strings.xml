@@ -536,6 +536,7 @@
     <string name="db_restore_not_compared">Database teruggezet, maar het vergelijken met deze telefoon is niet gelukt. De volgende back-up doet dat opnieuw. (%1$s)</string>
     <string name="db_restore_choice_not_saved">Database teruggezet, maar je keuze voor deze NAS is niet opgeslagen. Kies opnieuw. (%1$s)</string>
     <string name="db_choice_not_saved">Je keuze is niet opgeslagen. Probeer het opnieuw. (%1$s)</string>
+    <string name="db_offer_not_saved">De app kon gegevens niet op deze telefoon opslaan: %1$s. Maak ruimte vrij en probeer het opnieuw. Tot die tijd worden er geen bestanden naar de NAS gekopieerd.</string>
     <string name="db_restore_waiting">Er loopt een back-up. Het terugzetten begint vanzelf als die klaar is.</string>
     <string name="db_restore_target_changed">De NAS-instellingen zijn intussen gewijzigd. Er is niets teruggezet. Kies opnieuw een database-back-up.</string>
     <string name="db_snapshot_newer">Gemaakt door een nieuwere app-versie</string>

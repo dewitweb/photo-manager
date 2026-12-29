@@ -81,6 +81,8 @@ class BackupWorker(
                     notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_restore_offer_notification))
                     return Result.success(workDataOf(KEY_OUTCOME to OUTCOME_RESTORE_CHOICE))
                 }
+                // The choice could not be saved: nothing is uploaded, and the next run asks again.
+                is RestoreGate.NotSaved -> return Result.retry()
                 // Unknown whether backups are there: nothing is uploaded. Wrong password or host key: asks the user, as a backup does.
                 is RestoreGate.Failed -> {
                     val outcome = gate.outcome ?: return Result.retry()

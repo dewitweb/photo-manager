@@ -1568,6 +1568,50 @@ class DbBackupServiceTest {
     }
 
     @Test
+    fun `regression - an empty NAS whose choice cannot be saved says so and the question comes back`() = scope.runTest {
+        useRepoThatFailsWhenDiskFull()
+        repo.save(settings)
+        val vm = started(vm())
+        vm.until { true }
+        diskFull = true
+
+        vm.checkOffer()
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.OfferNotSaved("disk full"), vm.state.value.message)
+        assertTrue(vm.state.value.undecided)
+        assertFalse(service().isDecided(settings))
+        assertTrue(decided.isEmpty())
+
+        vm.dismissMessage()
+        vm.until { it.message == null }
+        diskFull = false
+        vm.checkOffer()
+        vm.until { it.message == null && !it.undecided }
+        assertTrue(service().isDecided(settings))
+    }
+
+    @Test
+    fun `regression - a full phone after a failed search does not show the old list failure again`() = scope.runTest {
+        useRepoThatFailsWhenDiskFull()
+        repo.save(settings)
+        nas.failConnects = 1
+        val vm = started(vm())
+        vm.until { true }
+        vm.checkOffer()
+        vm.until { it.offerFailed != null }
+        diskFull = true
+
+        vm.checkOffer()
+        vm.until { it.message != null }
+
+        assertEquals(DbBackupMessage.OfferNotSaved("disk full"), vm.state.value.message)
+        assertNull(vm.state.value.offerFailed)
+        assertTrue(vm.state.value.undecided)
+        assertFalse(service().isDecided(settings))
+    }
+
+    @Test
     fun `regression - choosing no backup when the choice cannot be saved says so and keeps it open`() = scope.runTest {
         useRepoThatFailsWhenDiskFull()
         repo.save(settings)
