@@ -66,6 +66,9 @@ enum class SettingsPage { MAIN, CONNECTION, BACKUP, GALLERY, UPDATES, PRIVACY }
 
 private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
 
+/** Shown in the error state of their folder field, so they are not repeated below the fields. */
+private val FIELD_PROBLEMS = setOf(NasSettings.Problem.INVALID_PHOTO_DIR, NasSettings.Problem.INVALID_FOLDER_DIR)
+
 private fun NasSettings.Problem.page() = if (this in CONNECTION_PROBLEMS) SettingsPage.CONNECTION else SettingsPage.BACKUP
 
 /** Settings as a main menu with one page per topic; back returns to the menu. */
@@ -139,7 +142,7 @@ fun SettingsScreen(
             return@Column
         }
 
-        state.shownProblems().filter { it.page() == page }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+        state.shownProblems().filter { it.page() == page && it !in FIELD_PROBLEMS }.forEach { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
         if (state.conflict) {
             Text(stringResource(R.string.settings_conflict), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settingsConflict"))
             OutlinedButton(onClick = onReload, modifier = Modifier.testTag("reloadSettings")) { Text(stringResource(R.string.settings_reload)) }
@@ -312,12 +315,18 @@ private fun BackupFields(
     onDropPendingFolder: (String) -> Unit,
 ) {
     val form = state.form
+    val problems = state.shownProblems()
+    val photoProblem = NasSettings.Problem.INVALID_PHOTO_DIR in problems
+    val folderProblem = NasSettings.Problem.INVALID_FOLDER_DIR in problems
     Section(stringResource(R.string.settings_targets))
     OutlinedTextField(
         value = form.photoBaseDir,
         onValueChange = { v -> onEdit { it.copy(photoBaseDir = v) } },
         label = { Text(stringResource(R.string.settings_photo_dir)) },
-        supportingText = { Text(stringResource(R.string.settings_photo_dir_help)) },
+        supportingText = {
+            Text(if (photoProblem) problemText(NasSettings.Problem.INVALID_PHOTO_DIR) else stringResource(R.string.settings_photo_dir_help))
+        },
+        isError = photoProblem,
         singleLine = true,
         enabled = state.loaded,
         modifier = Modifier.fillMaxWidth().testTag("photoDir"),
@@ -329,7 +338,10 @@ private fun BackupFields(
         value = form.folderBaseDir,
         onValueChange = { v -> onEdit { it.copy(folderBaseDir = v) } },
         label = { Text(stringResource(R.string.settings_folder_dir)) },
-        supportingText = { Text(stringResource(R.string.settings_folder_dir_help)) },
+        supportingText = {
+            Text(if (folderProblem) problemText(NasSettings.Problem.INVALID_FOLDER_DIR) else stringResource(R.string.settings_folder_dir_help))
+        },
+        isError = folderProblem,
         singleLine = true,
         enabled = state.loaded,
         modifier = Modifier.fillMaxWidth().testTag("folderDir"),

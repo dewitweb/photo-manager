@@ -40,6 +40,8 @@ Keep automatic phone cleanup in other apps turned off until the Photo Manager NA
 6. Tap **Save** to store the changes.
 
 ### Add custom folders
+First fill in **Folder for selected folders** on the NAS (see [Choose backup target](#choose-backup-target)). Without it, Settings asks you to enter that folder.
+
 1. In Settings > **Backup**, tap **Add folder**.
 2. Select a folder from your phone using the folder picker.
 3. Each custom folder gets its own subfolder under the **Folder for selected folders** setting. You cannot change the destination of one folder; to organize, remove the folder and add it again.

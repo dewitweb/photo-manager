@@ -6,6 +6,9 @@ package io.github.dewitweb.nasbackup.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.MainActivity
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.settings.ConnectionTestResult
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
@@ -116,6 +120,29 @@ class SettingsScreenTest {
     fun an_empty_form_without_a_NAS_shows_no_problems() {
         show(SettingsUiState(loaded = true))
         compose.onNodeWithText("Vul minstens één NAS-adres in.").assertDoesNotExist()
+    }
+
+    @Test
+    fun extra_folders_without_a_NAS_folder_mark_that_field_and_name_it() {
+        val form = complete.copy(folders = listOf(BackupFolder("primary:Download", "Download")), folderBaseDir = "")
+        show(SettingsUiState(loaded = true, form = form), page = SettingsPage.BACKUP)
+        compose.onNodeWithTag("folderDir").performScrollTo().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Vul bij \"Map voor gekozen mappen\" een map op de NAS in", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun extra_folders_with_a_NAS_folder_do_not_mark_the_field() {
+        val form = complete.copy(folders = listOf(BackupFolder("primary:Download", "Download")), folderBaseDir = "/homes/w/Phone")
+        show(SettingsUiState(loaded = true, form = form), page = SettingsPage.BACKUP)
+        compose.onNodeWithTag("folderDir").performScrollTo().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Vul bij \"Map voor gekozen mappen\" een map op de NAS in", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun an_invalid_photo_folder_marks_that_field_and_names_it() {
+        show(SettingsUiState(loaded = true, form = complete.copy(photoBaseDir = "photo")), page = SettingsPage.BACKUP)
+        compose.onNodeWithTag("photoDir").performScrollTo().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Vul bij \"Map voor foto's en video's\" een map op de NAS in", substring = true).assertIsDisplayed()
     }
 
     @Test

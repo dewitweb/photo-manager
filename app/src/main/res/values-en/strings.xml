@@ -478,8 +478,8 @@
     <string name="problem_no_address">Enter at least one NAS address.</string>
     <string name="problem_no_username">Enter a username.</string>
     <string name="problem_no_password">Enter a password.</string>
-    <string name="problem_invalid_photo_dir">Choose a valid folder for photos (starts with /).</string>
-    <string name="problem_invalid_folder_dir">Choose a valid folder for extra folders (starts with /).</string>
+    <string name="problem_invalid_photo_dir">Enter a folder on the NAS for \"Folder for photos and videos\" (starts with /). Your photos and videos go there.</string>
+    <string name="problem_invalid_folder_dir">Enter a folder on the NAS for \"Folder for selected folders\" (starts with /). Your extra folders go there.</string>
     <string name="problem_duplicate_folder_name">Two extra folders have the same name.</string>
 
     <string name="test_ok">Connected via %1$s.</string>

@@ -5,6 +5,9 @@
 ### Test version
 - The test (debug) build is a separate app, Photo Manager TEST, with its own icon, so it installs next to the official release.
 
+### Settings
+- If you add extra folders but leave the NAS folder empty, Settings now marks that field and says what to fill in.
+
 ## [0.1.0] - 2026-12-29
 
 ### Backup

@@ -480,8 +480,8 @@
     <string name="problem_no_address">Vul minstens één NAS-adres in.</string>
     <string name="problem_no_username">Vul een gebruikersnaam in.</string>
     <string name="problem_no_password">Vul een wachtwoord in.</string>
-    <string name="problem_invalid_photo_dir">Kies een geldige map voor foto\'s (begint met /).</string>
-    <string name="problem_invalid_folder_dir">Kies een geldige map voor de extra mappen (begint met /).</string>
+    <string name="problem_invalid_photo_dir">Vul bij \"Map voor foto\'s en video\'s\" een map op de NAS in (begint met /). Daar komen je foto\'s en video\'s.</string>
+    <string name="problem_invalid_folder_dir">Vul bij \"Map voor gekozen mappen\" een map op de NAS in (begint met /). Daar komen je extra mappen.</string>
     <string name="problem_duplicate_folder_name">Twee extra mappen hebben dezelfde naam.</string>
 
     <string name="test_ok">Verbonden via %1$s.</string>

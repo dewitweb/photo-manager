@@ -5,6 +5,9 @@
 ### Testversie
 - De testversie (debug) is een aparte app, Photo Manager TEST, met een eigen icoon, zodat die naast de officiële release kan worden geïnstalleerd.
 
+### Instellingen
+- Als je extra mappen kiest maar de map op de NAS leeg laat, markeert Instellingen nu dat veld en zegt wat je moet invullen.
+
 ## [0.1.0] - 2026-12-29
 
 ### Back-up
