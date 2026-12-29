@@ -54,8 +54,8 @@ class NasSessionProviderTest {
         val connect = {
             val base = nas.connect()
             object : RemoteFs by base {
-                override fun delete(path: String) {
-                    base.delete(path)
+                override fun removeFile(path: String) {
+                    base.removeFile(path)
                     removed += path
                     // The NAS did it, a new file takes the name, and the answer is lost with the connection.
                     nas.put(path, byteArrayOf(2))

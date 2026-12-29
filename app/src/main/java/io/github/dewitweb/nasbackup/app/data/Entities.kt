@@ -13,7 +13,8 @@ import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
  * EXCLUDED: the file stays on the phone, but the user chose not to back it up again after deleting its NAS copy.
  * PHONE_GONE, NAS_GONE and BOTH_GONE: another app removed the phone file, the NAS copy, or both. These rows keep their
  * NAS path and content hash as evidence, are never uploaded on their own, and change only with the user's consent or
- * when the file comes back. A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning.
+ * when the file comes back. Only when their NAS path is known to hold other content do they lose path and hash
+ * ([BackupFileDao.disproveOthers]). A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning.
  */
 enum class BackupStatus {
     PENDING, DONE, FAILED, EXCLUDED, PHONE_GONE, NAS_GONE, BOTH_GONE;
@@ -97,13 +98,17 @@ enum class IntentNote {
     USER_CANCELLED, NOT_DURABLE,
 }
 
-/** How the user asked for a queued NAS delete: with the phone files (BOTH), or as the last copy of files already gone. */
+/**
+ * How the user asked for a NAS delete: with the phone files (BOTH), or of the NAS file only, as the last copy of files
+ * already gone or deleted at once ([io.github.dewitweb.nasbackup.app.delete.DirectNasDelete]).
+ */
 enum class IntentOrigin { PHONE_AND_NAS, NAS_ONLY }
 
 /**
  * One NAS file the user chose to delete when the NAS can be reached. [sha256] and [size] are those of its original
  * backup; the NAS file must still have that content. [scope] is the NAS it was meant for (no secrets). Only this
- * installation ([installId]) runs it; database backups never carry it.
+ * installation ([installId]) runs it; database backups never carry it. A NAS file deleted at once has a row from SENT on;
+ * it is never run again, so its [sha256] may be empty and its [size] 0 when no backup record uses the file.
  */
 @Entity(tableName = "nas_delete_intents", indices = [Index("approval_id"), Index("nas_path")])
 data class NasDeleteIntentEntity(

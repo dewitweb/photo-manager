@@ -48,6 +48,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteBusy
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteRefused
+import io.github.dewitweb.nasbackup.app.delete.NasDeleteOpen
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteUnknown
 import io.github.dewitweb.nasbackup.app.delete.SoleCopyKeep
 import io.github.dewitweb.nasbackup.app.delete.SoleCopyKept
@@ -63,6 +64,7 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneCopyChoice
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -341,6 +343,8 @@ class DeleteDialogsTest {
         )
         val stillThere = ApplicationProvider.getApplicationContext<Context>().getString(message(RemoveResultUnknown(IllegalStateException("timeout"))))
         assertTrue(stillThere, "De NAS kan het verwijderen later nog afmaken." in stillThere)
+        assertEquals(R.string.delete_nas_refused, message(RemoveRefusedException("permission denied")))
+        assertEquals(R.string.delete_nas_still_open, message(NasDeleteOpen()))
         assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
         assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }

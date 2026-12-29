@@ -15,13 +15,18 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
+import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
+import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
@@ -31,10 +36,13 @@ import io.github.dewitweb.nasbackup.app.status.DifferenceProof
 import io.github.dewitweb.nasbackup.app.status.DifferencesCache
 import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
 import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
+import io.github.dewitweb.nasbackup.app.status.MissingBlock
 import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
 import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,8 +56,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -59,6 +69,8 @@ import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
@@ -72,7 +84,8 @@ class DifferencesHandoffTest {
         override fun onCreate() = true
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor =
             MatrixCursor(projection).apply {
-                if (args?.contains(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) == true) {
+                val one = selection?.startsWith("${MediaStore.MediaColumns._ID} = ?") == true
+                if (one || args?.contains(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) == true) {
                     addRow(arrayOf<Any?>(1L, "clip.mp4", 3L, 1L, 1_000L, "DCIM/", "external_primary"))
                 }
             }
@@ -195,6 +208,48 @@ class DifferencesHandoffTest {
         } finally {
             commit.complete(Unit)
         }
+    }
+
+    @Test
+    fun `a photo whose NAS path holds another version may be backed up again and is uploaded next to it`() = runBlocking {
+        val nas = FakeNas()
+        val session = NasSessionProvider({ settings }, scope, connector = { { nas.connect() } })
+        setField("nasSessions\$delegate", lazyOf(session))
+        val path = "/photo/2001/01/clip.mp4"
+        val older = byteArrayOf(9, 9, 9)
+        nas.put(path, older)
+        val missing = row.copy(status = BackupStatus.NAS_GONE, remotePath = path)
+        suspend fun check(row: BackupFileEntity): MissingBlock? {
+            db.files().upsert(listOf(row))
+            return container.missingGroupActions.check(row)
+        }
+
+        // Its content is known and the NAS file can be it: a NAS check has to tell.
+        assertEquals(MissingBlock.REAPPEARED, check(missing))
+        // Another size: not this file.
+        nas.put(path, byteArrayOf(9))
+        assertNull(check(missing))
+        // Edited on the phone while its NAS copy was missing: the NAS file is of before that.
+        nas.put(path, older)
+        val edited = missing.copy(sha256 = null)
+        assertNull(check(edited))
+
+        assertEquals(1, container.backUpMissingAgain(listOf(row.key)))
+        val content = byteArrayOf(1, 2, 3)
+        val outcome = BackupCoordinator(
+            dao = db.files(), index = RoomUploadIndex(db.contentIndex()),
+            scanMedia = { listOf(ScannedFile(row.key, row.source, row.uri, row.name, row.relativePath, row.size, row.modifiedAt, row.capturedAt)) },
+            mediaScope = { { true } }, scanFolder = { emptyList() },
+            openFile = { e -> TestFile(e.name, content, Instant.parse("2001-01-15T10:00:00Z"), e.relativePath, e.key, null) },
+            connector = { { nas.connect() } }, zone = ZoneId.of("UTC"),
+        ).run(settings.copy(hostKeyFingerprint = "SHA256:x", photoFolderPerApp = false))
+
+        assertEquals(BackupOutcome.Finished(uploaded = 1, alreadyPresent = 0, failed = 0), outcome)
+        assertArrayEquals(older, nas.files[path])
+        val saved = db.files().get(row.key)!!
+        assertEquals(BackupStatus.DONE, saved.status)
+        assertNotEquals(path, saved.remotePath)
+        assertArrayEquals(content, nas.files[saved.remotePath])
     }
 
     private fun nasEvidence() = NasEvidence(

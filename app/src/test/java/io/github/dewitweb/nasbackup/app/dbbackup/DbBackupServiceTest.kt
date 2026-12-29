@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
@@ -234,6 +235,38 @@ class DbBackupServiceTest {
         // The NAS backups are untouched and the choice is remembered.
         assertEquals(published, nas.files.toMap().filterKeys { it in published })
         assertTrue(service().isDecided(settings))
+    }
+
+    @Test
+    fun `regression - an imported row whose NAS file is the backup of another photo proves no backup`() = scope.runTest {
+        // On the NAS path of both now: photo 9 of this phone, with the same size.
+        old.files().upsert(listOf(row("media:1", 10, BackupStatus.DONE, sha('a'), "/photo/2026/03/a.jpg")))
+        // In the backup itself: the path of the missing photo 2 went to photo 3.
+        old.files().upsert(
+            listOf(
+                row("media:2", 20, BackupStatus.NAS_GONE, sha('b'), "/photo/2026/03/b.jpg"),
+                row("media:3", 20, BackupStatus.DONE, sha('d'), "/photo/2026/03/b.jpg"),
+            ),
+        )
+        nas.put("/photo/2026/03/a.jpg", ByteArray(10))
+        nas.put("/photo/2026/03/b.jpg", ByteArray(20))
+        val entry = publishOld()
+        onPhone("media:9", 10, sha('9'))
+        live.files().recordRestored(
+            row("media:9", 10, BackupStatus.DONE, sha('9'), "/photo/2026/03/a.jpg").copy(modifiedAt = 7, capturedAt = 7),
+        )
+        onPhone("media:100", 10, sha('a'))
+        onPhone("media:101", 20, sha('b'))
+        onPhone("media:102", 20, sha('d'))
+
+        service().restore(settings, entry)
+        NasVerifier(live.files(), { { nas.connect() } }).verify(settings)
+
+        suspend fun status(key: String) = live.files().get(key)!!.status
+        assertEquals(BackupStatus.DONE, status("media:9"))
+        assertEquals(BackupStatus.NAS_GONE, status("media:100"))
+        assertEquals(BackupStatus.NAS_GONE, status("media:101"))
+        assertEquals(BackupStatus.DONE, status("media:102"))
     }
 
     @Test

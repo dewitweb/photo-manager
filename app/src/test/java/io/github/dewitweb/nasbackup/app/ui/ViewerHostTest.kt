@@ -140,7 +140,7 @@ class ViewerHostTest {
 
     private fun showViewer(id: String, lockScope: LockScope, manageMediaDeclined: Boolean = true, delete: Boolean = true) {
         val deleter = DeleteExecutor(
-            db, deleteOnNas = {}, existsOnNas = { true }, trashPhone = { false }, settings = { settings },
+            db, deleteOnNas = { _, _ -> }, existsOnNas = { true }, trashPhone = { false }, settings = { settings },
             originalContent = { content.takeIf { readable } },
         )
         val session = NasSessionProvider({ settings }, scope, connector = { { FakeNas().connect() } })

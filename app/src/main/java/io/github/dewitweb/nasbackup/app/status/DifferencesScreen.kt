@@ -472,5 +472,6 @@ private val QueueNote.text: Int
     get() = when (this) {
         QueueNote.TOO_LATE -> R.string.diff_queue_too_late
         QueueNote.NOT_FOUND -> R.string.diff_queue_not_found
+        QueueNote.TOO_EARLY -> R.string.diff_review_too_early
         QueueNote.FAILED -> R.string.diff_queue_failed
     }

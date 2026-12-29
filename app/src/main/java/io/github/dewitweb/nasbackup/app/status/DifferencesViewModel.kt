@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.delete.CancelResult
+import io.github.dewitweb.nasbackup.app.delete.CloseResult
 import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
 import io.github.dewitweb.nasbackup.app.delete.NasOnlyItem
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
@@ -48,8 +49,8 @@ enum class ViewSource { PHONE, NAS }
 /** An action asked for one item; [failed] when it did not start or was refused (with the queue's [note]), so nothing changed. */
 data class DiffMark(val action: DiffAction, val failed: Boolean = false, val note: IntentNote? = null)
 
-/** The result of a queue action, told once: a cancel too late, a request that is gone, or a failed call. */
-enum class QueueNote { TOO_LATE, NOT_FOUND, FAILED }
+/** The result of a queue action, told once: a cancel too late, a request that is gone, a close too early, or a failed call. */
+enum class QueueNote { TOO_LATE, NOT_FOUND, TOO_EARLY, FAILED }
 
 /** A NAS delete the user is asked to confirm: the shown item and the request exactly as it will be queued. */
 data class QueueConfirm(val id: String, val item: NasOnlyItem)
@@ -190,8 +191,8 @@ class DifferencesViewModel(
     /** Queues NAS deletes; the queue makes the request ids and checks every item again. */
     private val enqueueNas: suspend (List<NasOnlyItem>) -> EnqueueResult,
     private val cancelIntent: suspend (String) -> CancelResult,
-    /** Closes a request; it undoes nothing and never retries. False when it was not closed. */
-    private val closeReview: suspend (String, ReviewDecision) -> Boolean,
+    /** Closes a request; it undoes nothing and never retries. */
+    private val closeReview: suspend (String, ReviewDecision) -> CloseResult,
     /** Checks the phone trash for a stale armed request again; it waits again or ends. */
     private val confirmArm: suspend (String) -> Boolean,
     /** Checks process-local evidence and the current rows and NAS, without relying on the display collector. */
@@ -463,7 +464,11 @@ class DifferencesViewModel(
     }
 
     fun acknowledge(intentId: String) = queueCall {
-        if (closeReview(intentId, ReviewDecision.ACKNOWLEDGE)) null else QueueNote.FAILED
+        when (closeReview(intentId, ReviewDecision.ACKNOWLEDGE)) {
+            CloseResult.CLOSED -> null
+            CloseResult.TOO_EARLY -> QueueNote.TOO_EARLY
+            CloseResult.NOT_CLOSED -> QueueNote.FAILED
+        }
     }
 
     /** The list shows the outcome: waiting again, or ended because the phone files are not in the trash. */

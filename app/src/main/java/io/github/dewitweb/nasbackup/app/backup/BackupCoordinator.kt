@@ -238,7 +238,8 @@ class BackupCoordinator(
                     dao.moveRemotePath(from, target)
                     moveUpload(settings, from, target)
                     onMoved(from, target)
-                    owners.first().sha256?.let { index.record(it, target, owners.first().size, owners.first().capturedAt) }
+                    // The size the index already has is that of the upload; the phone may report another one.
+                    owners.first().sha256?.let { index.record(it, target, dao.indexedSize(it) ?: owners.first().size, owners.first().capturedAt) }
                     emptied += RemotePaths.parent(from)
                     moved++
                 }

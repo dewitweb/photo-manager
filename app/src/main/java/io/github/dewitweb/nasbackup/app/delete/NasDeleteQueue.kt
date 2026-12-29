@@ -73,6 +73,15 @@ sealed interface EnqueueResult {
  */
 enum class ReviewDecision { KEEP_NAS, ACKNOWLEDGE }
 
+/** TOO_EARLY: the NAS may still finish the remove, so the request stays open; see [NasDeleteQueue.CLOSE_AFTER_MS]. */
+enum class CloseResult { CLOSED, TOO_EARLY, NOT_CLOSED }
+
+/** The one remove of a NAS file the app deletes at once, as it is recorded in [NasDeleteQueue.markDirectSent]. */
+class DirectNasDelete internal constructor(internal val row: NasDeleteIntentEntity)
+
+/** An earlier request to delete this NAS file did not end yet, so no other remove is sent. */
+class NasDeleteOpen : IllegalStateException("An earlier delete of this NAS file is still open")
+
 /**
  * One NAS file the user chose to delete as the last copy of phone files [keys] that are gone; [pin] as shown to the user
  * and [scope] the NAS it was checked on ([io.github.dewitweb.nasbackup.app.status.DiffSnapshot.scope]), never the current one.
@@ -148,7 +157,7 @@ interface NasDeleteQueueApi {
 
     suspend fun cancel(id: String, reason: CancelReason = CancelReason.USER): CancelResult
 
-    suspend fun closeReview(id: String, decision: ReviewDecision): Boolean
+    suspend fun closeReview(id: String, decision: ReviewDecision): CloseResult
 
     /** The user confirms a stale armed request; it waits only when every phone item is in the trash with its content now. */
     suspend fun confirmStaleArm(id: String): Boolean
@@ -174,6 +183,9 @@ private fun scopeDir(dir: String): String = if (dir.isBlank()) "" else RemotePat
  * moves an ARMED request: without that proof only the user can. A worker CLAIMs it, checks everything again, and may
  * send the one remove only after [markSent] committed SENT durably; after SENT nothing is sent again. A request is DONE
  * only with the NAS's acknowledgement and the forget of its NAS copy in the same transaction.
+ *
+ * A NAS file deleted at once ([DeleteExecutor]) never waits here, but its remove has a request too, from SENT on
+ * ([markDirectSent]): a remove without a known result blocks what needs this NAS file, also after a crash.
  */
 class NasDeleteQueue(
     private val db: BackupDatabase,
@@ -417,19 +429,71 @@ class NasDeleteQueue(
         return if (row.sentAt != null) CancelResult.TooLate else CancelResult.NotFound
     }
 
-    override suspend fun closeReview(id: String, decision: ReviewDecision): Boolean {
+    override suspend fun closeReview(id: String, decision: ReviewDecision): CloseResult {
         val install = install()
+        val now = clock()
         return when (decision) {
-            ReviewDecision.KEEP_NAS -> dao.keep(id, install, clock()) == 1
+            ReviewDecision.KEEP_NAS -> if (dao.keep(id, install, now) == 1) CloseResult.CLOSED else CloseResult.NOT_CLOSED
             // One transaction: a phone delete sees the open request or the rows without their proof, never neither.
             ReviewDecision.ACKNOWLEDGE -> db.withTransaction {
-                val path = dao.get(id, install)?.nasPath
-                val closed = path != null && dao.close(id, install, clock()) == 1
-                if (closed) db.files().nasCopyUnknown(path)
-                closed
+                val row = dao.get(id, install)
+                when {
+                    row == null || row.state != IntentState.NEEDS_REVIEW || row.sentAt == null -> CloseResult.NOT_CLOSED
+                    dao.close(id, install, sentBefore = now - CLOSE_AFTER_MS, at = now) != 1 -> CloseResult.TOO_EARLY
+                    else -> {
+                        db.files().nasCopyUnknown(row.nasPath)
+                        CloseResult.CLOSED
+                    }
+                }
             }
         }
     }
+
+    /**
+     * Prepares the record of a NAS file that is deleted at once; nothing is written yet. [ref] is a backup record that uses
+     * the file, if any. Throws [IOException] when the installation id cannot be used: then nothing may be sent.
+     */
+    suspend fun directDelete(path: String, after: AfterNasDelete, ref: BackupFileEntity?): DirectNasDelete {
+        val install = install()
+        val id = UUID.randomUUID().toString()
+        val now = clock()
+        val scope = try {
+            scope()
+        } catch (_: IllegalArgumentException) {
+            // Only shows which NAS it was; this request is never run again.
+            ""
+        }
+        return DirectNasDelete(
+            NasDeleteIntentEntity(
+                id = id, installId = install, approvalId = id, origin = IntentOrigin.NAS_ONLY, nasPath = path,
+                sha256 = ref?.sha256.orEmpty(), size = ref?.size ?: 0, scope = scope, afterNas = after,
+                name = path.substringAfterLast('/'), capturedAt = ref?.capturedAt ?: now, state = IntentState.SENT,
+                owner = identity.owner(id), createdAt = now, updatedAt = now,
+            ),
+        )
+    }
+
+    /**
+     * The only way to the one remove of [delete]: returns after SENT is committed durably. Blocking, like [markSent]. Throws
+     * when it was not, or when another request on the NAS file is open ([NasDeleteOpen]); then nothing may be sent.
+     */
+    fun markDirectSent(delete: DirectNasDelete) = db.runDurableTransaction(prepareDurable) {
+        val now = clock()
+        val row = delete.row
+        if (dao.othersActiveOn(row.installId, row.nasPath, row.id)) throw NasDeleteOpen()
+        dao.insertNow(row.copy(sentAt = now, createdAt = now, updatedAt = now))
+    }
+
+    /** The NAS removed the file: DONE together with [forget]; see [completeAcked]. */
+    suspend fun directAcked(delete: DirectNasDelete, forget: suspend () -> Unit): AckOutcome =
+        completeAcked(delete.row.id, delete.row.owner!!) { forget(); true }
+
+    /** The NAS refused the remove, so the file is kept and nothing is open. */
+    suspend fun directRefused(delete: DirectNasDelete): Boolean =
+        dao.afterSent(delete.row.id, install(), delete.row.owner!!, IntentState.KEPT, null, clock()) == 1
+
+    /** The result of the remove is not known: it stays open until the user closes it. */
+    suspend fun directUnknown(delete: DirectNasDelete): Boolean = sentFailed(delete.row.id, delete.row.owner!!)
 
     /**
      * After a process died: its claims never sent anything (SENT is committed durably before a remove), so they wait
@@ -623,6 +687,9 @@ class NasDeleteQueue(
 
         /** An ARMED request older than this has no answer to wait for any more; only the user decides it. */
         const val ARM_STALE_MS = 10 * 60_000L
+
+        /** A sent request can be closed this long after its remove went out: until then the NAS may still finish it. */
+        const val CLOSE_AFTER_MS = 60 * 60_000L
 
         private val RELEASE_TARGETS = setOf(
             IntentState.WAITING, IntentState.BLOCKED, IntentState.NEEDS_REVIEW, IntentState.CANCELLED, IntentState.ABSENT_NO_REMOVE,

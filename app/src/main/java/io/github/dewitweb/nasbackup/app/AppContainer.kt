@@ -459,7 +459,7 @@ class AppContainer(private val context: Context) {
         DeleteExecutor(
             database,
             // Own connections: the shared one sends a request again after a reconnect, and may have to be waited for.
-            deleteOnNas = { path -> nasSessions.useOwn { NasDeleter().delete(it, path) } },
+            deleteOnNas = { path, beforeRemove -> nasSessions.useOwn { NasDeleter().delete(it, path, beforeRemove) } },
             existsOnNas = { path -> nasSessions.useOwn { it.stat(path) != null } },
             trashPhone = phoneTrash::trash,
             settings = { settings.current() },
@@ -470,8 +470,8 @@ class AppContainer(private val context: Context) {
             requestTrash = phoneTrash::request,
             runLock = dbBackup.runLock,
             restoring = { restoreQueue.allPaths() },
-            deleteSoleOnNas = { path ->
-                removeSoleCopy(nasSessions, path) { e -> Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}") }
+            deleteSoleOnNas = { path, beforeRemove ->
+                removeSoleCopy(nasSessions, path, beforeRemove) { e -> Log.w(MISSING_TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}") }
             },
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
@@ -1326,10 +1326,12 @@ class AppContainer(private val context: Context) {
                         phone.isEmpty -> return@use MissingBlock.SURVIVOR_GONE
                         phone.get() != (snapshot.size to snapshot.modifiedAt) -> return@use MissingBlock.CHANGED
                     }
-                    if (path == null) return@use null
+                    // Without a known content the NAS path is of an older version: a file there is no copy of this one.
+                    if (path == null || snapshot.sha256 == null) return@use null
                     if (!baseThere(path)) return@use MissingBlock.UNKNOWN
                     val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
-                    if (entry.isPresent) MissingBlock.REAPPEARED else null
+                    // A NAS file of another size is no copy of this one either (see NasVerifier); an upload never overwrites it.
+                    if (entry.isPresent && (snapshot.size <= 0 || entry.get().size == snapshot.size)) MissingBlock.REAPPEARED else null
                 }
                 else -> MissingBlock.CHANGED
             }

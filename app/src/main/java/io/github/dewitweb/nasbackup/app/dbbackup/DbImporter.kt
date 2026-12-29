@@ -63,7 +63,9 @@ class DbImporter(private val database: BackupDatabase) {
 
     /**
      * Adds the backup to the live database in one transaction. [present] tells for each path of [nasChecks] whether the
-     * NAS has it. Only index entries on the NAS are added; existing rows, index entries and locks win.
+     * NAS has it. Only index entries on the NAS are added; existing rows, index entries and locks win. A NAS file proves no
+     * backup of a row when another row, here or in the backup, has it as the copy of other content: the check knows only
+     * its name and size.
      */
     suspend fun merge(rows: ImportedRows, photoBaseDir: String, present: Map<String, Boolean>): ImportResult {
         val base = RemotePaths.normalizeBaseDir(photoBaseDir)
@@ -73,9 +75,12 @@ class DbImporter(private val database: BackupDatabase) {
         }
         return database.withTransaction {
             val known = imports.knownSha256().toHashSet()
+            val contents = (imports.allFiles() + rows.files).filter { it.status in PROVEN && it.remotePath != null }.groupBy({ it.remotePath!! }, { it.sha256 })
             val evidence = evidence(rows, base).filter { it.sha256 !in known }.map { row ->
                 val onNas = present[row.remotePath] ?: throw IOException("NAS copy not checked")
-                row.imported(if (onNas) BackupStatus.PHONE_GONE else BackupStatus.BOTH_GONE, IMPORT_UNSETTLED)
+                val otherContent = contents[row.remotePath].orEmpty().any { it != row.sha256 }
+                row.imported(if (onNas && !otherContent) BackupStatus.PHONE_GONE else BackupStatus.BOTH_GONE, IMPORT_UNSETTLED)
+                    .let { if (otherContent) it.copy(remotePath = null) else it }
             }
             val exclusions = rows.files
                 .filter { it.source == MediaStoreScanner.SOURCE && it.status == BackupStatus.EXCLUDED && (it.sha256 == null || it.sha256 !in known) }
@@ -111,6 +116,7 @@ class DbImporter(private val database: BackupDatabase) {
         copy(key = IMPORTED_PREFIX + key, uri = ImportedStorage.of(uri), status = status, attempts = 0, lastError = lastError)
 
     companion object {
+        private val PROVEN = setOf(BackupStatus.DONE, BackupStatus.PHONE_GONE)
         private val WITH_NAS_COPY = setOf(BackupStatus.DONE, BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)
 
         /** A plain path below [base]: no empty, `.` or `..` parts. Paths from a backup are not trusted. */

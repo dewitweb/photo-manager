@@ -19,6 +19,7 @@ import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -75,7 +76,7 @@ class NasDeleteRunnerTest {
     fun tearDown() = db.close()
 
     private fun runner(runLock: Mutex = Mutex()): NasDeleteRunner {
-        val executor = DeleteExecutor(db, deleteOnNas = {}, existsOnNas = { true }, trashPhone = { false }, settings = { settings })
+        val executor = DeleteExecutor(db, deleteOnNas = { _, _ -> }, existsOnNas = { true }, trashPhone = { false }, settings = { settings })
         return NasDeleteRunner(
             queue, identity, settings = { settings }, connect = { connect() }, forget = executor::forgetSent,
             gate = { if (gateOpen) AutoCloseable {} else null }, runLock = runLock, mediaScanLock = scanLock, nasLock = nasLock,
@@ -142,7 +143,7 @@ class NasDeleteRunnerTest {
         runner().run()
         assertEquals(IntentState.NEEDS_REVIEW to IntentNote.HASH_CHANGED, intent().let { it.state to it.note })
 
-        assertTrue(queue.closeReview(intent().id, ReviewDecision.KEEP_NAS))
+        assertEquals(CloseResult.CLOSED, queue.closeReview(intent().id, ReviewDecision.KEEP_NAS))
         val second = queued()
         nas.put(path, byteArrayOf(1, 2, 3, 4))
         runner().run()
@@ -266,6 +267,25 @@ class NasDeleteRunnerTest {
         assertEquals(1, removes)
         assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intent().let { it.state to it.note })
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a queued remove the NAS refused keeps the file, needs review and is not sent again`() = runBlocking<Unit> {
+        queued()
+        remove = { remote, p ->
+            val refusing = object : RemoteFs by remote {
+                override fun removeFile(path: String) = throw RemoveRefusedException("permission denied")
+            }
+            NasDeleter().deleteSoleCopy(refusing, p) {}
+        }
+
+        assertEquals(NasDeleteRun(ended = 1, wait = null), runner().run())
+        assertEquals(NasDeleteRun(ended = 0, wait = null), runner().run())
+
+        assertEquals(1, removes)
+        assertTrue(path in nas.files)
+        assertEquals(IntentState.NEEDS_REVIEW to IntentNote.SENT_UNKNOWN, intent().let { it.state to it.note })
+        assertEquals(BackupStatus.PHONE_GONE to path, db.files().get("media:1")!!.let { it.status to it.remotePath })
     }
 
     @Test

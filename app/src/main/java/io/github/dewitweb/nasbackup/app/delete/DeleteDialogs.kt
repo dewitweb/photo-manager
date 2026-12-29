@@ -33,6 +33,7 @@ import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
+import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -85,7 +86,9 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
             SoleCopyKeep.ORIGINAL -> R.string.nas_original_changed
         }
         outcome.cause is NasDeleteBusy -> R.string.delete_nas_busy
-        // Only reported when the NAS still has the file after all.
+        outcome.cause is NasDeleteOpen -> R.string.delete_nas_still_open
+        outcome.cause is RemoveRefusedException -> R.string.delete_nas_refused
+        // Only reported when the NAS still had the file after the remove without an answer.
         outcome.cause is RemoveResultUnknown -> R.string.delete_nas_still_there
         outcome.cause is NasDeleteUnknown -> R.string.delete_nas_unknown
         outcome.cause is NasCopyUnrecorded -> R.string.delete_nas_unrecorded
