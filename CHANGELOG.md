@@ -5,6 +5,10 @@
 ### Exclusions
 - Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
 
+### Gallery
+- Zoom a full-screen photo with two fingers or a double tap, and drag to move it. While it is zoomed, a swipe does not delete, lock or change the photo.
+- If a photo cannot be opened full screen, the app now says so instead of showing a black page.
+
 ## [0.1.1] - 2026-12-30
 
 ### Test version

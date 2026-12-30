@@ -39,6 +39,9 @@
     <string name="gallery_selected">Selected</string>
     <string name="gallery_selected_count">%1$d selected</string>
     <string name="gallery_share">Share</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_photo_failed">This photo cannot be opened now.</string>
     <string name="gallery_restore">Restore to phone</string>
     <string name="gallery_exclude">Exclude from the app</string>
     <string name="gallery_exclude_title">Exclude from the app?</string>

@@ -53,8 +53,8 @@ fun DifferenceGroup.viewerRequest(nas: Set<String>, pins: Map<String, NasPin> = 
     position - 1,
 )
 
-/** No picture for a NAS copy not read yet or not readable; the image loader has nothing to load for it. */
-private data object NoNasPreview
+/** No picture for a NAS copy not read yet or not readable, which the group banner tells; there is nothing to load for it. */
+internal data object NoNasPreview
 
 private fun BackupFileEntity.toSurvivorItem(kind: MissingPhotoGroupKind, pin: NasPin?): ViewerItem {
     val mediaKind = MediaTypes.kindOf(name) ?: MediaKind.IMAGE

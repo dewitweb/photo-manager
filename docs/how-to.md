@@ -89,6 +89,7 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 2. Tap folders to browse year/month structure.
 3. Tap a photo or video to open it in the full-screen viewer.
 4. In the full-screen viewer, swipe up/down to browse other items. Swipe left deletes, after a question (the delete can be permanent, see [Use the NAS recycle bin](#use-the-nas-recycle-bin)); swipe right locks.
+5. To zoom a photo, spread two fingers or double-tap it. Drag to move the zoomed photo. While it is zoomed, a swipe does not delete, lock or show another item; the buttons still work. Double-tap again or pinch to zoom out. With TalkBack, use the actions **Zoom in** and **Zoom out**. Videos do not zoom.
 
 ### Index existing NAS photos
 1. In the **NAS** tab menu, choose **Index existing NAS photos**, or long-press a folder and choose **Index this folder**. The folder must be the configured photo backup root or a folder inside it.

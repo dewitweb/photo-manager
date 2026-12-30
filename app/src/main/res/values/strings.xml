@@ -39,6 +39,9 @@
     <string name="gallery_selected">Geselecteerd</string>
     <string name="gallery_selected_count">%1$d geselecteerd</string>
     <string name="gallery_share">Delen</string>
+    <string name="viewer_zoom_in">Inzoomen</string>
+    <string name="viewer_zoom_out">Uitzoomen</string>
+    <string name="viewer_photo_failed">Deze foto kan nu niet worden geopend.</string>
     <string name="gallery_restore">Terugzetten naar telefoon</string>
     <string name="gallery_exclude">Uitsluiten van de app</string>
     <string name="gallery_exclude_title">Uitsluiten van de app?</string>

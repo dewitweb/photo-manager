@@ -34,7 +34,7 @@ import io.github.dewitweb.nasbackup.app.R
 
 /**
  * Box that runs [onClick] on tap and offers "Lock"/"Unlock" on long press,
- * plus "Select" when [onSelect] is set and "Restore" when [onRestore] is set.
+ * plus "Select" when [onSelect] is set and "Restore" when [onRestore] is set. A long press while [allowMenu] is false does nothing.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -45,10 +45,11 @@ fun LockMenuBox(
     onClick: () -> Unit = {},
     onSelect: (() -> Unit)? = null,
     onRestore: (() -> Unit)? = null,
+    allowMenu: () -> Boolean = { true },
     content: @Composable BoxScope.() -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Box(modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true })) {
+    Box(modifier.combinedClickable(onClick = onClick, onLongClick = { if (allowMenu()) menu = true })) {
         content()
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(

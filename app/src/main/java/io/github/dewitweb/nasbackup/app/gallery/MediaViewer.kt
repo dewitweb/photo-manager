@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -51,7 +53,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -115,6 +116,7 @@ data class ViewerRequest(
  * button) deletes, swipe right (or the green button) locks; locked items cannot be deleted. [hidden] items are left
  * out at once, e.g. while their deletion can still be undone. A video plays inline after tapping its play button, in
  * [videoPlayer]; it is stopped when another page is shown, the viewer closes or the app is stopped.
+ * A photo zooms with two fingers or a double tap; while it is zoomed no swipe deletes, locks or changes the page.
  */
 @Composable
 fun MediaViewer(
@@ -179,19 +181,44 @@ fun MediaViewer(
         }
     }
     val group = groupActions != null
-    Column(modifier.fillMaxSize().background(Color.Black)) {
+    val currentItems by rememberUpdatedState(items)
+    val fingers = remember { FingerGuard() }
+    // Around everything: a finger on another page or on the action bar is also a second finger. The pages are looked up
+    // when needed, because hiding an item or Undo gives an item another page number.
+    val twoFingers = Modifier.guardTwoFingers(
+        fingers,
+        applies = { pager.layoutInfo.visiblePagesInfo.any { currentItems.getOrNull(it.index)?.kind == MediaKind.IMAGE } },
+        shownId = { currentItems.getOrNull(pager.currentPage)?.id },
+        onTwoFingers = { id ->
+            scope.launch {
+                val page = currentItems.indexOfFirst { it.id == id }
+                if (page >= 0) pager.returnTo(page)
+            }
+        },
+    )
+    Column(modifier.fillMaxSize().background(Color.Black).then(twoFingers)) {
         if (group) groupBanner()
         Box(Modifier.weight(1f).fillMaxWidth().let { if (group) it.consumeWindowInsets(WindowInsets.statusBars) else it }) {
             VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("viewer"), key = { items[it].id }) { page ->
                 val item = items[page]
                 val isLocked = !group && item.id in locked
-                Box(Modifier.fillMaxSize()) {
+                val photo = item.kind == MediaKind.IMAGE
+                val zoomScope = rememberCoroutineScope()
+                val zoom = remember(item.id, item.image) { ZoomState(zoomScope, fingers) }
+                DisposableEffect(zoom) {
+                    fingers.add(zoom)
+                    onDispose { fingers.remove(zoom) }
+                }
+                val shown = pager.currentPage == page
+                LaunchedEffect(shown) { if (!shown) zoom.reset() }
+                Box(Modifier.fillMaxSize().let { if (photo) it.zoomGestures(zoom) else it }) {
                     val pageModifier = Modifier.fillMaxSize()
                         .let {
                             if (group) {
                                 it
                             } else {
                                 it.swipeToAct(
+                                    zoom,
                                     onSwipeLeft = { if (isLocked) showLocked() else onDelete(item) },
                                     onSwipeRight = { if (!isLocked) onLock(item) },
                                 )
@@ -199,13 +226,17 @@ fun MediaViewer(
                         }
                         .testTag("viewerPage:${item.id}")
                     val content: @Composable BoxScope.() -> Unit = {
-                        AsyncImage(
-                            model = if (item.kind == MediaKind.IMAGE) item.image else item.preview,
-                            placeholder = null,
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        if (photo) {
+                            ZoomablePhoto(item, zoom)
+                        } else {
+                            AsyncImage(
+                                model = item.preview,
+                                placeholder = null,
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         val video = item.video
                         if (video != null && playing == item.id) {
                             // Keep the player controls clear of the action bar.
@@ -231,7 +262,13 @@ fun MediaViewer(
                         Box(pageModifier, content = content)
                         groupActions?.invoke(this, item)
                     } else {
-                        LockMenuBox(locked = isLocked, onToggleLock = { onToggleLock(item) }, modifier = pageModifier, content = content)
+                        LockMenuBox(
+                            locked = isLocked,
+                            onToggleLock = { onToggleLock(item) },
+                            modifier = pageModifier,
+                            allowMenu = { zoom.allowsLongPress },
+                            content = content,
+                        )
                         ActionBar(
                             id = item.id,
                             locked = isLocked,
@@ -248,27 +285,33 @@ fun MediaViewer(
     }
 }
 
-/** Horizontal drag that follows the finger and springs back; past [SWIPE_FRACTION] of the width it acts. */
+/** Puts [page] back in place, also when a finger was already dragging it away. */
+private suspend fun PagerState.returnTo(page: Int) = scroll(MutatePriority.PreventUserInput) {
+    scrollBy((page - currentPage - currentPageOffsetFraction) * (layoutInfo.pageSize + layoutInfo.pageSpacing))
+}
+
+/** Horizontal drag that follows the finger and springs back; past [SWIPE_FRACTION] of the width it acts, unless [zoom] forbids it. */
 @Composable
-private fun Modifier.swipeToAct(onSwipeLeft: () -> Unit, onSwipeRight: () -> Unit): Modifier {
-    var offset by remember { mutableFloatStateOf(0f) }
+private fun Modifier.swipeToAct(zoom: ZoomState, onSwipeLeft: () -> Unit, onSwipeRight: () -> Unit): Modifier {
     var width by remember { mutableIntStateOf(0) }
     val left by rememberUpdatedState(onSwipeLeft)
     val right by rememberUpdatedState(onSwipeRight)
     return onSizeChanged { width = it.width }
         .draggable(
             orientation = Orientation.Horizontal,
-            state = rememberDraggableState { offset += it },
+            state = rememberDraggableState { if (zoom.allowsSwipe) zoom.swipeOffset += it },
             onDragStopped = {
                 val threshold = width * SWIPE_FRACTION
+                val offset = zoom.swipeOffset
                 when {
+                    !zoom.allowsSwipe -> {}
                     offset <= -threshold -> left()
                     offset >= threshold -> right()
                 }
-                animate(offset, 0f, animationSpec = spring()) { value, _ -> offset = value }
+                animate(offset, 0f, animationSpec = spring()) { value, _ -> zoom.swipeOffset = value }
             },
         )
-        .graphicsLayer { translationX = offset }
+        .graphicsLayer { translationX = zoom.swipeOffset }
 }
 
 @Composable
