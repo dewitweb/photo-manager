@@ -14,7 +14,8 @@ import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
  * PHONE_GONE, NAS_GONE and BOTH_GONE: another app removed the phone file, the NAS copy, or both. These rows keep their
  * NAS path and content hash as evidence, are never uploaded on their own, and change only with the user's consent or
  * when the file comes back. Only when their NAS path is known to hold other content do they lose path and hash
- * ([BackupFileDao.disproveOthers]). A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning.
+ * ([BackupFileDao.disproveOthers]). A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning,
+ * or [EXCLUDED_GONE_ACKNOWLEDGED] when that was the one about excluded files.
  */
 enum class BackupStatus {
     PENDING, DONE, FAILED, EXCLUDED, PHONE_GONE, NAS_GONE, BOTH_GONE;
@@ -24,6 +25,12 @@ enum class BackupStatus {
 
 /** Marks a gone row as seen by the user; every new move into a gone status clears it, so that case is shown again. */
 const val GONE_ACKNOWLEDGED = "acknowledged"
+
+/**
+ * Marks a NAS_GONE row the user saw while an exclusion covered it. It counts as seen only while the file is excluded: once
+ * included again the row is new for the normal warning, which offers a backup.
+ */
+const val EXCLUDED_GONE_ACKNOWLEDGED = "acknowledged-excluded"
 
 /**
  * Marks a PHONE_GONE row whose phone file the app itself moved to the trash: kept only as restore evidence for its NAS

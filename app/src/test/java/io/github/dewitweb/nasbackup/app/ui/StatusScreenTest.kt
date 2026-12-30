@@ -195,11 +195,18 @@ class StatusScreenTest {
     }
 
     @Test
-    fun excluded_files_have_their_own_count_and_are_not_reported_missing() {
-        show(StatusUiState(configured = true, excluded = 4, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyExcluded = 2))
+    fun excluded_files_have_their_own_counts_and_are_told_apart_from_missing_ones() {
+        show(StatusUiState(configured = true, excluded = 4, excludedNasGone = 2, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyExcluded = 2))
         compose.onNodeWithTag("countExcluded").assertTextEquals("4")
+        compose.onNodeWithTag("countExcludedNasGone").assertTextEquals("2")
+        compose.onNodeWithTag("countMissing").assertDoesNotExist()
+        compose.onNodeWithTag("showMissing").performClick()
+        assertEquals(listOf("missing"), clicks)
         compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
-        compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 8 geback-upte bestanden staan nog op de NAS.")
+        compose.onNodeWithTag("verifyResult").assertTextEquals(
+            "8 gecontroleerde bestanden staan nog op de NAS. Van 2 uitgesloten bestanden is de NAS-kopie verdwenen. " +
+                "Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten.",
+        )
     }
 
     @Test
@@ -216,6 +223,7 @@ class StatusScreenTest {
         val resources = ApplicationProvider.getApplicationContext<android.content.Context>().resources
         compose.onNodeWithTag("verifyResult").assertTextEquals(
             resources.getQuantityString(R.plurals.status_verify_present, 8, 8) + " " +
+                resources.getQuantityString(R.plurals.status_verify_excluded, 2, 2) + " " +
                 resources.getQuantityString(R.plurals.status_verify_not_checked, 3, 3),
         )
     }

@@ -95,6 +95,8 @@ class MissingGroupViewModel(
     private val restoredCopy: suspend (BackupFileEntity) -> Boolean,
     /** A fresh look at the NAS copy of an item, when the viewer first shows it. */
     private val previewNas: suspend (BackupFileEntity) -> NasPreview,
+    /** Records that the user saw that the NAS copies of these excluded files are gone. */
+    private val recordSeen: suspend (List<String>) -> Unit,
     private val approveOriginal: suspend (DeletePlan) -> DeletePlan? = { it },
 ) : ViewModel() {
     private val _state = MutableStateFlow<MissingGroupState?>(null)
@@ -190,6 +192,27 @@ class MissingGroupViewModel(
                 }
             }
             if (block == null) workId?.let { follow(key, item, it) }
+        }
+    }
+
+    /** The user saw the items with [keys] of the excluded files: they leave this group. Nothing else changes, so no copy is checked. */
+    fun acknowledge(keys: Set<String>) {
+        val s = _state.value ?: return
+        if (s.group.kind != MissingPhotoGroupKind.EXCLUDED_NAS_GONE || s.working != null) return
+        val key = s.group.current.key
+        update { it.copy(working = key, block = null) }
+        child {
+            val saved = try {
+                recordSeen(s.group.items.map { it.key }.filter { it in keys })
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            ensureActive()
+            update { it.copy(working = null, block = if (saved) null else key to MissingBlock.FAILED) }
+            if (saved) resolve(keys)
         }
     }
 
@@ -350,7 +373,7 @@ class MissingGroupViewModel(
     private fun allowed(kind: MissingPhotoGroupKind, action: MissingAction) = when (action) {
         MissingAction.RESTORE -> kind == MissingPhotoGroupKind.PHONE_GONE
         MissingAction.BACK_UP -> kind == MissingPhotoGroupKind.NAS_GONE
-        MissingAction.DELETE -> true
+        MissingAction.DELETE -> kind != MissingPhotoGroupKind.EXCLUDED_NAS_GONE
     }
 
     private val SurvivorBlock.block: MissingBlock

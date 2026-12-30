@@ -25,6 +25,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
@@ -1717,5 +1718,16 @@ class DbBackupServiceTest {
 
     private companion object {
         val ORIGIN = "0123456789abcdef".repeat(2)
+    }
+
+    @Test
+    fun `a restored record that was seen as excluded loses that marker, so its loss is told again`() = scope.runTest {
+        val seen = backedUp("media:1", 'a').copy(status = BackupStatus.NAS_GONE, lastError = EXCLUDED_GONE_ACKNOWLEDGED)
+        val importer = DbImporter(live)
+        val rows = ImportedRows(listOf(seen), emptyList(), emptyList())
+        importer.merge(rows, "/photo", importer.nasChecks(rows, "/photo").mapValues { false })
+
+        val imported = live.files().get("imported:media:1")!!
+        assertEquals(BackupStatus.BOTH_GONE to IMPORT_UNSETTLED, imported.status to imported.lastError)
     }
 }

@@ -77,6 +77,7 @@ When a file in such a folder changes on the phone, the next backup replaces its 
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Removed from the phone; the copy is in an earlier NAS folder and was not checked**: the app did not look for this copy. For photos and videos, tap **Restore** to try to get them back.
    - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
+   - **Excluded, NAS copy gone**: you excluded these photos or videos and their NAS copy is gone. They are still on the phone and are not backed up again. Tap **View on phone** to open them, then **OK, understood** for one or **OK for all**. To make a backup possible, include them again in **Settings** > **Exclusions**: the app then reports them as **Deleted from NAS, still on phone**, with **Back up again**.
    - **Deleted from both phone and NAS**: reported for awareness (the app cannot restore them; a deleted NAS file can still be in the [NAS recycle bin](#use-the-nas-recycle-bin)).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
 3. To check files one by one, tap **View on NAS** or **View on phone**. Swipe up and down through only that group. For the shown file, tap **Restore**, **Back up again**, **Delete NAS copy** or **Delete from phone**. A delete asks first, because the remaining copy can be the last one. If a backup again fails, use **Status > Retry failed files**. Tap **Back to notification** (or Back) to return.
@@ -275,7 +276,7 @@ The explanation at the top of the screen says the same: a switch that is on leav
 ### Leave out an app or folder
 
 - Switch an app on to leave out its photos and videos.
-- Switch a folder on to leave out its photos and videos. This also covers its subfolders. A subfolder shows "Through" and the folder it goes through, for example "Through DCIM/Camera"; you cannot switch it alone. A folder whose photos are hidden by an app shows "Through" and that app, or "Partly through" when it also has other photos.
+- Switch a folder on to leave out its photos and videos. This also covers its subfolders. A subfolder shows "Through" and the folder it goes through, for example "Through DCIM/Camera"; you cannot switch it alone. A folder whose photos are hidden by an app shows "Through" and every app that hides them, or "Partly through" when it also has other photos.
 - Folders and apps that are not on the phone now stay in the list, so you can still change them.
 - Excluded photos and videos are not backed up and are hidden in the Phone tab.
 

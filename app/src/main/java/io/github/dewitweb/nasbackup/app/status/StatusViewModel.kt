@@ -39,6 +39,8 @@ data class StatusUiState(
     val missing: Int = 0,
     /** Files on the phone without a backup because the user excluded them; not part of the counts above. */
     val excluded: Int = 0,
+    /** Excluded files on the phone whose NAS copy is gone; not part of [missing] or [excluded]. */
+    val excludedNasGone: Int = 0,
     /** Excluded files on the phone whose NAS copy is in an earlier NAS folder: not in [inOtherFolder], as no backup copies them. */
     val excludedInOtherFolder: Int = 0,
     /** Non-null while a backup is running: files done / total in this run. */
@@ -152,7 +154,8 @@ class StatusViewModel(
             pending = left(pending, BackupStatus.PENDING),
             failed = left(failed, BackupStatus.FAILED),
             missing = left(missing, BackupStatus.NAS_GONE),
-            excluded = noBackup.size,
+            excluded = left(noBackup.size, BackupStatus.NAS_GONE),
+            excludedNasGone = byStatus[BackupStatus.NAS_GONE] ?: 0,
             excludedInOtherFolder = elsewhere,
             failedFiles = failedFiles.filterNot { it.key in keys },
         )

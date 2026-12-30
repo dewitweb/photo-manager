@@ -25,9 +25,37 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+
+/**
+ * Files removed by another app. [excluded]: the keys of those gone from the NAS only that the user excluded; no backup of
+ * them follows. [unseen]: the rows to warn about now.
+ */
+data class GoneFiles(
+    val rows: List<BackupFileEntity> = emptyList(),
+    val excluded: Set<String> = emptySet(),
+    val unseen: List<BackupFileEntity> = emptyList(),
+) {
+    companion object {
+        /**
+         * [rules] is null while the exclusions cannot be read: then nothing is told as excluded, and a row seen as excluded
+         * ([EXCLUDED_GONE_ACKNOWLEDGED]) is not warned about, as it can still be that.
+         */
+        fun of(rows: List<BackupFileEntity>, rules: MediaExclusions?): GoneFiles {
+            val excluded = rows.filter { it.status == BackupStatus.NAS_GONE && rules?.excludes(it) == true }.mapTo(HashSet()) { it.key }
+            return GoneFiles(
+                rows, excluded,
+                unseen = rows.filter {
+                    it.lastError == null || it.lastError == EXCLUDED_GONE_ACKNOWLEDGED && rules != null && it.key !in excluded
+                },
+            )
+        }
+    }
+}
 
 /** Files removed by another app, grouped by what the user can do about them. */
 data class MissingGroups(
@@ -41,19 +69,24 @@ data class MissingGroups(
     val nas: List<BackupFileEntity>,
     /** Gone from both: only to inform. */
     val both: List<BackupFileEntity>,
+    /** Gone from the NAS, still on the phone, but excluded by the user: only to inform. */
+    val excludedNas: List<BackupFileEntity> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = restorable.isEmpty() && phoneOnly.isEmpty() && phoneOutside.isEmpty() && nas.isEmpty() && both.isEmpty()
+    val isEmpty: Boolean get() = restorable.isEmpty() && phoneOnly.isEmpty() && phoneOutside.isEmpty() && nas.isEmpty() && both.isEmpty() &&
+        excludedNas.isEmpty()
 
     companion object {
-        fun of(rows: List<BackupFileEntity>, settings: NasSettings): MissingGroups {
+        fun of(rows: List<BackupFileEntity>, settings: NasSettings, excluded: Set<String> = emptySet()): MissingGroups {
             val phone = rows.filter { it.status == BackupStatus.PHONE_GONE }
             val (outside, inRoot) = phone.partition { !it.isInNasRoot(settings) }
+            val (excludedNas, nas) = rows.filter { it.status == BackupStatus.NAS_GONE }.partition { it.key in excluded }
             return MissingGroups(
                 restorable = inRoot.filter { it.isRestorable() },
                 phoneOnly = inRoot.filterNot { it.isRestorable() },
                 phoneOutside = outside,
-                nas = rows.filter { it.status == BackupStatus.NAS_GONE },
+                nas = nas,
                 both = rows.filter { it.status == BackupStatus.BOTH_GONE },
+                excludedNas = excludedNas,
             )
         }
     }
@@ -117,6 +150,14 @@ fun MissingFilesDialog(
                         )
                     }
                 }
+                Group(R.string.missing_excluded_nas, groups.excludedNas, "missingExcludedNas") {
+                    Text(excludedNasExplanation())
+                    OutlinedButton(
+                        onClick = { onView(MissingPhotoGroupKind.EXCLUDED_NAS_GONE) }, modifier = Modifier.testTag("missingViewExcluded"),
+                    ) {
+                        Text(stringResource(R.string.missing_view_phone))
+                    }
+                }
                 Group(R.string.missing_both, groups.both, "missingBoth") {
                     Text(stringResource(R.string.missing_no_preview_both), modifier = Modifier.testTag("missingNoPreviewBoth"))
                 }
@@ -136,6 +177,11 @@ private fun Group(title: Int, files: List<BackupFileEntity>, tag: String, action
         action()
     }
 }
+
+@Composable
+internal fun excludedNasExplanation(): String = stringResource(
+    R.string.missing_excluded_nas_explanation, stringResource(R.string.tab_settings), stringResource(R.string.settings_exclusions),
+)
 
 private const val MAX_NAMES = 3
 

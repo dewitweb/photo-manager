@@ -86,6 +86,7 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
   - **On NAS, gone from phone**: can be restored to phone
   - **Gone from phone, copy in an earlier NAS folder**: not checked; photos and videos can be restored if that copy is still there
   - **On phone, gone from NAS**: can be backed up again
+  - **Excluded, NAS copy gone**: on the phone, but excluded by you; only reported, with a view of the photo. It is not backed up. After you include it again, it is reported as gone from the NAS and can be backed up again
   - **Gone from both**: only reported for awareness
   - **Phone folder files**: gone from phone but kept on NAS in the custom folder backup (restore manually from the NAS using an SFTP client or browser)
 - **View one group**: in the warning, **View on NAS** (gone from phone) or **View on phone** (gone from NAS) opens the remaining copies of only that group, from the first file. A banner shows the group, the position (for example "2 of 5") and **Back to notification**; the system Back does the same. Opening, swiping and going back change nothing and do not confirm the warning.

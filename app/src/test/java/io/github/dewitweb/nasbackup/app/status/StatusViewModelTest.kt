@@ -239,7 +239,7 @@ class StatusViewModelTest {
         vm.verifyNas()
 
         val s = vm.state.value
-        assertEquals(listOf(6, 3, 1, 2, 3), listOf(s.done, s.pending, s.failed, s.missing, s.excluded))
+        assertEquals(listOf(6, 3, 1, 2, 2, 1), listOf(s.done, s.pending, s.failed, s.missing, s.excluded, s.excludedNasGone))
         assertEquals(listOf("media:4"), s.failedFiles.map { it.key })
         assertEquals(1, s.verifyExcluded)
         assertEquals(6, s.onNasAtVerification)

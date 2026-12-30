@@ -144,10 +144,14 @@ class ExclusionStore(private val store: DataStore<Preferences>) {
  * every [retryMs], so one failed read does not last until a restart. Never use this to decide on an upload.
  */
 fun Flow<MediaExclusions>.orNoneWhileUnreadable(retryMs: Long = 30_000, onFailure: (IOException) -> Unit = {}): Flow<MediaExclusions> =
-    retryWhen { e, _ ->
+    orNullWhileUnreadable(retryMs, onFailure).map { it ?: MediaExclusions() }.distinctUntilChanged()
+
+/** Like [orNoneWhileUnreadable], with null instead of no exclusions, for a screen that tells unreadable rules apart. */
+fun Flow<MediaExclusions>.orNullWhileUnreadable(retryMs: Long = 30_000, onFailure: (IOException) -> Unit = {}): Flow<MediaExclusions?> =
+    map<MediaExclusions, MediaExclusions?> { it }.retryWhen { e, _ ->
         if (e !is IOException) return@retryWhen false
         onFailure(e)
-        emit(MediaExclusions())
+        emit(null)
         delay(retryMs)
         true
     }.distinctUntilChanged()

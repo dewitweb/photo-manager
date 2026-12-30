@@ -33,6 +33,7 @@ import io.github.dewitweb.nasbackup.app.settings.ExclusionsViewModel
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.orNoneWhileUnreadable
+import io.github.dewitweb.nasbackup.app.settings.orNullWhileUnreadable
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.DiffRefresh
 import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
@@ -44,6 +45,7 @@ import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
 import io.github.dewitweb.nasbackup.app.status.marked
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
+import io.github.dewitweb.nasbackup.app.status.GoneFiles
 import io.github.dewitweb.nasbackup.app.status.MissingGroupActions
 import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
@@ -970,13 +972,11 @@ class AppContainer(private val context: Context) {
 
     fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
-    /**
-     * Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus]. A file the
-     * user excluded that is still on the phone needs no NAS copy, so it is left out; once the phone file is gone it is not.
-     */
-    val goneFiles: Flow<List<BackupFileEntity>> by lazy {
-        combine(database.files().gone(), shownExclusions) { rows, rules ->
-            rows.filter { it.lastError != IMPORT_UNSETTLED && !(it.status == BackupStatus.NAS_GONE && rules.excludes(it)) }
+    /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus] and [GoneFiles]. */
+    val goneFiles: Flow<GoneFiles> by lazy {
+        val exclusions = exclusionStore.exclusions.orNullWhileUnreadable { e -> Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}") }
+        combine(database.files().gone(), exclusions) { rows, rules ->
+            GoneFiles.of(rows.filter { it.lastError != IMPORT_UNSETTLED }, rules)
         }.flowOn(Dispatchers.Default)
     }
 
@@ -1270,6 +1270,11 @@ class AppContainer(private val context: Context) {
         keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeGone(it) }
     }
 
+    /** The user saw that the NAS copies of the excluded files [keys] are gone; the normal warning still comes once they are included again. */
+    suspend fun acknowledgeExcludedMissing(keys: List<String>) = withContext(Dispatchers.IO) {
+        keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeExcludedGone(it) }
+    }
+
     /**
      * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued, or
      * null when the exclusions cannot be read: then nothing is queued. Files the user excluded are left alone: queuing drops
@@ -1331,6 +1336,7 @@ class AppContainer(private val context: Context) {
                 withContext(Dispatchers.IO) { database.files().get(row.key) == null && database.files().hasDoneAt(sha, path) }
         },
         previewNas = missingGroupActions::previewNas,
+        recordSeen = ::acknowledgeExcludedMissing,
     )
 
     /**

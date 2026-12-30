@@ -4,6 +4,7 @@
 
 ### Exclusions
 - Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
+- If the NAS copy of an excluded photo is gone, the app now tells you in a separate group, and you can open the photo from there. It is not backed up again by itself.
 
 ### Gallery
 - Zoom a full-screen photo with two fingers or a double tap, and drag to move it. While it is zoomed, a swipe does not delete, lock or change the photo.

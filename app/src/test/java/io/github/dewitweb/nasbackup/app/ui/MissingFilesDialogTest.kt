@@ -19,6 +19,7 @@ import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
+import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,5 +107,18 @@ class MissingFilesDialogTest {
         compose.onNodeWithTag("missingBackUpBlocked").assertDoesNotExist()
         compose.onNodeWithTag("missingBackUpAgain").performClick()
         compose.onNodeWithTag("missingBackUpBlocked").assertExists()
+    }
+
+    @Test
+    fun an_excluded_photo_gone_from_the_nas_has_its_own_group_with_a_view_and_no_backup() {
+        val groups = MissingGroups.of(listOf(row("e", BackupStatus.NAS_GONE)), settings, excluded = setOf("e"))
+        val views = mutableListOf<MissingPhotoGroupKind>()
+        compose.setContent { MissingFilesDialog(groups, onRestore = {}, onBackUpAgain = {}, onView = { views += it }, onOk = {}, onDismiss = {}) }
+
+        compose.onNodeWithText("Uitgesloten, NAS-kopie verdwenen:").assertIsDisplayed()
+        compose.onNodeWithTag("missingNas").assertDoesNotExist()
+        compose.onNodeWithTag("missingBackUpAgain").assertDoesNotExist()
+        compose.onNodeWithTag("missingViewExcluded").performClick()
+        assertEquals(listOf(MissingPhotoGroupKind.EXCLUDED_NAS_GONE), views)
     }
 }

@@ -101,6 +101,11 @@ fun StatusScreen(
                     }
                     if (state.missing > 0) {
                         Count(stringResource(R.string.status_missing), state.missing, "countMissing")
+                    }
+                    if (state.excludedNasGone > 0) {
+                        Count(stringResource(R.string.status_excluded_nas_gone), state.excludedNasGone, "countExcludedNasGone")
+                    }
+                    if (state.missing > 0 || state.excludedNasGone > 0) {
                         OutlinedButton(onClick = onShowMissing, modifier = Modifier.testTag("showMissing")) {
                             Text(stringResource(R.string.status_show_missing))
                         }
@@ -160,7 +165,7 @@ fun StatusScreen(
     }
 }
 
-/** [excluded] of the missing files are left out: the user excluded them, so they are not reported as missing. */
+/** [excluded] of the missing files are told apart: the user excluded them, so no backup of them is offered. */
 @Composable
 internal fun verifyText(result: VerifyResult, excluded: Int = 0): String = when (result) {
     is VerifyResult.Checked -> {
@@ -169,12 +174,13 @@ internal fun verifyText(result: VerifyResult, excluded: Int = 0): String = when 
         val found = result.checked - left
         val checked = when {
             missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, missing, missing)
-            result.notChecked == 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
+            result.notChecked == 0 && left == 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
             found > 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
             else -> null
         }
         val notChecked = if (result.notChecked == 0) null else pluralStringResource(R.plurals.status_verify_not_checked, result.notChecked, result.notChecked)
-        listOfNotNull(checked, notChecked).joinToString(" ")
+        val excludedGone = if (left == 0) null else pluralStringResource(R.plurals.status_verify_excluded, left, left)
+        listOfNotNull(checked, excludedGone, notChecked).joinToString(" ")
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)

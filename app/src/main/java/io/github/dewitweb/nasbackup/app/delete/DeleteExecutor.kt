@@ -1129,8 +1129,8 @@ class DeleteExecutor(
 
     /**
      * No backup row may keep pointing at the deleted file: identical photos share one NAS file. The rows [waiting] are
-     * excluded by a rule: they become like new files whatever [after] says, so the rule alone keeps them from being
-     * uploaded and ending it is enough to back them up. No screen could end [BackupStatus.EXCLUDED] for them.
+     * excluded by a rule: unless [after] says that no backup may follow, they become like new files, so the rule alone
+     * keeps them from being uploaded and ending it is enough to back them up.
      */
     private suspend fun forgetNasCopy(path: String, after: AfterNasDelete, waiting: Set<String> = emptySet()) = db.withTransaction {
         db.contentIndex().deleteByPath(path)
@@ -1139,11 +1139,11 @@ class DeleteExecutor(
                 // Not on the phone any more: with the NAS copy deleted on purpose, nothing is left to restore.
                 row.status == BackupStatus.PHONE_GONE || row.status == BackupStatus.BOTH_GONE -> files.delete(listOf(row.key))
                 row.hasOlderCopy -> files.forgetOlderCopy(row.key)
+                after == AfterNasDelete.EXCLUDE -> files.markExcluded(row.key)
                 row.key in waiting -> {
                     files.markPending(row.key)
                     files.forgetOlderCopy(row.key)
                 }
-                after == AfterNasDelete.EXCLUDE -> files.markExcluded(row.key)
                 else -> files.markPending(row.key)
             }
         }

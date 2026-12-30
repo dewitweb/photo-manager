@@ -4,6 +4,7 @@
 
 ### Uitsluitingen
 - Sluit foto's en video's van de telefoon per app, per map of één voor één uit van de back-up, op een nieuw scherm Uitsluitingen in de instellingen.
+- Als de NAS-kopie van een uitgesloten foto is verdwenen, meldt de app dat nu in een aparte groep, en je kunt de foto van daaruit openen. De foto wordt niet vanzelf opnieuw geback-upt.
 
 ### Galerij
 - Zoom een foto op volledig scherm met twee vingers of dubbeltikken, en sleep om hem te verschuiven. Zolang hij is ingezoomd, zal vegen de foto niet verwijderen, vergrendelen of wisselen.

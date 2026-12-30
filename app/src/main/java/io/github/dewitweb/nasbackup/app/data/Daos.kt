@@ -287,6 +287,10 @@ interface BackupFileDao {
     )
     suspend fun acknowledgeGone(keys: List<String>)
 
+    /** The user saw that the NAS copy of these excluded files is gone; see [EXCLUDED_GONE_ACKNOWLEDGED]. A row already seen keeps its marker. */
+    @Query("UPDATE backup_files SET last_error = '$EXCLUDED_GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status = 'NAS_GONE' AND last_error IS NULL")
+    suspend fun acknowledgeExcludedGone(keys: List<String>)
+
     /** The user agreed to back up again phone files whose NAS copy is missing. */
     @Query("UPDATE backup_files SET status = 'PENDING', remote_path = NULL, attempts = 0, last_error = NULL WHERE `key` IN (:keys) AND status = 'NAS_GONE'")
     suspend fun rebackup(keys: List<String>): Int

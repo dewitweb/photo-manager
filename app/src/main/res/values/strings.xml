@@ -228,6 +228,7 @@
     <string name="status_excluded">Niet meer back-uppen</string>
     <string name="status_excluded_no_backup">Uitgesloten, geen back-up</string>
     <string name="status_excluded_other_folder">Uitgesloten, in een eerdere NAS-map</string>
+    <string name="status_excluded_nas_gone">Uitgesloten, NAS-kopie verdwenen</string>
     <string name="excluded_from_backup">Uitgesloten van de back-up</string>
     <string name="status_running">Bezig: %1$d van %2$d</string>
     <string name="status_waiting_battery">Batterij te laag (%1$d%%). De back-up start vanzelf als de telefoon verder is opgeladen.</string>
@@ -248,6 +249,10 @@
         <item quantity="one">1 bestand ontbreekt op de NAS. Het wordt alleen opnieuw geback-upt als je dat kiest.</item>
         <item quantity="other">%1$d bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.</item>
     </plurals>
+    <plurals name="status_verify_excluded">
+        <item quantity="one">Van 1 uitgesloten bestand is de NAS-kopie verdwenen. Het wordt niet opnieuw geback-upt zolang het is uitgesloten.</item>
+        <item quantity="other">Van %1$d uitgesloten bestanden is de NAS-kopie verdwenen. Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten.</item>
+    </plurals>
     <plurals name="status_verify_present">
         <item quantity="one">1 gecontroleerd bestand staat nog op de NAS.</item>
         <item quantity="other">%1$d gecontroleerde bestanden staan nog op de NAS.</item>
@@ -265,6 +270,10 @@
     <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
     <string name="missing_phone_outside">Verwijderd van de telefoon; de kopie staat in een eerdere NAS-map en is niet gecontroleerd:</string>
     <string name="missing_nas">Verwijderd van de NAS, nog op de telefoon:</string>
+    <string name="missing_excluded_nas">Uitgesloten, NAS-kopie verdwenen:</string>
+    <string name="missing_excluded_nas_explanation">Nog op de telefoon, maar wordt niet geback-upt. Weer opnemen via %1$s &gt; %2$s maakt opnieuw back-uppen mogelijk.</string>
+    <string name="missing_acknowledge">OK, begrepen</string>
+    <string name="missing_acknowledge_all">OK voor alles</string>
     <string name="missing_both">Verwijderd van de telefoon én de NAS (de app kan ze niet herstellen):</string>
     <plurals name="missing_more">
         <item quantity="one">en nog 1 bestand</item>
@@ -279,6 +288,7 @@
     <string name="missing_no_preview_both">Geen voorbeeld: er is geen kopie meer om te tonen.</string>
     <string name="missing_group_phone">Alleen deze groep: verwijderd van de telefoon</string>
     <string name="missing_group_nas">Alleen deze groep: verwijderd van de NAS</string>
+    <string name="missing_group_excluded_nas">Alleen deze groep: uitgesloten, NAS-kopie verdwenen</string>
     <string name="missing_group_position">%1$d van %2$d</string>
     <string name="missing_group_back">Terug naar melding</string>
     <string name="missing_group_delete_nas">NAS-kopie verwijderen</string>

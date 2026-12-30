@@ -94,6 +94,7 @@ import io.github.dewitweb.nasbackup.app.status.DifferenceGroupViewer
 import io.github.dewitweb.nasbackup.app.status.DifferencesScreen
 import io.github.dewitweb.nasbackup.app.status.DifferencesViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
+import io.github.dewitweb.nasbackup.app.status.GoneFiles
 import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
@@ -430,7 +431,7 @@ class MainActivity : ComponentActivity() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { container.watchMissing() }
         }
         LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
-        val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+        val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = GoneFiles())
         val nasSettings by container.settings.settings.collectAsStateWithLifecycle<NasSettings?>(initialValue = null)
         val updates = container.updates
         val updateStored by updates.stored.collectAsStateWithLifecycle(initialValue = null)
@@ -724,7 +725,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
-        val missing = nasSettings?.let { MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null }, it) }
+        val missing = nasSettings?.let { MissingGroups.of(if (showAllMissing) gone.rows else gone.unseen, it, gone.excluded) }
         val group = missingGroup
         if (group != null) {
             // One group of the warning; closing it, or the last item resolved, shows the warning again with fresh rows.
@@ -732,6 +733,7 @@ class MainActivity : ComponentActivity() {
                 state = group,
                 onSelect = missingGroupVm::select,
                 onAct = missingGroupVm::act,
+                onAcknowledge = missingGroupVm::acknowledge,
                 onConfirmDelete = missingGroupVm::confirmDelete,
                 onDismissConfirm = missingGroupVm::dismissConfirm,
                 onClose = missingGroupVm::close,
@@ -762,10 +764,18 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onView = { kind ->
-                    missingGroupVm.open(kind, if (kind == MissingPhotoGroupKind.PHONE_GONE) missing.restorable else missing.nas)
+                    missingGroupVm.open(
+                        kind,
+                        when (kind) {
+                            MissingPhotoGroupKind.PHONE_GONE -> missing.restorable
+                            MissingPhotoGroupKind.NAS_GONE -> missing.nas
+                            MissingPhotoGroupKind.EXCLUDED_NAS_GONE -> missing.excludedNas
+                        },
+                    )
                 },
                 onOk = {
                     acknowledge(missing.restorable + missing.phoneOnly + missing.phoneOutside + missing.nas + missing.both)
+                    scope.launch { container.acknowledgeExcludedMissing(missing.excludedNas.map { it.key }) }
                     showAllMissing = false
                 },
                 onDismiss = { if (showAllMissing) showAllMissing = false },

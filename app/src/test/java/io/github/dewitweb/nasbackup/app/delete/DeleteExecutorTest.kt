@@ -2062,11 +2062,11 @@ class DeleteExecutorTest {
     }
 
     @Test
-    fun `keeping copies without a backup leaves the excluded one to its rule, and with unreadable rules none is backed up`() = runTest {
+    fun `regression - keeping copies without a backup never backs up one of them, also not an excluded one or with unreadable rules`() = runTest {
         db.files().upsert(listOf(row(1), row(2)))
         val mixed = executor(excluded = { it.key == "media:1" })
         mixed.execute((mixed.decide(DeleteTarget.Nas(path, PhoneCopyChoice.KEEP_EXCLUDED)) as DeleteDecision.Delete).plan)
-        assertEquals(listOf(BackupStatus.PENDING, BackupStatus.EXCLUDED), listOf("media:1", "media:2").map { db.files().get(it)!!.status })
+        assertEquals(listOf(BackupStatus.EXCLUDED, BackupStatus.EXCLUDED), listOf("media:1", "media:2").map { db.files().get(it)!!.status })
 
         nas.put(path, byteArrayOf(1))
         db.files().upsert(listOf(row(1), row(2)))

@@ -277,4 +277,12 @@ class ExclusionsViewModelTest {
         rules.value = MediaExclusions(photos = rules.value.photos)
         assertEquals(setOf(null), scanned(vm()).photos.map { it.through }.toSet())
     }
+
+    @Test
+    fun `regression - a folder hidden by several excluded apps names each of them once`() = runTest {
+        rules.value = MediaExclusions(apps = setOf("whatsapp", "camera"))
+        val files = listOf(file(1, "DCIM/WhatsApp/w.jpg"), file(2, "DCIM/Camera/a.jpg"), file(3, "DCIM/camera/b.jpg"), file(4, "DCIM/x.jpg"))
+        val folder = scanned(vm(scan = { files })).folders.first { it.path == "DCIM" }
+        assertEquals(false to "Camera, WhatsApp", folder.excluded to folder.through)
+    }
 }
