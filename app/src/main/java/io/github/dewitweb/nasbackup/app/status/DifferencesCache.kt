@@ -133,6 +133,8 @@ class DifferencesCache(file: File) {
                     DiffSide.BOTH -> fingerprint.status == BackupStatus.DONE && reason == null
                     DiffSide.PHONE_ONLY -> fingerprint.status == BackupStatus.NAS_GONE && reason == DiffReason.NAS_MISSING
                     DiffSide.NAS_ONLY -> fingerprint.status == BackupStatus.PHONE_GONE && reason == DiffReason.PHONE_MISSING
+                    // Only derived live, never saved.
+                    DiffSide.NOT_BACKED_UP -> false
                     DiffSide.UNKNOWN -> reason != null
                 }
                 if (!valid || fingerprint.marker !in setOf(null, DELETED_IN_APP, IMPORT_UNSETTLED) ||

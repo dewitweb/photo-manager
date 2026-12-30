@@ -22,10 +22,13 @@ import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.LockEntity
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
+import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
@@ -44,6 +47,7 @@ import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
 import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +75,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
@@ -90,15 +95,25 @@ class DifferencesHandoffTest {
         override fun onCreate() = true
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor =
             MatrixCursor(projection).apply {
+                if (denied) throw SecurityException("no access")
                 val one = selection?.startsWith("${MediaStore.MediaColumns._ID} = ?") == true
                 if (one || args?.contains(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) == true) {
                     addRow(arrayOf<Any?>(1L, "clip.mp4", 3L, 1L, 1_000L, "DCIM/", "external_primary"))
+                    if (newPhoto && !one) {
+                        addRow(arrayOf<Any?>(2L, "new.jpg", 7L, 2L, 2_000L, "DCIM/", "external_primary"))
+                        addRow(arrayOf<Any?>(3L, "other.jpg", 8L, 2L, 2_000L, "DCIM/", "external_primary"))
+                    }
                 }
             }
         override fun getType(uri: Uri): String? = null
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+
+        companion object {
+            @Volatile var newPhoto = false
+            @Volatile var denied = false
+        }
     }
 
     private val dir = File("build/differences-handoff-tests/${UUID.randomUUID()}")
@@ -120,6 +135,8 @@ class DifferencesHandoffTest {
     @Before
     fun setup() = runBlocking {
         dir.mkdirs()
+        MediaProvider.newPhoto = false
+        MediaProvider.denied = false
         val context = ApplicationProvider.getApplicationContext<Application>()
         Robolectric.setupContentProvider(MediaProvider::class.java, MediaStore.AUTHORITY)
         db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
@@ -220,6 +237,104 @@ class DifferencesHandoffTest {
     }
 
     @Test
+    fun `a new photo is listed as not backed up after a scan without a refresh, and no longer after a failed scan`() = runBlocking {
+        // Robolectric cannot sync a folder.
+        setField("installIdentity\$delegate", lazyOf(InstallIdentity(File(dir, "install"), syncDir = {})))
+        // Asked to be backed up again and then gone from the phone: its row stays, but no scan sees the file.
+        db.files().upsert(listOf(row.copy(key = "media:5", uri = "content://media/5", size = 9, status = BackupStatus.PENDING, remotePath = null)))
+        val phone = evidence(scan(settings))
+        setEvidence(phone, nasEvidence(), db.imports().allFiles().associate { it.key to RowFingerprint.of(it) })
+        suspend fun until(id: String, side: DiffSide) = withTimeout(10_000) {
+            container.differences.first { s -> s.entries.any { it.id == id && it.side == side } }
+        }
+        until(row.key, DiffSide.BOTH)
+
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val listed = until("media:2", DiffSide.NOT_BACKED_UP)
+        assertEquals(BackupStatus.PENDING, listed.entries.single { it.id == "media:2" }.row!!.status)
+        assertEquals(setOf("media:2", "media:3"), listed.entries.filter { it.side == DiffSide.NOT_BACKED_UP }.map { it.id }.toSet())
+        assertEquals(DiffSide.UNKNOWN, listed.entries.single { it.id == "media:5" }.side)
+        val pending = db.files().get("media:2")!!
+        assertFalse(container.checkDifference(settings.deleteScope(), 2_000, phone.at, DiffSide.NOT_BACKED_UP, pending))
+
+        MediaProvider.denied = true
+        assertTrue(runCatching { scan(settings) }.isFailure)
+        until("media:2", DiffSide.UNKNOWN)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+    }
+
+    @Test
+    fun `regression - a phone scan moves a photo and its lock together or not at all`() = runBlocking {
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val found = db.files().get("media:2")!!
+        val content = ByteArray(7) { 7 }
+        shadowOf(ApplicationProvider.getApplicationContext<Application>().contentResolver)
+            .registerInputStreamSupplier(Uri.parse(found.uri)) { content.inputStream() }
+        db.files().upsert(
+            listOf(found.copy(key = "media:9", status = BackupStatus.PHONE_GONE, sha256 = Sha256.of(content), remotePath = "/photo/new.jpg")),
+        )
+        db.locks().lock(LockEntity(LockScope.PHONE, "media:9"))
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_lock BEFORE UPDATE ON locks BEGIN SELECT RAISE(ABORT, 'no lock move'); END")
+
+        assertTrue(runCatching { scan(settings) }.isFailure)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:9")!!.status)
+        assertEquals(BackupStatus.PENDING, db.files().get("media:2")!!.status)
+        assertEquals(listOf("media:9"), db.locks().locked(LockScope.PHONE).first())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_lock")
+        scan(settings)
+        assertNull(db.files().get("media:9"))
+        assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
+        assertEquals(listOf("media:2"), db.locks().locked(LockScope.PHONE).first())
+    }
+
+    /** The side of the scanned photo media:2 (7 bytes), once media:3, which nothing on the NAS can be, is listed. */
+    private suspend fun sideOfNewPhoto(): DiffSide {
+        setField("installIdentity\$delegate", lazyOf(InstallIdentity(File(dir, "install"), syncDir = {})))
+        MediaProvider.newPhoto = true
+        scan(settings)
+        val photo = db.files().get("media:2")!!
+        assertEquals(BackupStatus.PENDING, photo.status)
+        assertNull(photo.sha256)
+        assertNull(photo.remotePath)
+        return withTimeout(10_000) {
+            container.differences.first { s -> s.entries.any { it.id == "media:3" && it.side == DiffSide.NOT_BACKED_UP } }
+        }.entries.single { it.id == "media:2" }.side
+    }
+
+    private val backedUp = row.copy(
+        key = "media:2", uri = "content://media/external_primary/file/2", name = "new.jpg", relativePath = "DCIM/new.jpg", size = 7,
+        modifiedAt = 1_000, capturedAt = 2_000, sha256 = "new", remotePath = "/photo/new.jpg",
+    )
+
+    @Test
+    fun `regression - a backed-up photo with only a new modification time is not listed as only on the phone`() = runBlocking {
+        db.files().upsert(listOf(backedUp))
+        db.contentIndex().put("new", "/photo/new.jpg", 7, null)
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+    }
+
+    @Test
+    fun `regression - after a reinstall a photo with an indexed NAS copy is not listed as only on the phone`() = runBlocking {
+        val pinned = settings.copy(hostKeyFingerprint = "SHA256:x")
+        repository.save(pinned)
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO nas_index_files (scope, photoRoot, path, size, modifiedAt, sha256, seenRun) VALUES (?, '/photo', '/photo/new.jpg', 7, 1, 'new', 'r')",
+            arrayOf<Any?>(repository.current().deleteScope()),
+        )
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+    }
+
+    @Test
+    fun `regression - a backed-up photo back under a new id that cannot be read is not listed as only on the phone`() = runBlocking {
+        db.files().upsert(listOf(backedUp.copy(key = "media:9", uri = "content://media/external_primary/file/9", status = BackupStatus.PHONE_GONE)))
+        assertEquals(DiffSide.UNKNOWN, sideOfNewPhoto())
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:9")!!.status)
+    }
+
+    @Test
     fun `a photo whose NAS path holds another version may be backed up again and is uploaded next to it`() = runBlocking {
         val nas = FakeNas()
         val session = NasSessionProvider({ settings }, scope, connector = { { nas.connect() } })
@@ -276,7 +391,7 @@ class DifferencesHandoffTest {
         assertEquals(MissingBlock.EXCLUDED, container.backupDifference(proof))
         assertEquals(missing, db.files().get(row.key))
         val copy = container.deleteExecutor.nasFacts(requireNotNull(row.remotePath)).phoneCopies.single()
-        assertTrue(copy.excluded)
+        assertEquals(true, copy.excluded)
 
         exclusions.setFolderExcluded("DCIM", false)
         assertEquals(1, container.backUpMissingAgain(listOf(row.key)))
@@ -339,5 +454,20 @@ class DifferencesHandoffTest {
         val type = Class.forName("${AppContainer::class.java.name}\$DiffEvidence")
         val constructor = type.declaredConstructors.single { it.parameterCount == 3 }.apply { isAccessible = true }
         (getField("diffEvidence") as MutableStateFlow<Any>).value = constructor.newInstance(phone, nas, rows)
+    }
+
+    @Test
+    fun `regression - backing up missing files again tells when the exclusions cannot be read and queues nothing`() = runBlocking {
+        val missing = row.copy(status = BackupStatus.NAS_GONE)
+        db.files().upsert(listOf(missing))
+        val unreadable = object : DataStore<Preferences> {
+            override val data = flow<Preferences> { throw IOException("cannot read") }
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw IOException("cannot read")
+        }
+        setField("exclusionStore\$delegate", lazyOf(ExclusionStore(unreadable)))
+
+        assertNull(container.backUpMissingAgain(listOf(row.key)))
+        assertEquals(MissingBlock.FAILED, container.missingGroupActions.backUpAgain(missing))
+        assertEquals(missing, db.files().get(row.key))
     }
 }

@@ -5,6 +5,7 @@ package io.github.dewitweb.nasbackup.app.dbbackup
 
 import android.database.SQLException
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.hasScope
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
@@ -12,6 +13,7 @@ import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -19,8 +21,10 @@ import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -49,6 +53,9 @@ sealed interface RestoreGate {
 
     /** Backups were found: no uploads until the user chooses. */
     data class Found(val snapshots: List<SnapshotEntry>) : RestoreGate
+
+    /** No backups, or only this installation's own, but the choice could not be saved: no uploads, and the question comes back. */
+    data class NotSaved(val error: IOException) : RestoreGate
 
     /** The backups could not be listed: unknown, so no uploads until a retry finds out. Never counts as a choice. */
     data class Failed(val error: IOException) : RestoreGate {
@@ -83,6 +90,9 @@ sealed interface DbBackupResult {
 
     /** Database and settings backup are both off: nothing was saved and the NAS was not contacted. */
     data object Disabled : DbBackupResult
+
+    /** The NAS settings are not complete: nothing was saved and the NAS was not contacted. */
+    data object NotConfigured : DbBackupResult
     data class Failed(val error: Exception) : DbBackupResult
 }
 
@@ -100,6 +110,23 @@ data class ConfigImportResult(
 
 /** A backup or restore kept running too long; the saved settings were not restored. */
 class ConfigImportBusyException : IOException("A backup is running")
+
+/**
+ * What a database restore did, and the [settings] it used; see [DbBackupService.restore]. With a [compareError] the database
+ * is restored but not (completely) compared with this phone, and [reconciled] says nothing: the next backup compares again.
+ */
+data class DbRestoreResult(
+    val imported: ImportResult,
+    val reconciled: ReconcileResult,
+    val settings: NasSettings,
+    val compareError: Exception? = null,
+)
+
+/** The database was restored, but that the user chose for this NAS could not be saved: the choice must be made again. */
+class RestoreChoiceNotSavedException(cause: IOException) : IOException(cause.message ?: cause.javaClass.simpleName, cause)
+
+/** The NAS, account or a NAS folder changed after the database backups were listed; nothing was restored. */
+class RestoreTargetChangedException : IOException("The NAS settings were changed meanwhile")
 
 /**
  * Database backups on the NAS: making them, finding them when connecting, and restoring one. Backups and restores run
@@ -146,9 +173,13 @@ class DbBackupService(
         } catch (e: IOException) {
             return RestoreGate.Failed(e)
         }
-        val installId = this.settings.installId()
-        if (snapshots.isNotEmpty() && snapshots.none { it.manifest?.origin == installId }) return RestoreGate.Found(snapshots)
-        decide(settings)
+        try {
+            val installId = this.settings.installId()
+            if (snapshots.isNotEmpty() && snapshots.none { it.manifest?.origin == installId }) return RestoreGate.Found(snapshots)
+            decide(settings)
+        } catch (e: IOException) {
+            return RestoreGate.NotSaved(e)
+        }
         return RestoreGate.Decided
     }
 
@@ -156,7 +187,12 @@ class DbBackupService(
         connector(settings.sftpConfigs())().use { SnapshotStore(settings.photoBaseDir).list(it) }
     }
 
-    suspend fun backupNow(settings: NasSettings): DbBackupResult = runLock.withLock { backupLocked(settings) }
+    /** Waits for a running backup, then uses the settings as they are at that time; returns them with the result. */
+    suspend fun backupNow(): Pair<DbBackupResult, NasSettings> = runLock.withLock {
+        val current = settings.current()
+        val result = if (current.problems().isEmpty()) backupLocked(current) else DbBackupResult.NotConfigured
+        result to current
+    }
 
     /**
      * At most once a day; only call with [runLock] held. Null when not due. With the database backup on, the settings go
@@ -335,18 +371,39 @@ class DbBackupService(
     /**
      * Restores [entry]: downloads and checks it, migrates a private copy, adds its rows to the live database (which is
      * never replaced) and compares them with this phone. Nothing is transferred: restores and new backups are offered.
-     * Throws on any problem; then the live database is unchanged.
+     * Throws on any problem; then the live database is unchanged, except with [RestoreChoiceNotSavedException]. A failed
+     * compare is no failed restore: see [DbRestoreResult.compareError].
+     *
+     * Waits for a running backup as long as it takes: [onWaiting] tells when the wait starts and ends. Cancelling stops
+     * only that wait; once it runs, a restore always finishes. [listedFor] is the scope ([hasScope]) [entry] was listed
+     * for: when the settings after the wait have another one, it fails with [RestoreTargetChangedException].
      */
-    suspend fun restore(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
+    suspend fun restore(listedFor: String, entry: SnapshotEntry, onWaiting: (Boolean) -> Unit = {}): DbRestoreResult {
         val ticket = operations?.let { it.tryEnter() ?: throw UpdatePendingException() }
         return try {
-            runLock.withLock { restoreLocked(settings, entry) }
+            if (!runLock.tryLock()) {
+                onWaiting(true)
+                try {
+                    runLock.lock()
+                } finally {
+                    onWaiting(false)
+                }
+            }
+            try {
+                val current = settings.current()
+                if (!current.hasScope(listedFor)) throw RestoreTargetChangedException()
+                withContext(NonCancellable) {
+                    restoreLocked(current, entry)
+                }
+            } finally {
+                runLock.unlock()
+            }
         } finally {
             ticket?.close()
         }
     }
 
-    private suspend fun restoreLocked(settings: NasSettings, entry: SnapshotEntry): Pair<ImportResult, ReconcileResult> {
+    private suspend fun restoreLocked(settings: NasSettings, entry: SnapshotEntry): DbRestoreResult {
         val importer = DbImporter(database)
         val (rows, present) = withContext(io) {
             if (!importDir.isDirectory && !importDir.mkdirs()) throw IOException("Cannot create ${importDir.name}")
@@ -360,9 +417,26 @@ class DbBackupService(
                 rows to NasPresence.check(remote, RemotePaths.normalizeBaseDir(settings.photoBaseDir), importer.nasChecks(rows, settings.photoBaseDir))
             }
         }
-        val result = importer.merge(rows, settings.photoBaseDir, present)
-        decide(settings)
-        return result to reconciler.reconcile(settings.includeVideos)
+        // Its durable transaction blocks the calling thread. Once it returns, the database is restored.
+        val result = withContext(io) {
+            try {
+                importer.merge(rows, settings.photoBaseDir, present)
+            } catch (_: IllegalArgumentException) {
+                throw InvalidSnapshotException("Unexpected value in the database backup")
+            }
+        }
+        try {
+            decide(settings)
+        } catch (e: IOException) {
+            throw RestoreChoiceNotSavedException(e)
+        }
+        return try {
+            DbRestoreResult(result, reconcileLocked(settings), settings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DbRestoreResult(result, ReconcileResult(), settings, compareError = e)
+        }
     }
 
     private suspend fun readMigrated(importer: DbImporter, file: File): ImportedRows {
@@ -381,7 +455,7 @@ class DbBackupService(
     }
 
     /** Compares imported rows with this phone again; only call with [runLock] held. */
-    suspend fun reconcileLocked(settings: NasSettings): ReconcileResult = reconciler.reconcile(settings.includeVideos)
+    suspend fun reconcileLocked(settings: NasSettings): ReconcileResult = reconciler.reconcile(settings.includeVideos) { it.isInNasRoot(settings) }
 
     suspend fun reconcile(settings: NasSettings): ReconcileResult = runLock.withLock { reconcileLocked(settings) }
 
@@ -397,7 +471,7 @@ class DbBackupService(
 
     /** The user's choice to compare also files from storage not shown now; see [ImportReconciler.reconcile]. */
     suspend fun compareAnyStorage(settings: NasSettings): ReconcileResult =
-        runLock.withLock { reconciler.reconcile(settings.includeVideos, anyStorage = true) }
+        runLock.withLock { reconciler.reconcile(settings.includeVideos, anyStorage = true) { it.isInNasRoot(settings) } }
 
     fun unmatchedFlow(): Flow<List<UnmatchedExclusion>> = database.imports().unmatchedFlow()
 

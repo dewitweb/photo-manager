@@ -67,7 +67,14 @@ data class OriginalApproval(val content: OriginalContent, val references: List<B
 data class NasPin(val size: Long, val modifiedAt: Long)
 
 /** What the user chose for the phone copies of a NAS file deleted in the NAS tab. */
-enum class PhoneCopyChoice { DELETE_FROM_PHONE, KEEP_EXCLUDED, KEEP_BACK_UP_AGAIN }
+enum class PhoneCopyChoice {
+    DELETE_FROM_PHONE,
+    KEEP_EXCLUDED,
+    KEEP_BACK_UP_AGAIN,
+
+    /** Every phone copy is excluded by a rule: they wait without a backup until the user includes them again. */
+    KEEP_WHILE_EXCLUDED,
+}
 
 /** What the user chose for a Phone-tab delete in [PhoneDeleteMode.ASK]. */
 enum class PhoneChoice { PHONE_ONLY, PHONE_AND_NAS }
@@ -76,8 +83,15 @@ sealed interface DeleteDecision {
     data object Locked : DeleteDecision
     data object NotOnNas : DeleteDecision
 
-    /** [canBackUpAgain] is false when the user excluded every phone copy: a backup would never follow. */
-    data class AskPhoneCopies(val canDeleteFromPhone: Boolean, val canBackUpAgain: Boolean = true) : DeleteDecision
+    /**
+     * [canBackUpAgain] is false when no phone copy is known to take part in the backup: a backup would not follow.
+     * [whileExcluded]: the exclusion rules cover every phone copy, so these rules alone decide whether a backup follows.
+     */
+    data class AskPhoneCopies(
+        val canDeleteFromPhone: Boolean,
+        val canBackUpAgain: Boolean = true,
+        val whileExcluded: Boolean = false,
+    ) : DeleteDecision
 
     /** Ask the user to confirm the delete of the NAS file at [path]; the app knows no phone copy of it. */
     data class ConfirmNas(val path: String) : DeleteDecision
@@ -96,14 +110,19 @@ data class PhoneFacts(
     val locked: Boolean,
     val status: BackupStatus?,
     val remotePath: String?,
+    /** [remotePath] is in the NAS folder set up now; a copy in an earlier folder does not count as a backup. */
+    val inNasRoot: Boolean,
     val nasLocked: Boolean = false,
     val nasSharedWithOthers: Boolean = false,
 ) {
-    val onNas: Boolean get() = status == BackupStatus.DONE && remotePath != null
+    val onNas: Boolean get() = status == BackupStatus.DONE && remotePath != null && inNasRoot
 }
 
-/** A phone file whose backup is the NAS file; only MediaStore files can go to the Android trash. [excluded] from the backup by the user. */
-data class PhoneCopy(val target: PhoneTarget, val locked: Boolean, val inMediaStore: Boolean = true, val excluded: Boolean = false)
+/**
+ * A phone file whose backup is the NAS file; only MediaStore files can go to the Android trash. [excluded] from the backup
+ * by a rule of the user; null when the rules cannot be read.
+ */
+data class PhoneCopy(val target: PhoneTarget, val locked: Boolean, val inMediaStore: Boolean = true, val excluded: Boolean? = false)
 
 data class NasFacts(val path: String, val locked: Boolean, val phoneCopies: List<PhoneCopy>)
 
@@ -220,8 +239,11 @@ object DeletePolicy {
         return when (choice) {
             PhoneCopyChoice.DELETE_FROM_PHONE ->
                 if (canDeleteFromPhone(facts)) DeleteDecision.Delete(plan.copy(phone = facts.phoneCopies.map { it.target })) else DeleteDecision.Locked
-            PhoneCopyChoice.KEEP_EXCLUDED -> DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.EXCLUDE))
-            // Excluded since the question: no backup would follow, so the user chooses again.
+            // The exclusions changed since the question: what was chosen would not happen, so the user chooses again.
+            PhoneCopyChoice.KEEP_EXCLUDED ->
+                if (whileExcluded(facts)) askPhoneCopies(facts) else DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.EXCLUDE))
+            PhoneCopyChoice.KEEP_WHILE_EXCLUDED ->
+                if (whileExcluded(facts)) DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.BACK_UP_AGAIN)) else askPhoneCopies(facts)
             PhoneCopyChoice.KEEP_BACK_UP_AGAIN ->
                 if (canBackUpAgain(facts)) DeleteDecision.Delete(keepPhone.copy(afterNas = AfterNasDelete.BACK_UP_AGAIN)) else askPhoneCopies(facts)
         }
@@ -284,9 +306,11 @@ object DeletePolicy {
         return BatchPlan(plans, skipped)
     }
 
-    private fun askPhoneCopies(facts: NasFacts) = DeleteDecision.AskPhoneCopies(canDeleteFromPhone(facts), canBackUpAgain(facts))
+    private fun askPhoneCopies(facts: NasFacts) = DeleteDecision.AskPhoneCopies(canDeleteFromPhone(facts), canBackUpAgain(facts), whileExcluded(facts))
 
-    private fun canBackUpAgain(facts: NasFacts) = facts.phoneCopies.any { !it.excluded }
+    private fun canBackUpAgain(facts: NasFacts) = facts.phoneCopies.any { it.excluded == false }
+
+    private fun whileExcluded(facts: NasFacts) = facts.phoneCopies.all { it.excluded == true }
 
     private fun canDeleteFromPhone(facts: NasFacts) = facts.phoneCopies.none { it.locked } && facts.phoneCopies.all { it.inMediaStore }
 }

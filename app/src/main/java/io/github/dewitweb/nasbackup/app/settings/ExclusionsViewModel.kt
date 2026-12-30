@@ -32,13 +32,16 @@ enum class PhoneScanState { WAITING, READY, NO_PERMISSION }
 data class ExclusionAppRow(val name: String, val count: Int?, val excluded: Boolean)
 
 /**
- * A phone folder. [through] is the excluded folder that covers this one; the switch is then fixed and shows it as
- * excluded.
+ * A phone folder. [through] is the excluded folder or app that hides photos of this one. With [excluded] it covers all of
+ * them and the switch is fixed; without, it covers only a part and the switch can still exclude the whole folder.
  */
 data class ExclusionFolderRow(val path: String, val count: Int?, val excluded: Boolean, val through: String?)
 
-/** A single excluded photo or video, with its name and folder. */
-data class ExclusionPhotoRow(val key: String, val name: String, val folder: String)
+/**
+ * A single excluded photo or video, with its name and folder. [through] is the excluded folder or app that also covers it:
+ * it stays excluded when only its own exclusion ends.
+ */
+data class ExclusionPhotoRow(val key: String, val name: String, val folder: String, val through: String? = null)
 
 data class ExclusionsState(
     val scan: PhoneScanState = PhoneScanState.WAITING,
@@ -133,7 +136,7 @@ class ExclusionsViewModel(
                 damaged = stored.damaged,
                 apps = appRows(files, stored.rules),
                 folders = folderRows(files, stored.rules),
-                photos = stored.rules.photos.map { ExclusionPhotoRow(it.key, it.name, folderOf(it)) }.sortedWith(compareBy({ it.folder.lowercase() }, { it.name.lowercase() })),
+                photos = stored.rules.photos.map { ExclusionPhotoRow(it.key, it.name, folderOf(it), through(it, stored.rules)) }.sortedWith(compareBy({ it.folder.lowercase() }, { it.name.lowercase() })),
             )
         }
     }
@@ -159,6 +162,18 @@ class ExclusionsViewModel(
 
         fun folderOf(photo: ExcludedPhoto): String = photo.relativePath.substringBeforeLast('/', "")
 
+        fun through(photo: ExcludedPhoto, rules: MediaExclusions): String? {
+            val path = pathSegments(photo.relativePath)
+            val folder = rules.folders.map(::pathSegments)
+                .filter { rule -> rule.isNotEmpty() && rule.size < path.size && rule.indices.all { rule[it].equals(path[it], ignoreCase = true) } }
+                .minByOrNull { it.size }
+            // The rule may be stored in another case than the folder on the phone.
+            return folder?.let { path.take(it.size).joinToString("/") } ?: excludedApp(photo.relativePath, rules)
+        }
+
+        fun excludedApp(relativePath: String, rules: MediaExclusions): String? =
+            MediaCategory.of(relativePath)?.takeIf { app -> rules.apps.any { it.equals(app, ignoreCase = true) } }
+
         fun appRows(files: List<ScannedFile>?, rules: MediaExclusions): List<ExclusionAppRow> {
             val counts = files?.mapNotNull { MediaCategory.of(it.relativePath) }?.groupingBy { it.lowercase() }?.eachCount()
             val names = LinkedHashMap<String, String>()
@@ -172,6 +187,10 @@ class ExclusionsViewModel(
         fun folderRows(files: List<ScannedFile>?, rules: MediaExclusions): List<ExclusionFolderRow> {
             val rulePaths = rules.folders.associateBy { pathSegments(it).joinToString("/").lowercase() }
             val counts = files?.let { folderCounts(it) }
+            val hidden = files?.filter { excludedApp(it.relativePath, rules) != null }.orEmpty()
+            val hiddenCounts = folderCounts(hidden)
+            val hiddenBy = HashMap<String, String>()
+            hidden.forEach { file -> parents(file).forEach { hiddenBy.putIfAbsent(it, excludedApp(file.relativePath, rules)!!) } }
             val names = LinkedHashMap<String, String>()
             files?.forEach { file ->
                 val folder = file.relativePath.substringBeforeLast('/', "")
@@ -187,8 +206,8 @@ class ExclusionsViewModel(
                 ExclusionFolderRow(
                     path = path,
                     count = counts?.let { it[lower] ?: 0 },
-                    excluded = exact || through != null,
-                    through = through?.let { names[it] },
+                    excluded = exact || through != null || hiddenBy[lower] != null && hiddenCounts[lower] == counts?.get(lower),
+                    through = if (exact) null else through?.let { names[it] } ?: hiddenBy[lower],
                 )
             }.sortedBy { it.path.lowercase() }
         }
@@ -199,14 +218,12 @@ class ExclusionsViewModel(
          */
         fun folderCounts(files: List<ScannedFile>): Map<String, Int> {
             val counts = HashMap<String, Int>()
-            files.forEach { file ->
-                var key = ""
-                pathSegments(file.relativePath).dropLast(1).forEach { segment ->
-                    key = if (key.isEmpty()) segment.lowercase() else "$key/${segment.lowercase()}"
-                    counts.merge(key, 1, Int::plus)
-                }
-            }
+            files.forEach { file -> parents(file).forEach { counts.merge(it, 1, Int::plus) } }
             return counts
         }
+
+        /** The folder of [file] and every folder above it, as lowercase paths. */
+        fun parents(file: ScannedFile): List<String> =
+            pathSegments(file.relativePath).dropLast(1).map { it.lowercase() }.runningReduce { path, segment -> "$path/$segment" }
     }
 }

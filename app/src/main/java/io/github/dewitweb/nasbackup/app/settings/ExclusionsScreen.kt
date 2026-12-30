@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -41,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import kotlinx.coroutines.flow.Flow
@@ -125,11 +130,12 @@ fun ExclusionsScreen(
                 RuleRow(
                     name = folder.path,
                     detail = when {
-                        through != null -> stringResource(R.string.exclusions_through, through)
+                        through != null && folder.excluded -> stringResource(R.string.exclusions_through, through)
+                        through != null -> stringResource(R.string.exclusions_partly_through, through)
                         else -> folder.count?.let { pluralStringResource(R.plurals.exclusions_files, it, it) }
                     },
                     checked = folder.excluded,
-                    enabled = through == null,
+                    enabled = through == null || !folder.excluded,
                     switchTag = "folder:${folder.path}",
                     onChange = { onFolder(folder.path, it) },
                 )
@@ -153,8 +159,13 @@ fun ExclusionsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(photo.name)
                         Text(photo.folder, style = MaterialTheme.typography.bodySmall)
+                        photo.through?.let { Text(stringResource(R.string.exclusions_through, it), style = MaterialTheme.typography.bodySmall) }
                     }
-                    TextButton(onClick = { onIncludePhoto(photo.key) }, modifier = Modifier.testTag("include:${photo.key}")) {
+                    val label = stringResource(R.string.exclusions_include_photo, photo.name)
+                    TextButton(
+                        onClick = { onIncludePhoto(photo.key) },
+                        modifier = Modifier.testTag("include:${photo.key}").semantics { contentDescription = label },
+                    ) {
                         Text(stringResource(R.string.exclusions_include))
                     }
                 }
@@ -199,11 +210,18 @@ private fun SectionTitle(text: Int) {
 
 @Composable
 private fun RuleRow(name: String, detail: String?, checked: Boolean, enabled: Boolean, switchTag: String, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(switchTag)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 48.dp),
+    ) {
         Column(Modifier.weight(1f)) {
             Text(name)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall)
         }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.testTag(switchTag))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

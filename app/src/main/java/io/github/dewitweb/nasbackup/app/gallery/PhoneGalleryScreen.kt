@@ -16,10 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -39,13 +44,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -83,6 +96,7 @@ fun PhoneGalleryScreen(
     onToggleSelected: (PhoneItem) -> Unit = {},
     onShareSelected: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
+    onRefresh: () -> Unit = {},
     /** Backup status badges; off when no NAS is set up. */
     showStatus: Boolean = true,
     /** Deletes the selected items as one group; no trash can in the selection bar when null. */
@@ -100,6 +114,23 @@ fun PhoneGalleryScreen(
         showStatus = showStatus,
     )
     var confirmExclude by rememberSaveable { mutableStateOf(false) }
+    // Each view gets a new grid state, so opening a folder or switching views starts at the top; the timeline does not keep its position then.
+    val gridState = key(state.byFolder, state.openFolder) { rememberLazyGridState() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var scrollAfterScan by remember { mutableStateOf(false) }
+    var scansSeen by remember { mutableIntStateOf(state.refreshCount) }
+    val listShown = state.byFolder && state.openFolder == null
+    LaunchedEffect(state.byFolder, state.openFolder, state.selection.active) { scrollAfterScan = false }
+    LaunchedEffect(state.refreshCount) {
+        if (state.refreshCount != scansSeen) {
+            scansSeen = state.refreshCount
+            if (scrollAfterScan) {
+                scrollAfterScan = false
+                scrollToTop(listShown, gridState, listState)
+            }
+        }
+    }
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
             SelectionBar(
@@ -107,7 +138,16 @@ fun PhoneGalleryScreen(
                 onExclude = { confirmExclude = true },
             )
         } else {
-            ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort)
+            ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort) {
+                if (hasMediaPermission && !state.noPermission) {
+                    RefreshButton(state.refreshing) {
+                        // Items come first, so the top is scrolled to again once the scan has put them in.
+                        scrollAfterScan = true
+                        scope.launch { scrollToTop(listShown, gridState, listState) }
+                        onRefresh()
+                    }
+                }
+            }
         }
         if (state.hiddenCount > 0) {
             Text(
@@ -116,7 +156,10 @@ fun PhoneGalleryScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        PhoneContent(state, hasMediaPermission, onRequestPermission, tiles, onOpenFolder, onCloseFolder, Modifier.weight(1f))
+        PhoneContent(
+            state, hasMediaPermission, onRequestPermission, tiles, onOpenFolder, onCloseFolder,
+            Modifier.weight(1f).onUserDrag { scrollAfterScan = false }, gridState, listState,
+        )
     }
     if (confirmExclude) {
         ExcludeFromAppDialog(
@@ -126,6 +169,33 @@ fun PhoneGalleryScreen(
             },
             onDismiss = { confirmExclude = false },
         )
+    }
+}
+
+private suspend fun scrollToTop(list: Boolean, grid: LazyGridState, listState: LazyListState) {
+    if (list) listState.scrollToItem(0) else grid.scrollToItem(0)
+}
+
+/** Calls [onDrag] when the finger moves over the content; only observes, so scrolling is not affected. */
+private fun Modifier.onUserDrag(onDrag: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type == PointerEventType.Move && event.changes.any { it.pressed && it.positionChange() != Offset.Zero }) onDrag()
+        }
+    }
+}
+
+@Composable
+private fun RefreshButton(refreshing: Boolean, onRefresh: () -> Unit) {
+    if (refreshing) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp).testTag("phoneRefreshing"), strokeWidth = 2.dp)
+        }
+    } else {
+        IconButton(onClick = onRefresh, modifier = Modifier.testTag("phoneRefresh")) {
+            Icon(Icons.Default.Refresh, stringResource(R.string.gallery_phone_refresh))
+        }
     }
 }
 
@@ -147,6 +217,8 @@ private fun PhoneContent(
     onOpenFolder: (String) -> Unit,
     onCloseFolder: () -> Unit,
     modifier: Modifier,
+    gridState: LazyGridState,
+    listState: LazyListState,
 ) {
     when {
         !hasMediaPermission || state.noPermission -> Column(
@@ -161,7 +233,7 @@ private fun PhoneContent(
             stringResource(if (state.hiddenCount > 0) R.string.gallery_all_excluded else R.string.gallery_phone_empty),
             modifier.padding(16.dp),
         )
-        state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder, modifier)
+        state.byFolder && state.openFolder == null -> FolderList(state.folders, onOpenFolder, modifier, listState)
         state.byFolder -> Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCloseFolder, modifier = Modifier.testTag("phoneFolderUp")) {
@@ -172,6 +244,7 @@ private fun PhoneContent(
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(96.dp),
                 modifier = Modifier.fillMaxSize().testTag("phoneGrid"),
+                state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -181,6 +254,7 @@ private fun PhoneContent(
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(96.dp),
             modifier = modifier.fillMaxSize().testTag("phoneGrid"),
+            state = gridState,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -216,15 +290,15 @@ private fun Tile(item: PhoneItem, tiles: TileActions) {
         if (item.kind == MediaKind.VIDEO) {
             Icon(Icons.Default.PlayCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White)
         }
-        if (tiles.showStatus) StatusBadge(item.status, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (tiles.showStatus) StatusBadge(item.status, item.inOtherFolder, Modifier.align(Alignment.BottomEnd).padding(4.dp))
         if (item.locked) LockBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         if (tiles.selection.active) SelectionMark(item.key in tiles.selection.keys)
     }
 }
 
 @Composable
-private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxSize().testTag("phoneFolders")) {
+private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Unit, modifier: Modifier, listState: LazyListState) {
+    LazyColumn(modifier.fillMaxSize().testTag("phoneFolders"), state = listState) {
         items(folders, key = { "folder:${it.name}" }) { folder ->
             NasFolderRow(
                 name = folderName(folder.name),
@@ -240,14 +314,18 @@ private fun FolderList(folders: List<PhoneFolder>, onOpenFolder: (String) -> Uni
 private fun folderName(name: String) = name.ifEmpty { stringResource(R.string.gallery_phone_other_folder) }
 
 @Composable
-private fun StatusBadge(status: BackupStatus?, modifier: Modifier) {
+private fun StatusBadge(status: BackupStatus?, inOtherFolder: Boolean, modifier: Modifier) {
     val (icon, tint, label) = when (status) {
-        BackupStatus.DONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
+        BackupStatus.DONE ->
+            if (inOtherFolder) Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_other_folder)
+            else Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_done)
         BackupStatus.FAILED -> Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, R.string.status_failed)
         BackupStatus.PENDING, null -> Triple(Icons.Default.CloudUpload, Color.Gray, R.string.status_pending)
         BackupStatus.EXCLUDED -> Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_excluded)
         BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> Triple(Icons.Default.CloudOff, MaterialTheme.colorScheme.error, R.string.status_nas_gone)
-        BackupStatus.PHONE_GONE -> Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_phone_gone)
+        BackupStatus.PHONE_GONE ->
+            if (inOtherFolder) Triple(Icons.Default.CloudOff, Color.Gray, R.string.status_other_folder)
+            else Triple(Icons.Default.CloudDone, Color(0xFF2E7D32), R.string.status_phone_gone)
     }
     Icon(
         icon,

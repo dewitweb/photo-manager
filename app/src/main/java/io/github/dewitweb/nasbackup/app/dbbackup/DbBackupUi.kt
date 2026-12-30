@@ -34,7 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.R
+import io.github.dewitweb.nasbackup.app.backup.hasScope
+import io.github.dewitweb.nasbackup.app.data.DurabilityException
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.DbBackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -43,6 +46,7 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsConflictException
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.settings.label
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -59,9 +63,10 @@ import java.util.Locale
 
 /**
  * The database backups found on the NAS; [offer]: found on connecting, so declining is remembered for this NAS.
- * [installId]: this installation, to tell its own backups from another phone's.
+ * [installId]: this installation, to tell its own backups from another phone's. [scope]: the NAS, account and folders
+ * they were listed for ([deleteScope]); the choice counts only while the settings still have it.
  */
-data class SnapshotChoice(val snapshots: List<SnapshotEntry>, val offer: Boolean, val installId: String)
+data class SnapshotChoice(val snapshots: List<SnapshotEntry>, val offer: Boolean, val installId: String, val scope: String)
 
 sealed interface DbBackupMessage {
     data object BackedUp : DbBackupMessage
@@ -78,6 +83,9 @@ sealed interface DbBackupMessage {
 
     /** Database and settings backup are both off: nothing was saved. */
     data object BackupDisabled : DbBackupMessage
+
+    /** The NAS settings are not complete: nothing was saved. */
+    data object NotConfigured : DbBackupMessage
     data class BackupFailed(val error: String) : DbBackupMessage
     data object NotDecided : DbBackupMessage
     data object NoneFound : DbBackupMessage
@@ -97,6 +105,21 @@ sealed interface DbBackupMessage {
     data class ConfigRestoreFailed(val error: String) : DbBackupMessage
     data class Restored(val result: ImportResult, val waiting: Int) : DbBackupMessage
     data class RestoreFailed(val error: String) : DbBackupMessage
+
+    /** The database was restored; comparing it with this phone failed and is done again by the next backup. */
+    data class RestoredNotCompared(val error: String) : DbBackupMessage
+
+    /** The database was restored, but the choice for this NAS was not saved: choose again. */
+    data class RestoreChoiceNotSaved(val error: String) : DbBackupMessage
+
+    /** The choice for this NAS was not saved; nothing was restored, so the choice stays open. */
+    data class ChoiceNotSaved(val error: String) : DbBackupMessage
+
+    /** Looking for backups found no choice yet, and the phone could not save what the app needs; no files are copied. */
+    data class OfferNotSaved(val error: String) : DbBackupMessage
+
+    /** The NAS settings changed after the backups were listed: nothing was restored or chosen; choose again. */
+    data object RestoreTargetChanged : DbBackupMessage
 
     /** An app update is being installed; the restore did not start. */
     data object UpdatePending : DbBackupMessage
@@ -127,7 +150,7 @@ data class DbBackupUiState(
     val configChoice: List<ConfigBackupEntry>? = null,
     /** Chosen saved settings shown to the user; nothing changes until the user restores selected parts. */
     val configReview: ConfigReview? = null,
-    /** Restoring settings waits for a running backup. */
+    /** Restoring settings or a database waits for a running backup. */
     val waiting: Boolean = false,
     /** Looking for backups on connecting failed: unknown, so uploads wait. Closing it chooses nothing. */
     val offerFailed: String? = null,
@@ -150,6 +173,12 @@ class DbBackupViewModel(
     private val onDecided: (NasSettings) -> Unit = {},
 ) : ViewModel() {
     private val ui = MutableStateFlow(DbBackupUiState())
+
+    /** The last database restore; only its wait for a running backup can be cancelled. */
+    private var restoreJob: Job? = null
+
+    /** The open choice was for other NAS settings, or a check came while busy: look for backups after the current action. */
+    private var offerStale = false
     private val imports = combine(service.unmatchedFlow(), service.unsettledCount()) { unmatched, unsettled -> unmatched to unsettled }
 
     val state: StateFlow<DbBackupUiState> = combine(
@@ -161,18 +190,26 @@ class DbBackupViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DbBackupUiState())
 
-    /** On connecting to a NAS (also at each app start): offers its database backups until the user chose. */
-    fun checkOffer() = work {
+    /**
+     * On connecting to a NAS (also at each app start): offers its database backups until the user chose. While another
+     * action is busy it is remembered and runs once after that action.
+     */
+    fun checkOffer() {
+        if (work { findOffer() } == null) offerStale = true
+    }
+
+    private suspend fun findOffer() {
         val settings = repository.current()
-        if (settings.problems().isNotEmpty()) return@work
+        if (settings.problems().isNotEmpty()) return
         when (val gate = service.gate(settings)) {
             RestoreGate.Decided -> ui.update { it.copy(offerFailed = null, undecided = false) }
+            is RestoreGate.NotSaved -> ui.update { it.copy(offerFailed = null, message = DbBackupMessage.OfferNotSaved(describe(gate.error)), undecided = true) }
             is RestoreGate.Found -> ui.update {
-                it.copy(choice = SnapshotChoice(gate.snapshots, offer = true, repository.installId()), offerFailed = null, undecided = true)
+                it.copy(choice = SnapshotChoice(gate.snapshots, offer = true, repository.installId(), settings.deleteScope()), offerFailed = null, undecided = true)
             }
             is RestoreGate.Failed -> ui.update {
                 if (gate.needsUser) {
-                    it.copy(offerFailed = null, undecided = true, message = DbBackupMessage.OfferNeedsUser)
+                    it.copy(offerFailed = null, undecided = true, message = it.message ?: DbBackupMessage.OfferNeedsUser)
                 } else {
                     it.copy(offerFailed = describe(gate.error), undecided = true)
                 }
@@ -186,6 +223,7 @@ class DbBackupViewModel(
     /** Settings: lists the backups on the NAS to choose one. */
     fun chooseBackup() = work {
         val settings = repository.current()
+        if (settings.problems().isNotEmpty()) return@work
         val list = try {
             service.list(settings)
         } catch (e: IOException) {
@@ -197,12 +235,12 @@ class DbBackupViewModel(
             if (list.isEmpty()) {
                 it.copy(message = DbBackupMessage.NoneFound)
             } else {
-                it.copy(choice = SnapshotChoice(list, offer, repository.installId()))
+                it.copy(choice = SnapshotChoice(list, offer, repository.installId(), settings.deleteScope()))
             }
         }
         // No backups: nothing to choose, as on connecting; the waiting backup can start.
         if (list.isEmpty() && offer) {
-            service.decide(settings)
+            if (!decideOrReport(settings)) return@work
             ui.update { it.copy(undecided = false, offerFailed = null) }
             onDecided(settings)
         }
@@ -210,10 +248,11 @@ class DbBackupViewModel(
 
     /** No restore; for an offer this is remembered for this NAS. Nothing on the NAS changes. */
     fun decline() = work {
-        val offer = ui.value.choice?.offer == true
-        if (offer) {
+        val choice = ui.value.choice
+        if (choice?.offer == true) {
             val settings = repository.current()
-            service.decide(settings)
+            if (!settings.hasScope(choice.scope)) return@work targetChanged()
+            if (!decideOrReport(settings)) return@work
             ui.update { it.copy(choice = null, undecided = false) }
             onDecided(settings)
         } else {
@@ -221,31 +260,64 @@ class DbBackupViewModel(
         }
     }
 
-    /** The choice stays open until the restore succeeded, so after a failure the user can retry or decline. */
-    fun restore(entry: SnapshotEntry) = work {
-        val settings = repository.current()
+    /** The choice stays open until the restore succeeded, so after a failure or a cancelled wait the user can retry or decline. */
+    fun restore(entry: SnapshotEntry) {
+        val scope = ui.value.choice?.scope ?: return
+        work { restore(scope, entry) }?.let { restoreJob = it }
+    }
+
+    /** Stops waiting for a running backup; nothing is restored or chosen. A restore that already runs goes on. */
+    fun cancelRestoreWait() {
+        if (ui.value.waiting) restoreJob?.cancel()
+    }
+
+    private suspend fun restore(scope: String, entry: SnapshotEntry) {
         try {
-            val (result, reconciled) = service.restore(settings, entry)
-            ui.update { it.copy(choice = null, undecided = false, message = DbBackupMessage.Restored(result, reconciled.waiting)) }
+            val (result, reconciled, settings, compareError) =
+                service.restore(scope, entry) { waiting -> ui.update { it.copy(waiting = waiting) } }
+            val message = compareError?.let { DbBackupMessage.RestoredNotCompared(describe(it)) } ?: DbBackupMessage.Restored(result, reconciled.waiting)
+            ui.update { it.copy(choice = null, undecided = false, message = message) }
             onDecided(settings)
         } catch (_: UpdatePendingException) {
             ui.update { it.copy(message = DbBackupMessage.UpdatePending) }
+        } catch (_: RestoreTargetChangedException) {
+            targetChanged()
+        } catch (e: RestoreChoiceNotSavedException) {
+            ui.update { it.copy(message = DbBackupMessage.RestoreChoiceNotSaved(describe(e))) }
         } catch (e: IOException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         } catch (e: SQLException) {
             ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
+        } catch (e: DurabilityException) {
+            // From the only transaction of the restore, which is then rolled back: nothing was changed.
+            ui.update { it.copy(message = DbBackupMessage.RestoreFailed(describe(e))) }
         }
     }
 
+    /** Remembers the choice for [settings]; false with a message when it could not be saved, so the choice stays open. */
+    private suspend fun decideOrReport(settings: NasSettings): Boolean = try {
+        service.decide(settings)
+        true
+    } catch (e: IOException) {
+        ui.update { it.copy(message = DbBackupMessage.ChoiceNotSaved(describe(e))) }
+        false
+    }
+
+    private fun targetChanged() {
+        ui.update { it.copy(choice = null, message = DbBackupMessage.RestoreTargetChanged) }
+        offerStale = true
+    }
+
     fun backupNow() = work {
-        val settings = repository.current()
-        val message = when (val result = service.backupNow(settings)) {
+        val (result, settings) = service.backupNow()
+        val message = when (result) {
             DbBackupResult.Published -> if (settings.configBackupEnabled) DbBackupMessage.BackedUpWithConfig else DbBackupMessage.BackedUp
             is DbBackupResult.PublishedWithoutConfig -> DbBackupMessage.BackedUpWithoutConfig(describe(result.error))
             DbBackupResult.ConfigPublished -> DbBackupMessage.ConfigBackedUp
             is DbBackupResult.ConfigFailed -> DbBackupMessage.ConfigBackupFailed(describe(result.error))
             DbBackupResult.NotDecided -> DbBackupMessage.NotDecided
             DbBackupResult.Disabled -> DbBackupMessage.BackupDisabled
+            DbBackupResult.NotConfigured -> DbBackupMessage.NotConfigured
             is DbBackupResult.Failed -> DbBackupMessage.BackupFailed(describe(result.error))
         }
         ui.update { it.copy(message = message) }
@@ -313,14 +385,20 @@ class DbBackupViewModel(
 
     fun dismissMessage() = ui.update { it.copy(message = null) }
 
-    private fun work(block: suspend () -> Unit) {
-        if (ui.value.busy) return
+    /** Null when another action is busy: then nothing starts. */
+    private fun work(block: suspend () -> Unit): Job? {
+        if (ui.value.busy) return null
         ui.update { it.copy(busy = true) }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 block()
             } finally {
                 ui.update { it.copy(busy = false) }
+                // Also after a cancelled wait. Cleared first: one remembered check gives one run.
+                if (offerStale) {
+                    offerStale = false
+                    checkOffer()
+                }
             }
         }
     }
@@ -336,15 +414,9 @@ private val timeFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIU
 
 private fun Instant.local(): String = timeFormat.withLocale(Locale.getDefault()).format(atZone(ZoneId.systemDefault()))
 
-/** Settings section under the database backup switch: last result and the manual actions. */
+/** App data page under the database switch: warnings, last result and the restore. */
 @Composable
-fun DbBackupSection(
-    state: DbBackupUiState,
-    onBackupNow: () -> Unit,
-    onRestore: () -> Unit,
-    onCompareAnyStorage: () -> Unit,
-    onRestoreConfig: () -> Unit = {},
-) {
+fun DbDatabaseStatus(state: DbBackupUiState, onRestore: () -> Unit, onCompareAnyStorage: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val status = state.status
         if (state.undecided) {
@@ -372,6 +444,16 @@ fun DbBackupSection(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        OutlinedButton(onClick = onRestore, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbRestore")) {
+            Text(stringResource(R.string.db_restore))
+        }
+    }
+}
+
+/** App data page under the settings switch: last result and the restore. */
+@Composable
+fun DbConfigStatus(state: DbBackupUiState, onRestoreConfig: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val configStatus = state.configStatus
         Text(
             configStatus.lastSuccessAt?.let { stringResource(R.string.config_backup_last_success, Instant.ofEpochMilli(it).local()) }
@@ -385,6 +467,16 @@ fun DbBackupSection(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        OutlinedButton(onClick = onRestoreConfig, enabled = state.configured && !state.busy, modifier = Modifier.testTag("configRestore")) {
+            Text(stringResource(R.string.config_restore))
+        }
+    }
+}
+
+/** App data page: the one button that saves what is switched on, with its busy indicator. */
+@Composable
+fun DbBackupNow(state: DbBackupUiState, onBackupNow: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.snapshotsEnabled) {
             Text(stringResource(R.string.db_backup_disabled), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("dbBackupDisabled"))
         }
@@ -392,13 +484,7 @@ fun DbBackupSection(
             OutlinedButton(onClick = onBackupNow, enabled = state.configured && state.snapshotsEnabled && !state.busy, modifier = Modifier.testTag("dbBackupNow")) {
                 Text(stringResource(R.string.db_backup_now))
             }
-            OutlinedButton(onClick = onRestore, enabled = state.configured && !state.busy, modifier = Modifier.testTag("dbRestore")) {
-                Text(stringResource(R.string.db_restore))
-            }
             if (state.busy) CircularProgressIndicator(Modifier.heightIn(max = 24.dp))
-        }
-        OutlinedButton(onClick = onRestoreConfig, enabled = state.configured && !state.busy, modifier = Modifier.testTag("configRestore")) {
-            Text(stringResource(R.string.config_restore))
         }
     }
 }
@@ -417,6 +503,7 @@ fun DbBackupDialogs(
     onReviewConfig: (ConfigBackupEntry) -> Unit = {},
     onRestoreConfig: (Set<ConfigGroup>) -> Unit = {},
     onCloseConfig: () -> Unit = {},
+    onCancelRestoreWait: () -> Unit = {},
 ) {
     val choice = state.choice
     val message = state.message
@@ -429,7 +516,7 @@ fun DbBackupDialogs(
             text = { Text(messageText(message)) },
             confirmButton = { TextButton(onClick = onDismissMessage) { Text(stringResource(android.R.string.ok)) } },
         )
-        choice != null -> SnapshotChoiceDialog(choice, state.busy, onRestore, onDecline, onCloseOffer)
+        choice != null -> SnapshotChoiceDialog(choice, state.busy, state.waiting, onRestore, onDecline, onCloseOffer, onCancelRestoreWait)
         configReview != null -> ConfigReviewDialog(configReview, state.busy, state.waiting, onRestoreConfig, onCloseConfig)
         configChoice != null -> ConfigChoiceDialog(configChoice, state.busy, onReviewConfig, onCloseConfig)
         state.offerFailed != null && !state.busy -> AlertDialog(
@@ -475,6 +562,7 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
     DbBackupMessage.ConfigBackedUp -> stringResource(R.string.config_backup_done)
     is DbBackupMessage.ConfigBackupFailed -> stringResource(R.string.config_backup_failed, message.error)
     DbBackupMessage.BackupDisabled -> stringResource(R.string.db_backup_disabled)
+    DbBackupMessage.NotConfigured -> stringResource(R.string.attention_not_configured)
     DbBackupMessage.NoConfigsFound -> stringResource(R.string.config_restore_none)
     is DbBackupMessage.ConfigListFailed -> stringResource(R.string.config_restore_list_failed, message.error)
     is DbBackupMessage.ConfigReadFailed -> stringResource(R.string.config_restore_read_failed, message.error)
@@ -498,6 +586,11 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
         R.string.db_restore_done, message.result.onNas, message.result.goneFromNas, message.result.exclusions, message.waiting,
     )
     is DbBackupMessage.RestoreFailed -> stringResource(R.string.db_restore_failed, message.error)
+    is DbBackupMessage.RestoredNotCompared -> stringResource(R.string.db_restore_not_compared, message.error)
+    is DbBackupMessage.RestoreChoiceNotSaved -> stringResource(R.string.db_restore_choice_not_saved, message.error)
+    is DbBackupMessage.ChoiceNotSaved -> stringResource(R.string.db_choice_not_saved, message.error)
+    is DbBackupMessage.OfferNotSaved -> stringResource(R.string.db_offer_not_saved, message.error)
+    DbBackupMessage.RestoreTargetChanged -> stringResource(R.string.db_restore_target_changed)
     DbBackupMessage.UpdatePending -> stringResource(R.string.update_pending_blocked)
     is DbBackupMessage.ListFailed -> stringResource(R.string.db_restore_list_failed, message.error)
 }
@@ -506,9 +599,11 @@ private fun messageText(message: DbBackupMessage): String = when (message) {
 private fun SnapshotChoiceDialog(
     choice: SnapshotChoice,
     busy: Boolean,
+    waiting: Boolean,
     onRestore: (SnapshotEntry) -> Unit,
     onDecline: () -> Unit,
     onClose: () -> Unit,
+    onCancelWait: () -> Unit,
 ) {
     var selected by remember(choice) { mutableStateOf(choice.snapshots.firstOrNull { it.compatibility == SnapshotEntry.Compatibility.COMPATIBLE }) }
     var confirming by remember(choice) { mutableStateOf(false) }
@@ -533,14 +628,15 @@ private fun SnapshotChoiceDialog(
         title = { Text(stringResource(if (choice.offer) R.string.db_restore_offer_title else R.string.db_restore_choose_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (waiting) Text(stringResource(R.string.db_restore_waiting), modifier = Modifier.testTag("dbRestoreWaiting"))
                 if (choice.offer) Text(stringResource(R.string.db_restore_offer))
                 choice.snapshots.forEach { entry ->
                     val usable = entry.compatibility == SnapshotEntry.Compatibility.COMPATIBLE
                     Row(
-                        Modifier.fillMaxWidth().clickable(enabled = usable) { selected = entry }.testTag("snapshot:${entry.base}"),
+                        Modifier.fillMaxWidth().clickable(enabled = usable && !busy) { selected = entry }.testTag("snapshot:${entry.base}"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = entry == chosen, onClick = { selected = entry }, enabled = usable)
+                        RadioButton(selected = entry == chosen, onClick = { selected = entry }, enabled = usable && !busy)
                         Column {
                             Text(entry.createdAt.local())
                             entry.manifest?.let {
@@ -575,8 +671,12 @@ private fun SnapshotChoiceDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDecline, enabled = !busy, modifier = Modifier.testTag("dbRestoreDecline")) {
-                Text(stringResource(if (choice.offer) R.string.db_restore_decline else R.string.cancel))
+            if (waiting) {
+                TextButton(onClick = onCancelWait, modifier = Modifier.testTag("dbRestoreCancelWait")) { Text(stringResource(R.string.cancel)) }
+            } else {
+                TextButton(onClick = onDecline, enabled = !busy, modifier = Modifier.testTag("dbRestoreDecline")) {
+                    Text(stringResource(if (choice.offer) R.string.db_restore_decline else R.string.cancel))
+                }
             }
         },
     )

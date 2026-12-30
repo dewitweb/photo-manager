@@ -13,10 +13,12 @@ import io.github.dewitweb.nasbackup.app.source.ExcludedPhoto
 import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.app.source.pathSegments
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import kotlinx.coroutines.flow.retryWhen
 
 /**
  * The phone photos and videos the user left out of the backup. They are in the same store as [NasSettings] but apart
@@ -136,3 +138,16 @@ class ExclusionStore(private val store: DataStore<Preferences>) {
         }
     }
 }
+
+/**
+ * The exclusions for screens: while they cannot be read, every file is shown as if none is excluded and they are read again
+ * every [retryMs], so one failed read does not last until a restart. Never use this to decide on an upload.
+ */
+fun Flow<MediaExclusions>.orNoneWhileUnreadable(retryMs: Long = 30_000, onFailure: (IOException) -> Unit = {}): Flow<MediaExclusions> =
+    retryWhen { e, _ ->
+        if (e !is IOException) return@retryWhen false
+        onFailure(e)
+        emit(MediaExclusions())
+        delay(retryMs)
+        true
+    }.distinctUntilChanged()

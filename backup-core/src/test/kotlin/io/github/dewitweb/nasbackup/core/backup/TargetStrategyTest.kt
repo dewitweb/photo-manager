@@ -71,11 +71,11 @@ class TargetStrategyTest {
     }
 
     @Test
-    fun `mirror strategy keeps relative folder structure and replaces on conflict`() {
+    fun `mirror strategy keeps relative folder structure and keeps both on conflict`() {
         val plan = MirrorTargetStrategy("/backup/Telefoon", "WhatsApp")
             .plan(TestFile("doc.pdf", ByteArray(0), relativePath = "Media/WhatsApp Documents/doc.pdf"))
         assertEquals("/backup/Telefoon/WhatsApp/Media/WhatsApp Documents/doc.pdf", plan.path)
-        assertEquals(ConflictPolicy.REPLACE, plan.conflictPolicy)
+        assertEquals(ConflictPolicy.KEEP_BOTH, plan.conflictPolicy)
         assertFalse(plan.dedupeByContent)
     }
 

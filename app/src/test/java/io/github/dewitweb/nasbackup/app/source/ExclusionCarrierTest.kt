@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.source
 
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -76,5 +77,13 @@ class ExclusionCarrierTest {
     fun `a key given to another file earlier does not follow anything`() {
         val other = file(1, "DCIM/Camera/b.jpg")
         assertEquals(emptyMap<Any, Any>(), carried(other, file(9, "Pictures/a.jpg"), known = listOf(row(other))))
+    }
+
+    @Test
+    fun `regression - a photo whose NAS copy the user deleted is followed by its look, as the scan drops its record`() {
+        val moved = file(9)
+        val excludedRow = row(photo, sha = "s").copy(status = BackupStatus.EXCLUDED)
+        assertEquals(to(moved), carried(moved, known = listOf(excludedRow)))
+        assertEquals(emptyMap<Any, Any>(), carried(moved, known = listOf(excludedRow), covers = false))
     }
 }

@@ -3,17 +3,25 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.settings.ExclusionAppRow
 import io.github.dewitweb.nasbackup.app.settings.ExclusionFolderRow
@@ -137,5 +145,29 @@ class ExclusionsScreenTest {
 
         compose.onNodeWithTag("exclusionsUnreadable").assertIsDisplayed()
         compose.onAllNodesWithTag("app:Camera").assertCountEquals(0)
+    }
+
+    @Test
+    fun `a rule row is one switch with its name, detail and state`() {
+        show(
+            ExclusionsState(
+                scan = PhoneScanState.READY,
+                apps = listOf(ExclusionAppRow("WhatsApp", 3, excluded = true)),
+                folders = listOf(ExclusionFolderRow("Pictures", 3, excluded = false, through = "Pictures")),
+            ),
+        )
+        val isSwitch = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+        compose.onNodeWithTag("app:WhatsApp").assert(isSwitch).assert(hasText("WhatsApp")).assertIsOn()
+        compose.onNodeWithTag("folder:Pictures").assert(isSwitch).assert(hasText("Deels via Pictures")).assertIsOff().performClick()
+        assertEquals(listOf("Pictures" to true), foldersSwitched)
+    }
+
+    @Test
+    fun `include again names its photo and the rule that keeps the photo excluded is shown`() {
+        show(ExclusionsState(scan = PhoneScanState.READY, photos = listOf(ExclusionPhotoRow("MediaStore:1", "a.jpg", "DCIM/Camera", through = "Camera"))))
+
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("include:MediaStore:1"))
+        compose.onNodeWithTag("include:MediaStore:1").assert(hasContentDescription("a.jpg weer opnemen"))
+        compose.onNodeWithText("Via Camera").assertExists()
     }
 }

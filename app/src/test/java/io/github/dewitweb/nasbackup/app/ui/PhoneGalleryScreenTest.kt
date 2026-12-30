@@ -12,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.gallery.MonthGroup
@@ -51,8 +53,142 @@ class PhoneGalleryScreenTest {
             onViewChange = { opened += "byFolder:$it" },
             onToggleSort = { opened += "sort" },
             onOpenFolder = { opened += "folder:$it" },
+            onRefresh = { opened += "refresh" },
             showStatus = showStatus,
         )
+    }
+
+    private val someItems = listOf(
+        PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "DCIM/Camera"),
+        PhoneItem("media:2", "content://2", "b.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "DCIM/Camera"),
+    )
+
+    @Test
+    fun refresh_button_calls_back_in_the_timeline_folder_list_and_open_folder() {
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, someItems))))
+        compose.setContent {
+            PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onRefresh = { opened += "refresh" })
+        }
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        state = state.copy(byFolder = true)
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        state = state.copy(openFolder = "Camera")
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        assertEquals(listOf("refresh", "refresh", "refresh"), opened)
+    }
+
+    @Test
+    fun refresh_button_is_hidden_in_select_mode() {
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, someItems)), selection = Selection().start("media:1")))
+        compose.onNodeWithTag("phoneRefresh").assertDoesNotExist()
+    }
+
+    @Test
+    fun refresh_button_is_hidden_without_media_access() {
+        show(PhoneGalleryState(loading = false), permission = false)
+        compose.onNodeWithTag("phoneRefresh").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_running_refresh_shows_a_progress_indicator_instead_of_the_button() {
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, someItems)), refreshing = true))
+        compose.onNodeWithTag("phoneRefresh").assertDoesNotExist()
+        compose.onNodeWithTag("phoneRefreshing").assertExists()
+        compose.onNodeWithTag("tile:media:1").assertIsDisplayed()
+    }
+
+    @Test
+    fun after_a_tap_the_grid_goes_to_the_top_and_shows_a_new_first_item() {
+        val old = (1..60).map { PhoneItem("media:$it", "content://$it", "$it.jpg", MediaKind.IMAGE, BackupStatus.DONE) }
+        val newest = PhoneItem("media:99", "content://99", "new.jpg", MediaKind.IMAGE, BackupStatus.DONE)
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, old))))
+        compose.setContent {
+            PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onRefresh = {
+                opened += "refresh"
+                state = state.copy(refreshing = true)
+            })
+        }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        compose.runOnIdle {
+            state = state.copy(refreshing = false, months = listOf(MonthGroup(december, listOf(newest) + old)))
+        }
+        compose.onNodeWithTag("tile:media:99").assertIsDisplayed()
+        assertEquals(listOf("refresh"), opened)
+    }
+
+    private val oldItems = (1..60).map { PhoneItem("media:$it", "content://$it", "$it.jpg", MediaKind.IMAGE, BackupStatus.DONE, folder = "DCIM/Camera") }
+
+    @Test
+    fun a_folder_opened_after_scrolling_the_timeline_starts_at_its_first_item() {
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, oldItems))))
+        compose.setContent { PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}) }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
+
+        compose.runOnIdle { state = state.copy(byFolder = true, openFolder = "Camera") }
+        compose.onNodeWithTag("tile:media:1").assertIsDisplayed()
+    }
+
+    @Test
+    fun the_timeline_keeps_its_scroll_position_when_the_state_changes_within_the_view() {
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, oldItems))))
+        compose.setContent { PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}) }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+
+        compose.runOnIdle { state = state.copy(refreshing = true) }
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
+    }
+
+    @Test
+    fun after_a_tap_made_after_scrolling_down_a_new_item_in_a_new_month_is_shown_at_the_top() {
+        val newest = PhoneItem("media:99", "content://99", "new.jpg", MediaKind.IMAGE, BackupStatus.DONE)
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, oldItems))))
+        compose.setContent {
+            PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onRefresh = {
+                opened += "refresh"
+                state = state.copy(refreshing = true)
+            })
+        }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        compose.runOnIdle {
+            state = state.copy(
+                refreshing = false,
+                refreshCount = state.refreshCount + 1,
+                months = listOf(MonthGroup(YearMonth.of(2026, 11), listOf(newest)), MonthGroup(december, oldItems)),
+            )
+        }
+        compose.onNodeWithTag("tile:media:99").assertIsDisplayed()
+    }
+
+    @Test
+    fun a_later_automatic_update_does_not_scroll_after_the_user_scrolled_away() {
+        val newest = PhoneItem("media:99", "content://99", "new.jpg", MediaKind.IMAGE, BackupStatus.DONE)
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, oldItems))))
+        compose.setContent { PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onRefresh = { opened += "refresh" }) }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        compose.runOnIdle { state = state.copy(refreshCount = 1) }
+        compose.onNodeWithTag("tile:media:1").assertIsDisplayed()
+
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(months = listOf(MonthGroup(december, listOf(newest) + oldItems))) }
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
+    }
+
+    @Test
+    fun dragging_the_list_before_the_scan_ends_cancels_the_scroll_to_the_top() {
+        var state by mutableStateOf(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, oldItems))))
+        compose.setContent { PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onRefresh = { opened += "refresh" }) }
+        compose.onNodeWithTag("phoneGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("phoneRefresh").performClick()
+        compose.onNodeWithTag("phoneGrid").performTouchInput { swipeUp() }
+
+        compose.runOnIdle { state = state.copy(refreshCount = 1) }
+        compose.onNodeWithTag("tile:media:1").assertDoesNotExist()
     }
 
     @Test
@@ -68,6 +204,24 @@ class PhoneGalleryScreenTest {
         compose.onNodeWithContentDescription("Mislukt").assertIsDisplayed()
         compose.onNodeWithTag("tile:media:2").performClick()
         assertEquals(listOf("media:2"), opened)
+    }
+
+    @Test
+    fun a_copy_in_an_earlier_nas_folder_is_not_shown_as_safe() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.DONE, inOtherFolder = true))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+
+        compose.onNodeWithContentDescription("In een eerdere NAS-map").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Veilig op de NAS").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_phone_gone_copy_in_an_earlier_nas_folder_gets_the_same_grey_badge() {
+        val items = listOf(PhoneItem("media:1", "content://1", "a.jpg", MediaKind.IMAGE, BackupStatus.PHONE_GONE, inOtherFolder = true))
+        show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, items))))
+
+        compose.onNodeWithContentDescription("In een eerdere NAS-map").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Verwijderd van de telefoon").assertDoesNotExist()
     }
 
     @Test

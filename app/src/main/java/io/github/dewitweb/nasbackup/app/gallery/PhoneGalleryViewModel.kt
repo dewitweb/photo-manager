@@ -14,6 +14,8 @@ import io.github.dewitweb.nasbackup.app.delete.BatchSummary
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.MediaCategory
 import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.core.media.FolderOrder
@@ -63,12 +65,26 @@ data class PhoneItem(
     val capturedAtMillis: Long = 0,
     /** Locked against deleting from the phone. */
     val locked: Boolean = false,
+    /** Backed up, but the NAS copy is not in the NAS folder set up now. */
+    val inOtherFolder: Boolean = false,
 )
+
+/** The backup status of the phone file [key]; [inOtherFolder] as in [PhoneItem.inOtherFolder]. */
+data class PhoneBackup(val key: String, val status: BackupStatus, val inOtherFolder: Boolean)
+
+/** The backup status per phone file of [source], judged by the NAS folder in [settings]. */
+fun phoneBackups(source: String, rows: Flow<List<KeyStatus>>, settings: Flow<NasSettings>): Flow<List<PhoneBackup>> =
+    combine(rows, settings) { list, current ->
+        list.map { row ->
+            val backedUp = row.status == BackupStatus.DONE || row.status == BackupStatus.PHONE_GONE
+            PhoneBackup(row.key, row.status, backedUp && !current.isInNasRoot(source, row.remotePath))
+        }
+    }
 
 data class MonthGroup(val month: YearMonth, val items: List<PhoneItem>)
 
 /** NAS presence from the last known backup or verification status, not a live NAS check. */
-enum class NasPresence { PRESENT, ABSENT, UNKNOWN }
+enum class NasPresence { PRESENT, ABSENT, OTHER_FOLDER, UNKNOWN }
 
 /** Where a grouped delete of the Phone-tab selection waits for the user. */
 sealed interface PhoneDeleteStep {
@@ -117,16 +133,23 @@ data class PhoneGalleryState(
     val selection: Selection = Selection(),
     /** Photos and videos left out of the app by the user; they are not in [months]. */
     val hiddenCount: Int = 0,
-    /** Backup status of every phone file, shown or hidden, so the NAS tab still knows what is on the phone. */
-    val statusByKey: Map<String, BackupStatus?> = emptyMap(),
+    /** Backup status of every phone file with one, shown or hidden, so the NAS tab still knows what is on the phone. */
+    val backupByKey: Map<String, PhoneBackup> = emptyMap(),
+    /** A scan asked for by the refresh button runs; the shown items stay until it ends. */
+    val refreshing: Boolean = false,
+    /** How many scans asked for by the refresh button have ended; the screen scrolls to the top once per new value. */
+    val refreshCount: Int = 0,
 ) {
     /** The shown items newest first. */
     val items: List<PhoneItem> get() = months.flatMap { it.items }
 
-    fun nasPresenceOf(key: String): NasPresence = when (statusByKey[key]) {
-        BackupStatus.DONE, BackupStatus.PHONE_GONE -> NasPresence.PRESENT
-        BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
-        BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
+    fun nasPresenceOf(key: String): NasPresence {
+        val backup = backupByKey[key]
+        return when (backup?.status) {
+            BackupStatus.DONE, BackupStatus.PHONE_GONE -> if (backup.inOtherFolder) NasPresence.OTHER_FOLDER else NasPresence.PRESENT
+            BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE -> NasPresence.ABSENT
+            BackupStatus.PENDING, BackupStatus.FAILED, BackupStatus.EXCLUDED, null -> NasPresence.UNKNOWN
+        }
     }
 
     val lockedKeys: Set<String> get() = items.filter { it.locked }.mapTo(HashSet()) { it.key }
@@ -153,7 +176,7 @@ data class PhoneGalleryState(
  */
 class PhoneGalleryViewModel(
     private val scan: suspend () -> List<ScannedFile>,
-    statuses: Flow<List<KeyStatus>>,
+    statuses: Flow<List<PhoneBackup>>,
     private val zone: ZoneId = ZoneId.systemDefault(),
     locks: Flow<List<String>> = flowOf(emptyList()),
     private val setLocked: suspend (key: String, locked: Boolean) -> Unit = { _, _ -> },
@@ -185,11 +208,14 @@ class PhoneGalleryViewModel(
     private val includePhotos: suspend (Set<String>) -> Unit = {},
     /** Runs the filtering, sorting and grouping of the phone files; tests replace it to stay deterministic. */
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Logs a scan that failed; the message holds no file names or paths. */
+    private val warn: (message: String, cause: Exception) -> Unit = { _, _ -> },
 ) : ViewModel() {
-    private val scanned = MutableStateFlow<Scan?>(null)
+    private val scanned = MutableStateFlow(Scanned(null, 0))
     private val removed = MutableStateFlow(emptySet<String>())
-    private val files = combine(scanned, hidden, removed) { scan, h, r ->
-        if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) Scan.Files(scan.files.filter { it.key !in h && it.key !in r }) else scan
+    private val files = combine(scanned, hidden, removed) { shown, h, r ->
+        val scan = shown.scan
+        if (scan is Scan.Files && (h.isNotEmpty() || r.isNotEmpty())) shown.copy(scan = Scan.Files(scan.files.filter { it.key !in h && it.key !in r })) else shown
     }
     private val openFolder = MutableStateFlow<String?>(null)
     /** Unreadable exclusions hide nothing: every file is shown. */
@@ -197,7 +223,7 @@ class PhoneGalleryViewModel(
         if (e !is IOException) throw e
         emit(MediaExclusions())
     }
-    private val backup = combine(statuses, readableExclusions) { list, rules -> list.associate { it.key to it.status } to rules }
+    private val backup = combine(statuses, readableExclusions) { list, rules -> list.associateBy { it.key } to rules }
     private val folderView = combine(byFolder, folderSortDescending) { folders, descending -> folders to descending }
     private val selection = MutableStateFlow(Selection())
     private val scanRequests = Channel<Unit>(Channel.CONFLATED)
@@ -205,21 +231,25 @@ class PhoneGalleryViewModel(
 
     /** The results of [excludeSelected] and [undoExclude], for a snackbar. */
     val excludeNotices: Flow<ExcludeNotice> = exclusionNotices.receiveAsFlow()
+    private val tapped = MutableStateFlow(false)
+    private val refreshing = MutableStateFlow(false)
 
-    val state: StateFlow<PhoneGalleryState> = combine(files, backup, locks, folderView, openFolder) { scanned, (keyStatuses, rules), locked, (folders, descending), open ->
-        when (scanned) {
-            null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending)
-            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending)
+    val state: StateFlow<PhoneGalleryState> = combine(files, backup, locks, folderView, openFolder) { shown, (backups, rules), locked, (folders, descending), open ->
+        when (val scanned = shown.scan) {
+            null -> PhoneGalleryState(loading = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
+            is Scan.NoPermission -> PhoneGalleryState(loading = false, noPermission = true, byFolder = folders, folderSortDescending = descending, refreshCount = shown.refreshCount)
             is Scan.Files -> {
-                val (shown, excluded) = scanned.files.partition { !rules.excludes(it) }
+                val (included, excluded) = scanned.files.partition { !rules.excludes(it) }
+                val onPhone = scanned.files.mapTo(HashSet()) { it.key }
                 PhoneGalleryState(
                     loading = false,
-                    months = group(shown, keyStatuses, locked.toSet()),
+                    months = group(included, backups, locked.toSet()),
                     byFolder = folders,
                     folderSortDescending = descending,
                     openFolder = open.takeIf { folders },
                     hiddenCount = excluded.size,
-                    statusByKey = scanned.files.associate { it.key to keyStatuses[it.key] },
+                    backupByKey = backups.filterKeys { it in onPhone },
+                    refreshCount = shown.refreshCount,
                 )
             }
         }
@@ -227,35 +257,64 @@ class PhoneGalleryViewModel(
         .combine(selection) { s, picked -> s.copy(selection = picked.within(s.items.mapTo(HashSet()) { it.key })) }
         // Items that left the list (hidden, deleted, trashed) also leave the selection, so they come back unselected.
         .onEach { s -> selection.update { it.within(s.items.mapTo(HashSet()) { item -> item.key }) } }
+        .combine(refreshing) { s, busy -> s.copy(refreshing = busy) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PhoneGalleryState())
 
     init {
         // A request during a scan queues one more scan, so an older scan never replaces a newer result.
-        viewModelScope.launch { for (request in scanRequests) scanNow() }
-        refresh()
+        viewModelScope.launch {
+            for (request in scanRequests) {
+                val tap = tapped.value
+                tapped.value = false
+                refreshing.value = tap
+                try {
+                    scanNow(tap)
+                } finally {
+                    refreshing.value = false
+                }
+            }
+        }
+        rescan()
         viewModelScope.launch {
             trashed.collect { keys ->
                 removed.update { it + keys }
-                refresh()
+                rescan()
             }
         }
         viewModelScope.launch { watchChanges() }
     }
 
+    /** The refresh button: scans again. A tap during a scan queues one more, which then also shows [PhoneGalleryState.refreshing]. */
     fun refresh() {
+        tapped.value = true
+        refreshing.value = true
         scanRequests.trySend(Unit)
     }
 
-    private suspend fun scanNow() {
+    /** Called each time the gallery is started again: scans without the refresh indicator or a scroll. */
+    fun onShown() {
+        rescan()
+    }
+
+    private fun rescan() {
+        scanRequests.trySend(Unit)
+    }
+
+    /** Publishes the result and, for a scan asked for by a tap, the new count in the same value, so they reach the state together. */
+    private suspend fun scanNow(tap: Boolean) {
         val trashedBefore = removed.value
-        scanned.value = try {
+        val before = scanned.value
+        val result = try {
             Scan.Files(scan())
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            warn("Phone media access denied", e)
             Scan.NoPermission
-        } catch (_: IOException) {
+        } catch (e: IOException) {
             // MediaStore did not answer: keep showing the last scan.
-            scanned.value
+            warn("Phone media scan failed; the last scan stays shown", e)
+            before.scan
         }
+        scanned.value = Scanned(result, before.refreshCount + if (tap) 1 else 0)
         removed.update { it - trashedBefore }
     }
 
@@ -265,9 +324,9 @@ class PhoneGalleryViewModel(
         var shownBefore = false
         scanned.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { shown ->
             if (!shown) return@collectLatest
-            if (shownBefore) refresh()
+            if (shownBefore) rescan()
             shownBefore = true
-            changes.debounce(CHANGE_DEBOUNCE_MS).collect { refresh() }
+            changes.debounce(CHANGE_DEBOUNCE_MS).collect { rescan() }
         }
     }
 
@@ -322,7 +381,7 @@ class PhoneGalleryViewModel(
      */
     fun excludeSelected() {
         val keys = state.value.selectedItems.mapTo(HashSet()) { it.key }
-        val files = (scanned.value as? Scan.Files)?.files.orEmpty().filter { it.key in keys }
+        val files = (scanned.value.scan as? Scan.Files)?.files.orEmpty().filter { it.key in keys }
         if (files.isEmpty()) return
         viewModelScope.launch {
             try {
@@ -492,14 +551,15 @@ class PhoneGalleryViewModel(
         }
     }
 
-    private fun group(files: List<ScannedFile>, statuses: Map<String, BackupStatus>, locked: Set<String>): List<MonthGroup> =
+    private fun group(files: List<ScannedFile>, backups: Map<String, PhoneBackup>, locked: Set<String>): List<MonthGroup> =
         files.sortedByDescending { it.capturedAt }
             .groupBy { YearMonth.from(Instant.ofEpochMilli(it.capturedAt).atZone(zone)) }
             .map { (month, inMonth) ->
                 MonthGroup(month, inMonth.map { PhoneItem(
-                        it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, statuses[it.key],
+                        it.key, it.uri, it.name, MediaTypes.kindOf(it.name) ?: MediaKind.IMAGE, backups[it.key]?.status,
                         folder = it.relativePath.substringBeforeLast('/', ""), capturedAtMillis = it.capturedAt,
                         locked = it.key in locked,
+                        inOtherFolder = backups[it.key]?.inOtherFolder == true,
                     ) })
             }
 
@@ -507,6 +567,9 @@ class PhoneGalleryViewModel(
         data class Files(val files: List<ScannedFile>) : Scan
         data object NoPermission : Scan
     }
+
+    /** The last scan (null until the first one ends) with how many tapped scans have ended. */
+    private data class Scanned(val scan: Scan?, val refreshCount: Int)
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L

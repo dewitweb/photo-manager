@@ -49,13 +49,13 @@ class PhonePresenceTest {
         hash: (BackupFileEntity) -> String = { "sha-${it.key}" },
     ): PhonePresenceIndex {
         val keys = files.mapTo(HashSet()) { it.key }
-        dao.applyScan("media", files.toList(), covers)
-        dao.settleMoves("media", keys, covers, hash)
+        dao.applyScan("media", files.toList(), covers) { true }
+        dao.settleMoves("media", keys, covers, { true }, hash = hash)
         return PhonePresenceIndex.of(dao.bySource("media"), keys, covers, readable)
     }
 
     private suspend fun backedUp(vararg ids: Int) {
-        dao.applyScan("media", ids.map { file(it) })
+        dao.applyScan("media", ids.map { file(it) }) { true }
         ids.forEach { dao.markDone("media:$it", "sha$it", path(it), at = 9) }
     }
 

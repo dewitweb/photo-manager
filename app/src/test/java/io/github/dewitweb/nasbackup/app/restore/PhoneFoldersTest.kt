@@ -35,4 +35,16 @@ class PhoneFoldersTest {
         assertEquals("Pictures/Movies/", folder("/photo/Telefoon/Movies/2026/03/m.jpg"))
         assertEquals("DCIM/", folder("/photo/Telefoon/DCIM/2026/03/d.jpg"))
     }
+
+    @Test
+    fun `regression - a file of an earlier NAS folder keeps a well-known app folder, and any other folder name is not guessed`() {
+        assertEquals(folder("/photo/Telefoon/Screenshots/2025/01/x.png"), folder("/old/Screenshots/2025/01/x.png"))
+        assertEquals("Movies/WhatsApp/", folder("/photo/Telefoon2/WhatsApp/2025/01/w.mp4", VIDEO))
+        assertEquals("DCIM/Camera/", folder("/old/Camera/2025/01/a.jpg"))
+        // "Backup" can be the earlier NAS folder itself.
+        assertEquals("DCIM/Camera/", folder("/home/Backup/2025/01/a.jpg"))
+        assertEquals("DCIM/Camera/", folder("/old/Screenshots/x.png"))
+        // Inside the folder set now its first subfolder decides, as before.
+        assertEquals("Pictures/Trips/", folder("/photo/Telefoon/Trips/Screenshots/2025/01/x.png"))
+    }
 }

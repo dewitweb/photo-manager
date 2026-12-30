@@ -102,7 +102,13 @@ fun DifferencesScreen(
                 Column(Modifier.testTag("diffLastChecked")) {
                     if (snapshot?.cached == true) Text(stringResource(R.string.diff_saved), Modifier.testTag("diffSaved"))
                     Text(snapshot?.checkedAt?.let { stringResource(R.string.diff_last_checked, formatTime(it)) } ?: stringResource(R.string.diff_never_checked))
-                    Text(snapshot?.scannedAt?.let { stringResource(R.string.diff_last_scanned, formatTime(it)) } ?: stringResource(R.string.diff_never_scanned))
+                    val scannedAt = snapshot?.scannedAt
+                    if (scannedAt != null) {
+                        Text(stringResource(R.string.diff_last_scanned, formatTime(scannedAt)))
+                    } else if (snapshot == null || snapshot.count(DiffSide.NOT_BACKED_UP) == 0) {
+                        // Files not backed up are only listed after a phone scan, also without a completed comparison.
+                        Text(stringResource(R.string.diff_never_scanned), Modifier.testTag("diffNeverScanned"))
+                    }
                 }
             }
             snapshot?.cacheProblem?.let { problem ->
@@ -312,7 +318,8 @@ private fun Banner(state: DifferenceGroupState, intents: List<PendingNasDelete>,
                 modifier = Modifier.testTag("diffGroupPosition"),
             )
         }
-        if (state.cached) {
+        // Files not backed up are listed live, also next to a saved comparison.
+        if (state.cached && group.side != DiffSide.NOT_BACKED_UP) {
             Text(stringResource(R.string.diff_saved_reopen), color = Color.White, modifier = Modifier.testTag("diffGroupSaved"))
             state.checkedAt?.let { Text(stringResource(R.string.diff_last_checked, formatTime(it)), color = Color.White) }
             state.scannedAt?.let { Text(stringResource(R.string.diff_last_scanned, formatTime(it)), color = Color.White) }
@@ -398,6 +405,7 @@ private val DiffSide.label: Int
         DiffSide.NAS_ONLY -> R.string.diff_side_nas_only
         DiffSide.PHONE_ONLY -> R.string.diff_side_phone_only
         DiffSide.BOTH -> R.string.diff_side_both
+        DiffSide.NOT_BACKED_UP -> R.string.diff_side_not_backed_up
         DiffSide.UNKNOWN -> R.string.diff_side_unknown
     }
 

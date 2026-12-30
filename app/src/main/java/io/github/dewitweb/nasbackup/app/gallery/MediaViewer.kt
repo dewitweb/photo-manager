@@ -353,6 +353,7 @@ private fun NasPresenceLine(id: String, presence: NasPresence) {
     val (icon, text) = when (presence) {
         NasPresence.PRESENT -> Icons.Default.CloudDone to R.string.presence_on_nas
         NasPresence.ABSENT -> Icons.Default.CloudOff to R.string.presence_not_on_nas
+        NasPresence.OTHER_FOLDER -> Icons.Default.CloudOff to R.string.status_other_folder
         NasPresence.UNKNOWN -> Icons.Default.QuestionMark to R.string.presence_nas_unknown
     }
     Row(

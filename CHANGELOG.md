@@ -1,11 +1,42 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - Unreleased
 
 ### Exclusions
 - Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
 
-## [0.1.0] - Unreleased
+## [0.1.1] - 2026-12-30
+
+### Test version
+- The test (debug) build is a separate app, Photo Manager TEST, with its own icon, so it installs next to the official release.
+
+### Settings
+- If you add extra folders but leave the NAS folder empty, Settings now marks that field and says what to fill in.
+- Backup conditions and App data (database and settings backup) have their own pages in Settings; the videos switch is on the Backup page.
+
+### Backup
+- If you change the NAS or a NAS folder during a backup, that backup stops and starts again for the new target. A backup to the old folder no longer goes on.
+- After you set another NAS folder, files backed up to the earlier folder no longer count as "Safely on NAS". The Status tab shows them on a separate line, and the Phone tab marks them.
+- The next backup copies the files that are still on the phone and part of your backup to the new NAS folder by itself. The files in the earlier folder stay there. If a file cannot be copied, a notification tells you and the next backup tries again.
+- The NAS check now tells how many files it did not check, because they belong to another NAS folder or their folder is not there. It no longer says that all files are on the NAS in that case.
+- The differences between phone and NAS can be refreshed again when some files are in an earlier NAS folder. Those files are shown as not checked.
+- A file from an extra folder now replaces only its own older copy on the NAS. If another file has that place, or the copy was changed on the NAS, both files are kept, with a name like "report (1).pdf". Before, the NAS copy of another file could be lost. A changed file that was still waiting for its backup when you update can get such a name once.
+- The app no longer closes when the phone storage is full while it looks for database backups on the NAS. It says that nothing is copied to the NAS until there is room, and looks again later.
+
+### Delete
+- "Delete only if on NAS" now keeps a photo whose NAS copy is not in the NAS folder that is set now. If you delete from both, that NAS copy is kept.
+
+### Lock
+- A locked photo stays locked after you restore it, also when the app stops during the restore.
+- If a locked photo disappears from the phone and the same photo is still there or comes back, that photo gets the lock. This also applies to a restored database.
+
+### Restore
+- A screenshot or WhatsApp photo from an earlier NAS folder with a folder per app goes back to its own phone folder, not to the camera folder.
+- If a backup is running, restoring a database now shows that it waits. You can cancel the wait.
+- If the NAS settings changed after the database backups were listed, nothing is restored and the app asks you to choose again.
+- If restoring a database succeeds only in part, the app now tells what did and did not work. "Nothing was changed" appears only when that is true.
+
+## [0.1.0] - 2026-12-29
 
 ### Backup
 - Copies photos, videos and folders you choose from the phone to a Synology NAS over SFTP.
@@ -15,9 +46,12 @@
 - Stores photos and videos by year and month, optionally in a folder per source app.
 - Runs on Wi-Fi only by default. You can also require charging.
 - Checks that backed-up files are still on the NAS.
+- Shows on the Status tab why a requested backup waits, such as a low battery, missing Wi-Fi or missing charging.
+- Lists photos and videos that are only on the phone and not backed up yet in their own group in the differences overview.
 
 ### Gallery
 - Shows phone photos and videos in a timeline, with the backup status of each item.
+- Refresh button at the top of the Phone tab to show new photos and videos at once.
 - Browses NAS photos and videos by year and month, and opens them full screen.
 - Shows for each NAS item whether it is on the phone, missing from the phone, or unknown.
 - Shares photos and videos from the phone or the NAS with other apps.
@@ -25,7 +59,8 @@
 
 ### Delete
 - Every delete from the NAS gallery asks first and names the file. The question tells whether a recycle bin folder was found on the NAS.
-- Phone files go to the Android trash. You can choose to delete them only when a NAS backup is proven.
+- Phone files go to the Android trash. You can choose to delete them only when the last backup and NAS check show that a NAS backup is safe (also offline).
+- A phone delete waits if you are still away from the app when the undo time ends. When you return, waiting deletes come back one after the other, each with its own Undo.
 - After a NAS delete without a clear answer, the app no longer counts that NAS file as a backup.
 
 ### Restore

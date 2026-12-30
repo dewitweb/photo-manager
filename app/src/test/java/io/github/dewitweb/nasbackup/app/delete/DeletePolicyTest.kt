@@ -15,7 +15,7 @@ import org.junit.Test
 class DeletePolicyTest {
     private val target = PhoneTarget("media:1", "content://media/1")
     private val path = "/photo/Camera/2026/12/a.jpg"
-    private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path)
+    private val done = PhoneFacts(target, locked = false, status = BackupStatus.DONE, remotePath = path, inNasRoot = true)
     private val phoneOnly = DeletePlan(phone = listOf(target))
     private val phoneWithBackup = phoneOnly.copy(requireBackup = true)
 
@@ -183,7 +183,8 @@ class DeletePolicyTest {
     private fun batchItem(id: Int, remote: String? = "/photo/$id.jpg", locked: Boolean = false, refs: Set<Int> = setOf(id)) = BatchPhoneFacts(
         PhoneFacts(
             PhoneTarget("media:$id", "content://media/$id"), locked,
-            status = if (remote == null) BackupStatus.PENDING else BackupStatus.DONE, remotePath = remote, nasSharedWithOthers = refs.size > 1,
+            status = if (remote == null) BackupStatus.PENDING else BackupStatus.DONE, remotePath = remote,
+            inNasRoot = remote != null, nasSharedWithOthers = refs.size > 1,
         ),
         refs.mapTo(HashSet()) { "media:$it" },
     )
@@ -268,14 +269,22 @@ class DeletePolicyTest {
     fun `backing up again is not offered nor accepted when the user excluded every phone copy`() {
         val excluded = PhoneCopy(target, locked = false, excluded = true)
         val facts = NasFacts(path, false, listOf(excluded))
-        val ask = DeleteDecision.AskPhoneCopies(canDeleteFromPhone = true, canBackUpAgain = false)
+        val ask = DeleteDecision.AskPhoneCopies(canDeleteFromPhone = true, canBackUpAgain = false, whileExcluded = true)
         assertEquals(ask, DeletePolicy.nas(facts))
         assertEquals(ask, DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_BACK_UP_AGAIN))
-        assertTrue(DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_EXCLUDED) is DeleteDecision.Delete)
+        assertEquals(ask, DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_EXCLUDED))
+        val kept = (DeletePolicy.nas(facts, PhoneCopyChoice.KEEP_WHILE_EXCLUDED) as DeleteDecision.Delete).plan
+        assertEquals(AfterNasDelete.BACK_UP_AGAIN to setOf(target.key), kept.afterNas to kept.keptOnPhone)
+
+        // Unreadable rules prove nothing: only "not any more" is certain.
+        val unknown = facts.copy(phoneCopies = listOf(excluded.copy(excluded = null)))
+        assertEquals(ask.copy(whileExcluded = false), DeletePolicy.nas(unknown))
+        assertEquals(ask.copy(whileExcluded = false), DeletePolicy.nas(unknown, PhoneCopyChoice.KEEP_WHILE_EXCLUDED))
+        assertTrue(DeletePolicy.nas(unknown, PhoneCopyChoice.KEEP_EXCLUDED) is DeleteDecision.Delete)
 
         // A copy that is not excluded brings the content back.
         val mixed = facts.copy(phoneCopies = listOf(excluded, excluded.copy(excluded = false)))
-        assertEquals(ask.copy(canBackUpAgain = true), DeletePolicy.nas(mixed))
+        assertEquals(ask.copy(canBackUpAgain = true, whileExcluded = false), DeletePolicy.nas(mixed))
         assertTrue(DeletePolicy.nas(mixed, PhoneCopyChoice.KEEP_BACK_UP_AGAIN) is DeleteDecision.Delete)
     }
 }

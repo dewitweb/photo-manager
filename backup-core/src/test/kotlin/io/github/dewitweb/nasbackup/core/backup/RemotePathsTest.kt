@@ -67,4 +67,16 @@ class RemotePathsTest {
     fun `resolveConflict gives up eventually`() {
         assertThrows<IllegalStateException> { RemotePaths.resolveConflict("/d/a.jpg") { true } }
     }
+
+    @Test
+    fun `a conflict variant is the path itself or a name resolveConflict can give`() {
+        val path = "/d/report.pdf"
+        listOf(path, "/d/report (1).pdf", "/d/report (12).pdf").forEach { assertTrue(RemotePaths.isConflictVariant(path, it), it) }
+        listOf(
+            "/d/report (0).pdf", "/d/report (01).pdf", "/d/report (x).pdf", "/d/report ().pdf", "/d/report.pdf (1)", "/d/other (1).pdf",
+            "/e/report (1).pdf", "/d/report (1).txt", "/d/report (1) (1).pdf", "/d/(1).pdf",
+        ).forEach { assertTrue(!RemotePaths.isConflictVariant(path, it), it) }
+        assertTrue(RemotePaths.isConflictVariant("/d/README", "/d/README (3)"))
+        assertTrue(RemotePaths.isConflictVariant("/d/report (1).pdf", "/d/report (1) (1).pdf"))
+    }
 }

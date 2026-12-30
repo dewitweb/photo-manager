@@ -29,7 +29,8 @@ data class UnmatchedExclusion(
 /** Database access for importing a database backup; see the `dbbackup` package. Live rows always win. */
 @Dao
 interface ImportDao {
-    @Query("SELECT sha256 FROM backup_files WHERE sha256 IS NOT NULL")
+    /** Not the hash a waiting row keeps of its older NAS copy ([hasOlderCopy]). */
+    @Query("SELECT sha256 FROM backup_files WHERE sha256 IS NOT NULL AND NOT (status IN ('PENDING', 'FAILED') AND remote_path IS NOT NULL)")
     suspend fun knownSha256(): List<String>
 
     @Query("SELECT * FROM backup_files")

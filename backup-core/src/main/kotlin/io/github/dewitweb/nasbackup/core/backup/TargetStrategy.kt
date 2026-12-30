@@ -7,22 +7,35 @@ import java.time.ZoneId
 
 /** What to do when the target path already holds different content. */
 enum class ConflictPolicy {
-    /** Different content means a different file (photos): keep both, add ` (1)` to the new one. */
+    /** Different content means a different file: keep both, add ` (1)` to the new one. */
     KEEP_BOTH,
 
-    /** Different content means a newer version (chosen folders): safely replace the NAS copy. */
+    /** Safely replace the older version of the same local file ([OwnCopy]); any other content is kept, as with [KEEP_BOTH]. */
     REPLACE,
 }
 
 /**
+ * The recorded NAS copy of the older version of a local file: the file at [path] with content [sha256]. [isOnlyUser] tells,
+ * right before it is replaced, whether no other local file has its copy there: an earlier upload of the same run may have
+ * changed that.
+ */
+class OwnCopy(val path: String, val sha256: String, val isOnlyUser: () -> Boolean)
+
+/**
  * Where and how a local file is stored on the NAS.
  * [dedupeByContent] allows skipping the upload when identical content is known elsewhere on the NAS.
+ * [ownCopy] is what [ConflictPolicy.REPLACE] may replace; [path] is used when it may not.
  */
 data class TargetPlan(
     val path: String,
     val conflictPolicy: ConflictPolicy,
     val dedupeByContent: Boolean,
-)
+    val ownCopy: OwnCopy? = null,
+) {
+    init {
+        require(conflictPolicy != ConflictPolicy.REPLACE || ownCopy != null) { "Only a known own copy can be replaced" }
+    }
+}
 
 fun interface TargetStrategy {
     fun plan(file: LocalFile): TargetPlan
@@ -60,8 +73,9 @@ class DateTargetStrategy(baseDir: String, private val zone: ZoneId = ZoneId.syst
 }
 
 /**
- * Chosen folders: `<baseDir>/<folderName>/<relative path on the phone>`, newer versions replace older ones.
- * Names are made safe injectively, so two different local files never share (and replace) one NAS path.
+ * Chosen folders: `<baseDir>/<folderName>/<relative path on the phone>`. A path alone never proves that the NAS file there
+ * is an older version of the same file, so replacing is up to a caller that knows the [OwnCopy].
+ * Names are made safe injectively, so two different local files never share one NAS path.
  */
 class MirrorTargetStrategy(baseDir: String, folderName: String) : TargetStrategy {
     private val root = RemotePaths.join(RemotePaths.normalizeBaseDir(baseDir), RemotePaths.sanitizeSegmentUnique(folderName))
@@ -71,6 +85,6 @@ class MirrorTargetStrategy(baseDir: String, folderName: String) : TargetStrategy
         require(segments.isNotEmpty()) { "relativePath must not be empty" }
         require(segments.none { it == "." || it == ".." }) { "relativePath must not contain '.' or '..'" }
         val path = RemotePaths.join(root, *segments.map(RemotePaths::sanitizeSegmentUnique).toTypedArray())
-        return TargetPlan(path, ConflictPolicy.REPLACE, dedupeByContent = false)
+        return TargetPlan(path, ConflictPolicy.KEEP_BOTH, dedupeByContent = false)
     }
 }

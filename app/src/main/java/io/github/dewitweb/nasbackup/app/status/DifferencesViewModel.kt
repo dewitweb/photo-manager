@@ -93,7 +93,7 @@ data class DifferenceGroupState(
     val working: String? = null,
 ) {
     fun currentProof(item: DifferenceItem): Boolean {
-        if (cached) return false
+        if (cached || group.side == DiffSide.NOT_BACKED_UP) return false
         if (!followSnapshot) return true
         val snapshot = currentSnapshot ?: return false
         if (snapshot.cached || snapshot.scope == null || snapshot.scope != scope ||
@@ -118,7 +118,7 @@ data class DifferenceGroupState(
     fun source(item: DifferenceItem): ViewSource = when {
         item.row.remotePath == null -> ViewSource.PHONE
         group.side == DiffSide.NAS_ONLY -> ViewSource.NAS
-        group.side == DiffSide.PHONE_ONLY -> ViewSource.PHONE
+        group.side == DiffSide.PHONE_ONLY || group.side == DiffSide.NOT_BACKED_UP -> ViewSource.PHONE
         else -> sources[item.id]
             ?: if (item.entry.deletedInApp || item.row.status == BackupStatus.PHONE_GONE) ViewSource.NAS else ViewSource.PHONE
     }
@@ -143,7 +143,7 @@ data class DifferenceGroupState(
     }
 
     /**
-     * The actions offered for [item]. Unknown items are never deleted; an item already queued is not queued again; a file
+     * The actions offered for [item]. Unknown items and items not backed up are never deleted; an item already queued is not queued again; a file
      * on the phone only goes through the usual phone delete, which decides about the NAS copy itself. A file the user
      * excluded cannot be backed up again: that would drop its record while no upload follows.
      */
@@ -156,7 +156,7 @@ data class DifferenceGroupState(
             DiffSide.NAS_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.RESTORE, DiffAction.QUEUE_NAS_DELETE.takeUnless { queued })
             DiffSide.PHONE_ONLY -> listOfNotNull(DiffAction.KEEP, DiffAction.BACK_UP.takeUnless { item.entry.excluded }, phone)
             DiffSide.BOTH -> listOfNotNull(DiffAction.KEEP, phone)
-            DiffSide.UNKNOWN -> listOf(DiffAction.KEEP)
+            DiffSide.NOT_BACKED_UP, DiffSide.UNKNOWN -> listOf(DiffAction.KEEP)
         }
     }
 

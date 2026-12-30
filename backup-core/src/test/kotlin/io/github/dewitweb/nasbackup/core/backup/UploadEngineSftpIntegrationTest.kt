@@ -72,7 +72,9 @@ class UploadEngineSftpIntegrationTest {
         root.resolve("backup/Docs").createDirectories().resolve("notes.txt").writeBytes("old".toByteArray())
         val file = TestFile("notes.txt", "new content".toByteArray())
 
-        val result = connect().use { engine.upload(it, file, docs.plan(file)) } as UploadResult.Uploaded
+        val own = OwnCopy("/backup/Docs/notes.txt", Sha256.of("old".toByteArray())) { true }
+        val plan = docs.plan(file).copy(conflictPolicy = ConflictPolicy.REPLACE, ownCopy = own)
+        val result = connect().use { engine.upload(it, file, plan) } as UploadResult.Uploaded
 
         assertTrue(result.replacedPrevious)
         assertEquals("new content", String(root.resolve("backup/Docs/notes.txt").readBytes()))

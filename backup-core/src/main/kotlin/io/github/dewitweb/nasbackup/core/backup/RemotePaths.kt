@@ -9,6 +9,7 @@ object RemotePaths {
     private const val MAX_NAME_BYTES = 255
     private const val FALLBACK_NAME = "unnamed"
     private const val UNIQUE_HASH_CHARS = 8
+    private val CONFLICT_COUNTER = Regex("[1-9][0-9]{0,3}")
     private val ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
 
     /**
@@ -61,6 +62,15 @@ object RemotePaths {
             if (!isTaken(candidate)) return candidate
         }
         throw IllegalStateException("No free name found for $path after $MAX_CONFLICT_SUFFIX attempts")
+    }
+
+    /** Whether [candidate] is [path] or a name [resolveConflict] can give instead of it. */
+    fun isConflictVariant(path: String, candidate: String): Boolean {
+        if (candidate == path) return true
+        val slash = path.lastIndexOf('/')
+        val (stem, ext) = splitExtension(path.substring(slash + 1))
+        val counter = candidate.removeSurrounding(path.substring(0, slash + 1) + "$stem (", ")$ext")
+        return counter != candidate && CONFLICT_COUNTER.matches(counter)
     }
 
     private fun truncateUtf8(name: String): String {

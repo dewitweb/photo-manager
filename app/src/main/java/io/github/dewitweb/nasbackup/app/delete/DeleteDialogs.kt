@@ -72,6 +72,7 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
     is DeleteOutcome.Failed -> when {
         // Refused before anything was changed, because an app update is being installed.
         outcome.cause is UpdatePendingException -> R.string.update_pending_blocked
+        outcome.cause is ChangedWhileWaiting -> R.string.delete_changed_waiting
         outcome.cause is BackupUnproven -> when (outcome.cause.note) {
             BatchNote.NAS_DELETING -> R.string.delete_nas_deleting
             BatchNote.NAS_DELETE_OPEN -> R.string.delete_nas_delete_open
@@ -178,6 +179,7 @@ fun PhoneCopiesDialog(
     onChoose: (PhoneCopyChoice) -> Unit,
     onDismiss: () -> Unit,
     canBackUpAgain: Boolean = true,
+    whileExcluded: Boolean = false,
 ) {
     ChoiceDialog(
         title = stringResource(R.string.delete_phone_copies_title),
@@ -186,7 +188,13 @@ fun PhoneCopiesDialog(
             DialogChoice(stringResource(R.string.delete_phone_copies_delete), "choiceDeleteFromPhone", enabled = canDeleteFromPhone) {
                 onChoose(PhoneCopyChoice.DELETE_FROM_PHONE)
             },
-            DialogChoice(stringResource(R.string.delete_phone_copies_exclude), "choiceExclude") { onChoose(PhoneCopyChoice.KEEP_EXCLUDED) },
+            if (whileExcluded) {
+                DialogChoice(stringResource(R.string.delete_phone_copies_while_excluded), "choiceWhileExcluded") {
+                    onChoose(PhoneCopyChoice.KEEP_WHILE_EXCLUDED)
+                }
+            } else {
+                DialogChoice(stringResource(R.string.delete_phone_copies_exclude), "choiceExclude") { onChoose(PhoneCopyChoice.KEEP_EXCLUDED) }
+            },
             DialogChoice(stringResource(R.string.delete_phone_copies_back_up), "choiceBackUpAgain") { onChoose(PhoneCopyChoice.KEEP_BACK_UP_AGAIN) }
                 .takeIf { canBackUpAgain },
         ),
@@ -322,6 +330,7 @@ fun batchNothingText(resources: Resources, summary: BatchSummary): String =
  */
 fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): String {
     val report = notice.report
+    if (report.causes.any { it is ChangedWhileWaiting }) return resources.getString(R.string.delete_batch_changed_waiting)
     fun q(id: Int, n: Int) = n.takeIf { it > 0 }?.let { resources.getQuantityString(id, it, it) }
     val notDeleted = report.phone.count {
         it.fate == PhoneFate.DECLINED || it.fate == PhoneFate.NOT_RUN || (it.fate == PhoneFate.SKIPPED && it.key !in notice.plan.skipped)

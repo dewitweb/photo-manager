@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import android.content.Context
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,15 +36,18 @@ import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.BatchReport
 import io.github.dewitweb.nasbackup.app.delete.BatchSkip
 import io.github.dewitweb.nasbackup.app.delete.BatchSummary
+import io.github.dewitweb.nasbackup.app.delete.ChangedWhileWaiting
 import io.github.dewitweb.nasbackup.app.delete.ConfirmNasDialog
 import io.github.dewitweb.nasbackup.app.delete.DeleteDecision
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteResult
+import io.github.dewitweb.nasbackup.app.delete.DeletionController
 import io.github.dewitweb.nasbackup.app.delete.NasFileReport
 import io.github.dewitweb.nasbackup.app.delete.OriginalDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneFate
 import io.github.dewitweb.nasbackup.app.delete.PhoneItemReport
+import io.github.dewitweb.nasbackup.app.delete.PhoneItemState
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.NasCopyUnrecorded
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteBusy
@@ -56,6 +60,8 @@ import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
 import io.github.dewitweb.nasbackup.app.delete.TrashedWithoutBackup
 import io.github.dewitweb.nasbackup.app.delete.batchFinishedText
 import io.github.dewitweb.nasbackup.app.delete.finishedMessage
+import io.github.dewitweb.nasbackup.app.delete.showBatchNotices
+import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
 import io.github.dewitweb.nasbackup.app.delete.scheduledMessage
 import io.github.dewitweb.nasbackup.app.delete.NasKeepReason
 import io.github.dewitweb.nasbackup.app.delete.PhoneChoice
@@ -65,7 +71,13 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneCopyChoice
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -248,7 +260,7 @@ class DeleteDialogsTest {
         tapReachable("Op telefoon houden, niet meer back-uppen", scroll = true)
         tapReachable("Op telefoon houden, volgende keer weer back-uppen", scroll = true)
         tapReachable("Annuleren")
-        assertEquals(PhoneCopyChoice.entries.toSet() to 1, chosen.toSet() to dismissed)
+        assertEquals(PhoneCopyChoice.entries.toSet() - PhoneCopyChoice.KEEP_WHILE_EXCLUDED to 1, chosen.toSet() to dismissed)
     }
 
     @Test
@@ -299,7 +311,7 @@ class DeleteDialogsTest {
         fun text(vararg items: PhoneItemReport) =
             batchFinishedText(ApplicationProvider.getApplicationContext<Context>().resources, BatchNotice.Finished(BatchPlan(plans), BatchReport(items.toList(), emptyList())))
         val changed = PhoneItemReport("media:1", PhoneFate.SKIPPED, BatchNote.CHANGED)
-        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up."
+        val unproven = "is na de back-up gewijzigd of staat niet meer veilig op de NAS; wacht op de back-up. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status."
 
         // Trying again at once does not help before the next backup.
         assertEquals("1 is niet verwijderd en staat nog op de telefoon. 1 $unproven", text(changed))
@@ -352,10 +364,62 @@ class DeleteDialogsTest {
     @Test
     fun phone_copies_dialog_does_not_offer_a_new_backup_of_an_excluded_photo() {
         compose.setContent {
-            PhoneCopiesDialog("/photo/a.jpg", canDeleteFromPhone = true, RecycleBin.UNKNOWN, onChoose = {}, onDismiss = {}, canBackUpAgain = false)
+            PhoneCopiesDialog("/photo/a.jpg", canDeleteFromPhone = true, RecycleBin.UNKNOWN, onChoose = { chosen += it }, onDismiss = {}, canBackUpAgain = false, whileExcluded = true)
         }
         compose.onNodeWithTag("choiceBackUpAgain").assertDoesNotExist()
-        compose.onNodeWithTag("choiceExclude").assertExists()
+        compose.onNodeWithTag("choiceExclude").assertDoesNotExist()
         compose.onNodeWithTag("choiceDeleteFromPhone").assertExists()
+        compose.onNodeWithText("Op telefoon houden, geen back-up zolang de foto is uitgesloten").performScrollTo().performClick()
+        assertEquals(listOf<Any>(PhoneCopyChoice.KEEP_WHILE_EXCLUDED), chosen)
+    }
+
+    @Test
+    fun a_waiting_single_and_grouped_delete_each_show_their_own_undo_after_the_return() = runTest {
+        val visible = MutableStateFlow(false)
+        val state = PhoneItemState(trashed = false, size = 1, modifiedAt = 1)
+        val ran = mutableListOf<Any>()
+        val controller = DeletionController(
+            backgroundScope,
+            { ran += it; DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false) },
+            visible = visible,
+            phoneState = { uris -> uris.associateWith { state } },
+            undoMillis = 5_000,
+            executeBatch = { ran += it; BatchReport(emptyList(), emptyList()) },
+        )
+        val snackbar = SnackbarHostState()
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        backgroundScope.launch { showDeletionNotices(controller.notices, snackbar, resources) { controller.undo(it) } }
+        backgroundScope.launch { showBatchNotices(controller.batchNotices, snackbar, resources) { controller.undo(it) } }
+        val single = DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")))
+        val group = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:2", "u2")))))
+        controller.schedule(single)
+        controller.scheduleBatch(group)
+        advanceTimeBy(60_000)
+        snackbar.currentSnackbarData?.dismiss()
+        runCurrent()
+        assertNull(snackbar.currentSnackbarData)
+
+        visible.value = true
+        advanceTimeBy(4_000)
+        val first = snackbar.currentSnackbarData!!
+        assertEquals(resources.getString(R.string.delete_scheduled_phone), first.visuals.message)
+        first.performAction()
+        runCurrent()
+        assertEquals(setOf("media:2"), controller.hidden.value)
+        val second = snackbar.currentSnackbarData!!
+        assertEquals("Ongedaan maken", second.visuals.actionLabel)
+        second.performAction()
+        runCurrent()
+        assertEquals(emptySet<String>(), controller.hidden.value)
+        advanceTimeBy(60_000)
+        assertTrue(ran.isEmpty())
+    }
+
+    @Test
+    fun a_grouped_delete_of_which_an_item_changed_while_waiting_says_that_nothing_was_deleted() {
+        val plan = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")), nasPath = "/a.jpg")))
+        val report = BatchReport.none(plan, PhoneFate.NOT_RUN, BatchNote.CHANGED, ChangedWhileWaiting())
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        assertEquals(resources.getString(R.string.delete_batch_changed_waiting), batchFinishedText(resources, BatchNotice.Finished(plan, report)))
     }
 }

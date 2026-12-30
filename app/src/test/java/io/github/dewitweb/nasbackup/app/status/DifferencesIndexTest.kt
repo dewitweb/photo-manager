@@ -7,6 +7,8 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.IntentOrigin
 import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
@@ -198,6 +200,122 @@ class DifferencesIndexTest {
         assertEquals(false, DifferencesIndex.completePhoneScan(listOf(changed), notAdjusted))
     }
 
+    private fun fresh(key: String, status: BackupStatus = BackupStatus.PENDING, lastError: String? = null) =
+        row(key, status, lastError).copy(sha256 = null, remotePath = null, size = 50)
+
+    private fun seen(vararg rows: BackupFileEntity) = rows.associate { it.key to RowFingerprint.of(it) }
+
+    private fun side(row: BackupFileEntity, seen: Map<String, RowFingerprint>, vararg others: BackupFileEntity) =
+        DifferencesIndex.build(listOf(row, *others), emptyList(), null, null, SCOPE, emptyList(), seen = seen).of(row.key).side
+
+    @Test
+    fun `a file the last scan saw and without a known backup is not backed up, also without other proof`() {
+        val pending = fresh("n")
+        val failed = fresh("f", BackupStatus.FAILED, "disk full")
+        val snap = DifferencesIndex.build(listOf(pending, failed), emptyList(), null, null, null, emptyList(), seen = seen(pending, failed))
+        assertEquals(DiffSide.NOT_BACKED_UP, snap.of("n").side)
+        assertNull(snap.of("n").reason)
+        assertEquals(DiffSide.NOT_BACKED_UP, snap.of("f").side)
+        assertEquals(DiffReason.BACKUP_FAILED, snap.of("f").reason)
+        assertEquals(2, snap.count(DiffSide.NOT_BACKED_UP))
+        assertNull(snap.scannedAt)
+    }
+
+    @Test
+    fun `a file not surely on the phone or not surely without backup stays unknown`() {
+        val pending = fresh("n")
+        assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(pending)))
+        // Its row stayed for a new backup, but the scan did not see the file.
+        val again = pending.copy(sha256 = "s")
+        assertEquals(DiffSide.UNKNOWN, side(again, seen(fresh("other"))))
+        assertEquals(DiffSide.UNKNOWN, side(pending.copy(modifiedAt = 2), seen(pending)))
+        val withPath = pending.copy(remotePath = "/p/n.jpg")
+        assertEquals(DiffSide.UNKNOWN, side(withPath, seen(withPath)))
+        val excluded = fresh("n", BackupStatus.EXCLUDED)
+        assertEquals(DiffSide.UNKNOWN, side(excluded, seen(excluded)))
+        val folder = pending.copy(source = "folder")
+        assertEquals(DiffSide.UNKNOWN, side(folder, seen(folder)))
+        val marked = fresh("n", BackupStatus.FAILED, DELETED_IN_APP)
+        assertEquals(DiffSide.UNKNOWN, side(marked, seen(marked)))
+    }
+
+    @Test
+    fun `a file that can be a moved or restored backed-up file stays unknown`() {
+        val pending = fresh("n")
+        val unsettled = row(IMPORTED_PREFIX + "media:9", BackupStatus.PHONE_GONE, IMPORT_UNSETTLED).copy(size = pending.size)
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), unsettled))
+        assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(pending), unsettled.copy(size = 51)))
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), unsettled.copy(remotePath = null, status = BackupStatus.BOTH_GONE)))
+        // Its backed-up file is gone from the phone; under a new id it can be back.
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), row("gone", BackupStatus.PHONE_GONE).copy(size = pending.size)))
+        listOf(BackupStatus.DONE, BackupStatus.NAS_GONE).forEach { status ->
+            val old = row("old", status).copy(size = pending.size)
+            assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), old))
+            assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(pending, old), old))
+        }
+    }
+
+    @Test
+    fun `a file with the size of a known NAS file without a row stays unknown`() {
+        val pending = fresh("n")
+        fun side(index: Long, physical: Long) = DifferencesIndex.build(
+            listOf(pending), listOf(ContentIndexEntity("s", "/p/x.jpg", index)), null, null, SCOPE, emptyList(),
+            seen = seen(pending), physicalSizes = setOf(physical),
+        ).of("n").side
+        assertEquals(DiffSide.UNKNOWN, side(index = pending.size, physical = 1))
+        assertEquals(DiffSide.UNKNOWN, side(index = 1, physical = pending.size))
+        assertEquals(DiffSide.NOT_BACKED_UP, side(index = 1, physical = 1))
+
+        val saved = requireNotNull(DifferencesIndex.comparison(rows, emptyList(), phone(rows), nas(rows), SCOPE))
+        val shown = DifferencesIndex.saved(
+            rows + pending, emptyList(), SCOPE, emptyList(), saved, seen = seen(pending), physicalSizes = setOf(pending.size),
+        )
+        assertEquals(DiffSide.UNKNOWN, shown.of("n").side)
+    }
+
+    @Test
+    fun `a failed upload or a retry after the scan keeps the side, any other change does not`() {
+        val pending = fresh("n")
+        val failed = fresh("n", BackupStatus.FAILED, "disk full")
+        assertEquals(DiffSide.NOT_BACKED_UP, side(failed, seen(pending)))
+        assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(failed)))
+        assertEquals(DiffSide.UNKNOWN, side(failed.copy(modifiedAt = 2), seen(pending)))
+        assertEquals(DiffSide.UNKNOWN, side(pending.copy(status = BackupStatus.EXCLUDED), seen(pending)))
+        assertEquals(DiffSide.UNKNOWN, side(pending.copy(status = BackupStatus.DONE), seen(pending)))
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending.copy(status = BackupStatus.EXCLUDED))))
+    }
+
+    @Test
+    fun `next to a saved comparison the live side wins and is gone without a scan`() {
+        val pending = fresh("n")
+        val all = rows + pending
+        val saved = requireNotNull(DifferencesIndex.comparison(all, emptyList(), phone(all), nas(all), SCOPE))
+        // The comparison itself never has the live side.
+        assertEquals(DiffSide.UNKNOWN, saved.rows.getValue("n").side)
+        assertTrue(saved.rows.values.none { it.side == DiffSide.NOT_BACKED_UP })
+
+        fun shown(seen: Map<String, RowFingerprint>) = DifferencesIndex.saved(all, emptyList(), SCOPE, emptyList(), saved, seen = seen)
+        val live = shown(seen(*all.toTypedArray()))
+        assertTrue(live.cached)
+        assertEquals(DiffSide.NOT_BACKED_UP, live.of("n").side)
+        assertEquals(DiffSide.BOTH, live.of("a").side)
+        assertEquals(DiffSide.UNKNOWN, shown(emptyMap()).of("n").side)
+        assertEquals(DiffReason.NOT_BACKED_UP, shown(emptyMap()).of("n").reason)
+    }
+
+    @Test
+    fun `not backed up is never proof for an action`() {
+        val pending = fresh("n")
+        val all = rows + pending
+        val fingerprints = all.associate { it.key to RowFingerprint.of(it) }
+        listOf(pending, pending.copy(remotePath = "/p/a.jpg")).forEach { row ->
+            assertEquals(
+                false,
+                DifferencesIndex.currentProof(SCOPE, 7, 5, DiffSide.NOT_BACKED_UP, row, phone(all), nas(all), fingerprints, all, phone(all)),
+            )
+        }
+    }
+
     private companion object {
         const val SCOPE = "nas"
     }
@@ -214,5 +332,37 @@ class DifferencesIndexTest {
         assertEquals(DiffReason.BOTH_MISSING, marked.of("e").shownReason)
         assertEquals(DiffReason.NAS_MISSING, snap.of("b").shownReason)
         assertEquals(SavedComparison.of(snap), SavedComparison.of(marked))
+    }
+
+    @Test
+    fun `an excluded file is not listed as still to be backed up`() {
+        val pending = fresh("n")
+        val snap = DifferencesIndex.build(listOf(pending), emptyList(), null, null, SCOPE, emptyList(), emptyList(), seen(pending))
+        assertEquals(1, snap.count(DiffSide.NOT_BACKED_UP))
+        val marked = snap.marked(MediaExclusions(photos = setOf(ExcludedPhoto.of(pending))))
+        assertEquals(0, marked.count(DiffSide.NOT_BACKED_UP))
+        assertEquals(Triple(DiffSide.UNKNOWN, true, null), marked.of("n").let { Triple(it.side, it.excluded, it.shownReason) })
+    }
+
+    @Test
+    fun `regression - a row with its copy in an earlier NAS folder stays unknown and does not make the check incomplete`() {
+        val checked = nas(rows)
+        val outside = checked.copy(facts = checked.facts - "a", outside = mapOf("a" to "/p/a.jpg"))
+        assertTrue(DifferencesIndex.completeNasCheck(rows, outside))
+        val saved = requireNotNull(DifferencesIndex.comparison(rows, emptyList(), phone(rows), outside, SCOPE))
+        assertEquals(DiffSide.UNKNOWN to DiffReason.NOT_VERIFIED, saved.rows.getValue("a").let { it.side to it.reason })
+        assertEquals(DiffSide.NAS_ONLY, saved.rows.getValue("c").side)
+
+        // Copied to the folder set now meanwhile: that copy was not checked.
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows.map { if (it.key == "a") it.copy(remotePath = "/q/a.jpg") else it }, outside))
+        assertEquals(false, DifferencesIndex.completeNasCheck(rows, outside.copy(facts = outside.facts - "c")))
+    }
+
+    @Test
+    fun `a changed file from a chosen folder does not hide a photo of its size that is not backed up`() {
+        val pending = fresh("n")
+        val doc = fresh("d").copy(source = "folder", sha256 = "old", remotePath = "/f/a.pdf")
+        assertEquals(DiffSide.NOT_BACKED_UP, side(pending, seen(pending), doc))
+        assertEquals(DiffSide.UNKNOWN, side(pending, seen(pending), doc.copy(status = BackupStatus.DONE)))
     }
 }

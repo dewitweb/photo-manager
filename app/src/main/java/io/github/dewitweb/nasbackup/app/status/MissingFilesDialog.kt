@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,10 +18,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
 /** Files removed by another app, grouped by what the user can do about them. */
@@ -29,19 +35,23 @@ data class MissingGroups(
     val restorable: List<BackupFileEntity>,
     /** Files from a backed-up folder gone from the phone: their NAS copy is kept, the app does not restore folders. */
     val phoneOnly: List<BackupFileEntity>,
+    /** Gone from the phone, copy in an earlier NAS folder: not checked now, so not listed as on the NAS. */
+    val phoneOutside: List<BackupFileEntity>,
     /** Gone from the NAS, still on the phone: can be backed up again. */
     val nas: List<BackupFileEntity>,
     /** Gone from both: only to inform. */
     val both: List<BackupFileEntity>,
 ) {
-    val isEmpty: Boolean get() = restorable.isEmpty() && phoneOnly.isEmpty() && nas.isEmpty() && both.isEmpty()
+    val isEmpty: Boolean get() = restorable.isEmpty() && phoneOnly.isEmpty() && phoneOutside.isEmpty() && nas.isEmpty() && both.isEmpty()
 
     companion object {
-        fun of(rows: List<BackupFileEntity>): MissingGroups {
+        fun of(rows: List<BackupFileEntity>, settings: NasSettings): MissingGroups {
             val phone = rows.filter { it.status == BackupStatus.PHONE_GONE }
+            val (outside, inRoot) = phone.partition { !it.isInNasRoot(settings) }
             return MissingGroups(
-                restorable = phone.filter { it.source == MediaStoreScanner.SOURCE && it.remotePath != null },
-                phoneOnly = phone.filterNot { it.source == MediaStoreScanner.SOURCE && it.remotePath != null },
+                restorable = inRoot.filter { it.isRestorable() },
+                phoneOnly = inRoot.filterNot { it.isRestorable() },
+                phoneOutside = outside,
                 nas = rows.filter { it.status == BackupStatus.NAS_GONE },
                 both = rows.filter { it.status == BackupStatus.BOTH_GONE },
             )
@@ -52,7 +62,8 @@ data class MissingGroups(
 /**
  * One warning for all files removed by another app. OK only confirms that the user saw the files shown: they stay listed
  * in the status screen. Restoring or backing up again happens only through the buttons. View opens the copies left of
- * one group ([onView]); that changes nothing and does not confirm the warning.
+ * one group ([onView]); that changes nothing and does not confirm the warning. [backUpBlocked]: backing up again was asked but
+ * nothing was queued, as the exclusions cannot be read.
  */
 @Composable
 fun MissingFilesDialog(
@@ -62,6 +73,7 @@ fun MissingFilesDialog(
     onView: (MissingPhotoGroupKind) -> Unit,
     onOk: () -> Unit,
     onDismiss: () -> Unit,
+    backUpBlocked: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -81,6 +93,14 @@ fun MissingFilesDialog(
                 Group(R.string.missing_phone_folder, groups.phoneOnly, "missingPhoneFolder") {
                     Text(stringResource(R.string.missing_no_preview_folder), modifier = Modifier.testTag("missingNoPreviewFolder"))
                 }
+                Group(R.string.missing_phone_outside, groups.phoneOutside, "missingPhoneOutside") {
+                    val restorable = groups.phoneOutside.filter { it.isRestorable() }
+                    if (restorable.isNotEmpty()) {
+                        OutlinedButton(onClick = { onRestore(restorable) }, modifier = Modifier.testTag("missingPhoneOutsideRestore")) {
+                            Text(stringResource(R.string.missing_restore))
+                        }
+                    }
+                }
                 Group(R.string.missing_nas, groups.nas, "missingNas") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onBackUpAgain(groups.nas) }, modifier = Modifier.testTag("missingBackUpAgain")) {
@@ -89,6 +109,12 @@ fun MissingFilesDialog(
                         OutlinedButton(onClick = { onView(MissingPhotoGroupKind.NAS_GONE) }, modifier = Modifier.testTag("missingViewPhone")) {
                             Text(stringResource(R.string.missing_view_phone))
                         }
+                    }
+                    if (backUpBlocked) {
+                        Text(
+                            stringResource(R.string.missing_exclusions_unreadable), color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("missingBackUpBlocked").semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     }
                 }
                 Group(R.string.missing_both, groups.both, "missingBoth") {
@@ -112,3 +138,5 @@ private fun Group(title: Int, files: List<BackupFileEntity>, tag: String, action
 }
 
 private const val MAX_NAMES = 3
+
+private fun BackupFileEntity.isRestorable(): Boolean = source == MediaStoreScanner.SOURCE && remotePath != null

@@ -82,6 +82,7 @@ import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.RiskConsentGate
 import io.github.dewitweb.nasbackup.app.settings.ExclusionsScreen
 import io.github.dewitweb.nasbackup.app.settings.ExclusionsViewModel
@@ -97,7 +98,9 @@ import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupDialogs
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupMessage
-import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupSection
+import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupNow
+import io.github.dewitweb.nasbackup.app.dbbackup.DbConfigStatus
+import io.github.dewitweb.nasbackup.app.dbbackup.DbDatabaseStatus
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -264,6 +267,13 @@ class MainActivity : ComponentActivity() {
         }
 
         val phoneVm = viewModel { container.phoneGalleryViewModel() }
+        // The first start is scanned by the view model already; each later start rescans, as the phone's media may have changed meanwhile.
+        LaunchedEffect(Unit) {
+            var firstStart = true
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                if (firstStart) firstStart = false else phoneVm.onShown()
+            }
+        }
         val nasVm = viewModel { container.nasGalleryViewModel() }
         val nasIndexVm = viewModel {
             io.github.dewitweb.nasbackup.app.indexing.NasIndexViewModel(
@@ -421,6 +431,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
         val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+        val nasSettings by container.settings.settings.collectAsStateWithLifecycle<NasSettings?>(initialValue = null)
         val updates = container.updates
         val updateStored by updates.stored.collectAsStateWithLifecycle(initialValue = null)
         val updatePhase by updates.phase.collectAsStateWithLifecycle()
@@ -493,6 +504,7 @@ class MainActivity : ComponentActivity() {
                             phoneVm.clearSelection()
                         },
                         onCancelSelection = phoneVm::clearSelection,
+                        onRefresh = phoneVm::refresh,
                         modifier = modifier,
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
@@ -556,15 +568,11 @@ class MainActivity : ComponentActivity() {
                         localOnly = localOnly,
                         language = (application as NasBackupApp).appLanguage,
                         onLanguageChange = ::changeLanguage,
-                        dbBackup = {
-                            DbBackupSection(
-                                dbState,
-                                onBackupNow = dbVm::backupNow,
-                                onRestore = dbVm::chooseBackup,
-                                onCompareAnyStorage = dbVm::compareAnyStorage,
-                                onRestoreConfig = dbVm::chooseConfig,
-                            )
+                        appDataDatabase = {
+                            DbDatabaseStatus(dbState, onRestore = dbVm::chooseBackup, onCompareAnyStorage = dbVm::compareAnyStorage)
                         },
+                        appDataSettings = { DbConfigStatus(dbState, onRestoreConfig = dbVm::chooseConfig) },
+                        appDataBackupNow = { DbBackupNow(dbState, onBackupNow = dbVm::backupNow) },
                         onMapFolder = { name -> mappingFolder = name; folderPicker.launch(null) },
                         onDropPendingFolder = settingsVm::dropPendingFolder,
                         onReload = settingsVm::reload,
@@ -588,6 +596,7 @@ class MainActivity : ComponentActivity() {
                                     installedName = installedVersionName(),
                                     installedCode = updates.installedCode,
                                     phase = updatePhase,
+                                    debugBuild = updates.debugBuild,
                                     onAutoCheck = { enabled -> scope.launch { updates.setAutoCheck(enabled) } },
                                     onCheckNow = updates::checkNow,
                                     onInstall = updates::startInstall,
@@ -632,6 +641,7 @@ class MainActivity : ComponentActivity() {
                 stored = stored,
                 installedCode = updates.installedCode,
                 phase = updatePhase,
+                debugBuild = updates.debugBuild,
                 onInstall = updates::startInstall,
                 onLater = updates::dismiss,
                 onOpenPermission = openInstallPermission,
@@ -656,6 +666,7 @@ class MainActivity : ComponentActivity() {
             onReviewConfig = dbVm::reviewConfig,
             onRestoreConfig = dbVm::restoreConfig,
             onCloseConfig = dbVm::closeConfig,
+            onCancelRestoreWait = dbVm::cancelRestoreWait,
         )
         if (showExclusions) {
             // Full screen over the Settings tab; back returns to Settings. Its rules are read again each time it is shown.
@@ -713,7 +724,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Built from the database, so files found missing in the background are shown too, once, as one warning.
-        val missing = MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null })
+        val missing = nasSettings?.let { MissingGroups.of(if (showAllMissing) gone else gone.filter { it.lastError == null }, it) }
         val group = missingGroup
         if (group != null) {
             // One group of the warning; closing it, or the last item resolved, shows the warning again with fresh rows.
@@ -728,7 +739,8 @@ class MainActivity : ComponentActivity() {
                 lookupTakenAt = { item -> (item.image as? NasImage)?.takeIf { item.kind == MediaKind.IMAGE }?.let { container.nasImages.takenAt(it) } },
                 videoPlayer = { source, modifier -> ExoVideoPlayer(source, container::nasVideoConnection, modifier) },
             )
-        } else if (!missing.isEmpty) {
+        } else if (missing != null && !missing.isEmpty) {
+            var backUpBlocked by remember { mutableStateOf(false) }
             val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows.map { it.key }) } }
             MissingFilesDialog(
                 groups = missing,
@@ -744,17 +756,20 @@ class MainActivity : ComponentActivity() {
                 },
                 onBackUpAgain = { rows ->
                     scope.launch {
-                        if (container.backUpMissingAgain(rows.map { it.key }) > 0) scheduler.runNow(container.settings.current())
+                        val queued = container.backUpMissingAgain(rows.map { it.key })
+                        backUpBlocked = queued == null
+                        if (queued != null && queued > 0) scheduler.runNow(container.settings.current())
                     }
                 },
                 onView = { kind ->
                     missingGroupVm.open(kind, if (kind == MissingPhotoGroupKind.PHONE_GONE) missing.restorable else missing.nas)
                 },
                 onOk = {
-                    acknowledge(missing.restorable + missing.phoneOnly + missing.nas + missing.both)
+                    acknowledge(missing.restorable + missing.phoneOnly + missing.phoneOutside + missing.nas + missing.both)
                     showAllMissing = false
                 },
                 onDismiss = { if (showAllMissing) showAllMissing = false },
+                backUpBlocked = backUpBlocked,
             )
         }
     }

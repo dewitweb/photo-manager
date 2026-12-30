@@ -12,15 +12,18 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.Move
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
-import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.ExcludedPhoto
 import io.github.dewitweb.nasbackup.app.source.ExclusionCarrier
 import io.github.dewitweb.nasbackup.app.source.MediaExclusions
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -191,9 +194,29 @@ class ExclusionStoreTest {
         // Key 2 was given to another photo before that one moved.
         val other = photo(2, "DCIM/Camera/other.jpg")
         val carrier = ExclusionCarrier(exclusions, known = { emptyList() })
-        carrier.afterSettled(
-            Settled(movedRows = listOf(Move(row(photo(1)), row(renamed)), Move(row(other), row(other.copy(key = "media:8"))))),
-        )
+        assertTrue(carrier.beforeMove(listOf(Move(row(photo(1)), row(renamed)), Move(row(other), row(other.copy(key = "media:8"))))))
         assertEquals(setOf(ExcludedPhoto.of(renamed), ExcludedPhoto.of(photo(2))), now().photos)
+    }
+
+    @Test
+    fun `regression - exclusions for the screens are read again after a failure, with a pause between the reads`() = runTest {
+        val rules = MediaExclusions(apps = setOf("Camera"))
+        var reads = 0
+        val source = flow {
+            if (++reads <= 2) throw IOException("cannot read")
+            emit(rules)
+            awaitCancellation()
+        }
+        val seen = mutableListOf<MediaExclusions>()
+        backgroundScope.launch { source.orNoneWhileUnreadable(retryMs = 1_000).collect { seen += it } }
+
+        runCurrent()
+        assertEquals(1 to listOf(MediaExclusions()), reads to seen)
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals(1, reads)
+        advanceTimeBy(1_002)
+        runCurrent()
+        assertEquals(3 to listOf(MediaExclusions(), rules), reads to seen)
     }
 }

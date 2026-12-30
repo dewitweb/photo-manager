@@ -19,6 +19,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -69,8 +74,30 @@ class PhoneTrash(
     private val mutex = Mutex()
     private val lock = Any()
     private val _requests = Channel<TrashRequest>(Channel.UNLIMITED)
-    val requests: Flow<TrashRequest> = _requests.receiveAsFlow()
+    val requests: Flow<TrashRequest> = flow {
+        collecting(1)
+        try {
+            emitAll(_requests.receiveAsFlow())
+        } finally {
+            collecting(-1)
+        }
+    }
+
+    private var collectors = 0
+    private val _visible = MutableStateFlow(false)
+
+    /**
+     * True while at least one activity collects [requests], so while a confirmation can be shown. Counted, because a new
+     * activity can start before the old one stops.
+     */
+    val visible: StateFlow<Boolean> = _visible.asStateFlow()
+
     private var launched: TrashRequest? = null
+
+    private fun collecting(change: Int) = synchronized(lock) {
+        collectors += change
+        _visible.value = collectors > 0
+    }
 
     suspend fun trash(uris: List<String>): Boolean = mutex.withLock { ask(UUID.randomUUID().toString(), create(uris)) }
 

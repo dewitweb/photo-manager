@@ -3,7 +3,9 @@
 
 package io.github.dewitweb.nasbackup.app.status
 
+import androidx.work.Constraints
 import androidx.work.Data
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
@@ -52,14 +54,28 @@ class StatusViewModelTest {
 
     private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 })
 
-    private fun work(state: WorkInfo.State, tags: Set<String> = setOf(BackupScheduler.TAG), progress: Data = Data.EMPTY) =
-        WorkInfo(UUID.randomUUID(), state, tags, progress = progress)
+    private fun count(status: BackupStatus, count: Int, path: String? = "/photo/2026/a.jpg", source: String = "media") =
+        StatusCount(status, source, path, count)
+
+    private fun constraints(network: NetworkType = NetworkType.CONNECTED, charging: Boolean = false, batteryNotLow: Boolean = true) =
+        Constraints.Builder()
+            .setRequiredNetworkType(network)
+            .setRequiresCharging(charging)
+            .setRequiresBatteryNotLow(batteryNotLow)
+            .build()
+
+    private fun work(
+        state: WorkInfo.State,
+        tags: Set<String> = setOf(BackupScheduler.TAG),
+        progress: Data = Data.EMPTY,
+        constraints: Constraints = BackupScheduler.constraints(complete),
+    ) = WorkInfo(UUID.randomUUID(), state, tags, Data.EMPTY, progress, 0, 0, constraints)
 
     @Test
     fun `shows counts per status and failed files`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
-        counts.value = listOf(StatusCount(BackupStatus.DONE, 10), StatusCount(BackupStatus.PENDING, 3), StatusCount(BackupStatus.FAILED, 1))
+        counts.value = listOf(count(BackupStatus.DONE, 10), count(BackupStatus.PENDING, 3, null), count(BackupStatus.FAILED, 1, null))
         val file = BackupFileEntity("media:1", "media", "u", "a.jpg", "a.jpg", 1, 1, 1, BackupStatus.FAILED, lastError = "x")
         failed.value = listOf(file)
 
@@ -68,6 +84,23 @@ class StatusViewModelTest {
         assertEquals(Triple(10, 3, 1), Triple(s.done, s.pending, s.failed))
         assertEquals(14, s.total)
         assertEquals(listOf(file), s.failedFiles)
+    }
+
+    @Test
+    fun `regression - files in another NAS folder than the one set up now are not counted as safe`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(
+            count(BackupStatus.DONE, 10), count(BackupStatus.DONE, 5, "/photo/2025/b.jpg"), count(BackupStatus.DONE, 4, "/photoB/c.jpg"),
+            count(BackupStatus.DONE, 2, "/photo/d.pdf", source = "folder:x"), count(BackupStatus.PENDING, 3, null),
+        )
+        fun shown() = vm.state.value.let { Triple(it.done, it.inOtherFolder, it.pending) }
+        assertEquals(Triple(15, 6, 3), shown())
+
+        settings.value = complete.copy(photoBaseDir = "/photoB")
+        assertEquals(Triple(4, 17, 3), shown())
+        settings.value = complete.copy(folderBaseDir = "/photo")
+        assertEquals(Triple(17, 4, 3), shown())
     }
 
     @Test
@@ -131,7 +164,7 @@ class StatusViewModelTest {
     fun `verified count includes phone gone records and excludes missing records`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
-        counts.value = listOf(StatusCount(BackupStatus.DONE, 3), StatusCount(BackupStatus.PHONE_GONE, 4))
+        counts.value = listOf(count(BackupStatus.DONE, 3), count(BackupStatus.PHONE_GONE, 4))
         assertNull(vm.state.value.onNasAtVerification)
 
         verifyResult = VerifyResult.Checked(checked = 9, missing = 2)
@@ -185,7 +218,7 @@ class StatusViewModelTest {
 
         assertEquals(listOf(complete), checkedSettings)
         assertNull(vm.state.value.onNasAtVerification)
-        assertEquals(VerifyResult.Checked(checked = 7, missing = 1), vm.state.value.verifyResult)
+        assertNull(vm.state.value.verifyResult)
         assertFalse(vm.state.value.verifying)
     }
 
@@ -199,8 +232,8 @@ class StatusViewModelTest {
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         counts.value = listOf(
-            StatusCount(BackupStatus.DONE, 6), StatusCount(BackupStatus.PENDING, 4), StatusCount(BackupStatus.FAILED, 2),
-            StatusCount(BackupStatus.NAS_GONE, 1), StatusCount(BackupStatus.BOTH_GONE, 2),
+            count(BackupStatus.DONE, 6), count(BackupStatus.PENDING, 4), count(BackupStatus.FAILED, 2),
+            count(BackupStatus.NAS_GONE, 1), count(BackupStatus.BOTH_GONE, 2),
         )
         failed.value = listOf(row(2, BackupStatus.FAILED), row(4, BackupStatus.FAILED))
         vm.verifyNas()
@@ -216,6 +249,20 @@ class StatusViewModelTest {
     }
 
     @Test
+    fun `regression - an excluded file in an earlier NAS folder is not counted as one the next backup copies`() = runTest {
+        fun row(id: Int, path: String) = BackupFileEntity("media:$id", "media", "u", "$id.jpg", "$id.jpg", 1, 1, 1, BackupStatus.DONE, "s", path)
+        val excluded = MutableStateFlow(listOf(row(1, "/old/2026/1.jpg"), row(2, "/photo/2026/2.jpg")))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, excluded = excluded)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(count(BackupStatus.DONE, 5), count(BackupStatus.DONE, 3, "/old/2026/1.jpg"))
+        fun shown() = vm.state.value.run { listOf(done, inOtherFolder, excludedInOtherFolder, this.excluded) }
+
+        assertEquals(listOf(5, 2, 1, 0), shown())
+        excluded.value = emptyList()
+        assertEquals(listOf(5, 3, 0, 0), shown())
+    }
+
+    @Test
     fun `regression - only excluded files that this check found missing are taken out of its missing files`() {
         fun row(id: Int, status: BackupStatus) =
             BackupFileEntity("media:$id", "media", "u", "$id.jpg", "$id.jpg", 1, 1, 1, status, "s", "/photo/$id.jpg")
@@ -226,5 +273,89 @@ class StatusViewModelTest {
         )
         // 1 is excluded and missing, 5 was missing before and is in a folder this check did not reach.
         assertEquals(1, excludedMissing(facts, listOf(row(1, BackupStatus.NAS_GONE), row(5, BackupStatus.NAS_GONE), row(6, BackupStatus.PENDING))))
+    }
+
+    @Test
+    fun `regression - the NAS check result is cleared when the NAS folder changes`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        assertEquals(VerifyResult.Checked(checked = 5, missing = 0), vm.state.value.verifyResult)
+
+        settings.value = complete.copy(photoBaseDir = "/other")
+        assertNull(vm.state.value.verifyResult)
+        assertNull(vm.state.value.onNasAtVerification)
+    }
+
+    @Test
+    fun `a check that ends after the NAS folder changed stores no result and stops running`() = runTest {
+        val answer = CompletableDeferred<VerifyResult>()
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { answer.await() to 0 })
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        settings.value = complete.copy(photoBaseDir = "/other")
+        answer.complete(VerifyResult.Checked(checked = 7, missing = 1))
+
+        assertNull(vm.state.value.verifyResult)
+        assertNull(vm.state.value.onNasAtVerification)
+        assertFalse(vm.state.value.verifying)
+    }
+
+    @Test
+    fun `waiting reasons are shown only while a backup waits`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(batteryLow = true, batteryPercent = 1, charging = true, unmeteredNetwork = true, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW)))
+        assertEquals(listOf(WaitingReason.BatteryLow(1)), vm.state.value.waitingReasons)
+
+        works.value = listOf(work(WorkInfo.State.RUNNING, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW)))
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+    }
+
+    @Test
+    fun `waiting reasons follow the queued work and not the current settings`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = false, chargingOnly = false)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.UNMETERED)))
+
+        assertEquals(listOf(WaitingReason.NoWifi), vm.state.value.waitingReasons)
+    }
+
+    @Test
+    fun `Wi-Fi reason is not shown when the queued work accepts any network`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = true)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED)))
+
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
+    }
+
+    @Test
+    fun `charging reason follows the queued work when the settings do not require charging`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = false, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(wifiOnly = false, chargingOnly = false)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED, charging = true)))
+
+        assertEquals(listOf(WaitingReason.NotCharging), vm.state.value.waitingReasons)
+    }
+
+    @Test
+    fun `no charging reason when the queued work does not require charging, even if the settings do`() = runTest {
+        val devices = MutableStateFlow(DeviceConditions(charging = false, unmeteredNetwork = true, anyNetwork = true))
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, conditions = devices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        settings.value = complete.copy(chargingOnly = true)
+        works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED)))
+
+        assertTrue(vm.state.value.waitingReasons.isEmpty())
     }
 }

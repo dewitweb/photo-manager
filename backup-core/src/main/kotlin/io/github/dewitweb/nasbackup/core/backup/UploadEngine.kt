@@ -18,7 +18,8 @@ class VerificationFailedException(message: String) : RemoteFsException(message)
  * 2. write to a hidden `.part` file named after the content hash, resuming an earlier partial upload when consistent;
  * 3. verify size (and by default the SHA-256 of the remote data);
  * 4. move it into place: as a new name next to different content ([ConflictPolicy.KEEP_BOTH]) or replacing
- *    the older version via a temporary backup that is recovered if the replace was interrupted ([ConflictPolicy.REPLACE]).
+ *    the proven older version of the same file ([OwnCopy]) via a temporary backup that is recovered if the replace was
+ *    interrupted ([ConflictPolicy.REPLACE]).
  *
  * Blocking; run on an I/O thread. Throwing from the progress callback aborts the upload, keeping the `.part` for resume.
  * Checking existing files may read them back from the NAS, so callers should only pass new or changed files.
@@ -53,8 +54,12 @@ class UploadEngine(
         remote.mkdirs(dir)
 
         return when (plan.conflictPolicy) {
-            ConflictPolicy.KEEP_BOTH -> uploadKeepingBoth(remote, file, plan, dir, local, progress)
-            ConflictPolicy.REPLACE -> uploadReplacing(remote, file, plan, dir, local, progress)
+            ConflictPolicy.KEEP_BOTH -> {
+                // Photos are never replaced, so they have nothing to recover.
+                if (!plan.dedupeByContent) recoverInterruptedReplace(remote, plan.path, null)
+                uploadKeepingBoth(remote, file, plan, dir, local, progress)
+            }
+            ConflictPolicy.REPLACE -> uploadReplacing(remote, file, plan, requireNotNull(plan.ownCopy), dir, local, progress)
         }
     }
 
@@ -65,6 +70,7 @@ class UploadEngine(
         dir: String,
         local: Sha256.Result,
         progress: (Long, Long) -> Unit,
+        uploaded: PartUpload? = null,
     ): UploadResult {
         var identical: String? = null
         val target = RemotePaths.resolveConflict(plan.path) { candidate ->
@@ -74,9 +80,12 @@ class UploadEngine(
             }
             true
         }
-        identical?.let { return alreadyPresent(plan, file, it, local) }
+        identical?.let {
+            if (uploaded != null) remote.delete(uploaded.path)
+            return alreadyPresent(plan, file, it, local)
+        }
 
-        val (part, offset, sent) = uploadPart(remote, file, dir, local, progress)
+        val (part, offset, sent) = uploaded ?: uploadPart(remote, file, dir, local, progress)
         remote.rename(part, target)
         recordIfDeduplicated(plan, file, local, target)
         return UploadResult.Uploaded(target, local.hex, sent, offset, managedModifiedAt = managedModifiedAt(remote, target, local.bytes))
@@ -86,36 +95,42 @@ class UploadEngine(
         remote: RemoteFs,
         file: LocalFile,
         plan: TargetPlan,
+        own: OwnCopy,
         dir: String,
         local: Sha256.Result,
         progress: (Long, Long) -> Unit,
     ): UploadResult {
-        val target = plan.path
-        val previous = "$dir/.nas-backup-old-${Sha256.of(target.toByteArray()).take(PART_HASH_CHARS)}"
-        recoverInterruptedReplace(remote, target, previous)
+        val target = own.path
+        val previous = previousPath(target)
+        // An own older copy left behind stays until the new version is in place: it may be the only copy.
+        val leftover = recoverInterruptedReplace(remote, target, own)
 
         val existing = remote.stat(target)
-        if (existing != null) {
-            if (existing.isDirectory) throw RemoteFsException("Cannot replace directory $target with a file")
-            if (isSameContent(remote, target, false, existing.size, local)) return alreadyPresent(plan, file, target, local)
+        if (existing != null && isSameContent(remote, target, existing.isDirectory, existing.size, local)) {
+            if (leftover) remote.delete(previous)
+            return alreadyPresent(plan, file, target, local)
         }
 
-        val (part, offset, sent) = uploadPart(remote, file, dir, local, progress)
-        if (existing == null) {
-            remote.rename(part, target)
-        } else {
-            remote.rename(target, previous)
-            try {
-                remote.rename(part, target)
-            } catch (e: RemoteFsException) {
-                runCatching { remote.rename(previous, target) }.exceptionOrNull()?.let(e::addSuppressed)
-                throw e
-            }
-            remote.delete(previous)
+        val uploaded = uploadPart(remote, file, dir, local, progress)
+        // Checked right before the replace: the upload may have taken long.
+        if (!isOwnOlderCopy(remote, target, own)) {
+            val result = uploadKeepingBoth(remote, file, plan, dir, local, progress, uploaded)
+            if (leftover) remote.delete(previous)
+            return result
         }
+        val (part, offset, sent) = uploaded
+        if (leftover) remote.delete(previous)
+        remote.rename(target, previous)
+        try {
+            remote.rename(part, target)
+        } catch (e: RemoteFsException) {
+            runCatching { remote.rename(previous, target) }.exceptionOrNull()?.let(e::addSuppressed)
+            throw e
+        }
+        remote.delete(previous)
         recordIfDeduplicated(plan, file, local, target)
         return UploadResult.Uploaded(
-            target, local.hex, sent, offset, replacedPrevious = existing != null,
+            target, local.hex, sent, offset, replacedPrevious = true,
             managedModifiedAt = managedModifiedAt(remote, target, local.bytes),
         )
     }
@@ -128,11 +143,25 @@ class UploadEngine(
         null
     }
 
-    /** Restores or cleans up the temporary copy left behind when a previous replace was interrupted. */
-    private fun recoverInterruptedReplace(remote: RemoteFs, target: String, previous: String) {
-        if (remote.stat(previous) == null) return
-        if (remote.stat(target) == null) remote.rename(previous, target) else remote.delete(previous)
+    /**
+     * Puts back the temporary copy left behind when a replace of [target] was interrupted. When there is a file at [target]
+     * again, returns true if the temporary copy is the older version [own], which the caller deletes once the new version is
+     * safe. Any other content, or any at all without a known [own], gets a free name: it may be the last copy of a file.
+     */
+    private fun recoverInterruptedReplace(remote: RemoteFs, target: String, own: OwnCopy?): Boolean {
+        val previous = previousPath(target)
+        if (remote.stat(previous) == null) return false
+        if (remote.stat(target) != null && own != null && isOwnOlderCopy(remote, previous, own)) return true
+        remote.rename(previous, RemotePaths.resolveConflict(target) { remote.stat(it) != null })
+        return false
     }
+
+    private fun previousPath(target: String) =
+        "${RemotePaths.parent(target)}/.nas-backup-old-${Sha256.of(target.toByteArray()).take(PART_HASH_CHARS)}"
+
+    /** Whether the NAS file at [path] is proven to be the older version [own] and no other local file has its copy there. */
+    private fun isOwnOlderCopy(remote: RemoteFs, path: String, own: OwnCopy): Boolean =
+        own.isOnlyUser() && remote.stat(path)?.isDirectory == false && remoteHash(remote, path) == own.sha256
 
     private data class PartUpload(val path: String, val resumedFrom: Long, val sent: Long)
 

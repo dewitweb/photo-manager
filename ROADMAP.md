@@ -10,7 +10,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - **De app wijzigt of verwijdert niets op de NAS**, behalve wanneer de gebruiker dat expliciet vanuit de galerij doet. Uitzondering: na een wijziging van de indeling (map per app aan/uit) verplaatst de app eigen back-ups binnen de fotomap naar de nieuwe indeling, zonder iets te overschrijven, en ruimt de lege oude mappen op.
 - **Eén kopie per bestand, geen versiegeschiedenis.**
   - Foto's/video's: zelfde naam met andere inhoud = andere foto → beide bewaren (`naam (1).jpg`).
-  - Gekozen mappen: zelfde pad met nieuwe inhoud = nieuwere versie → vervangt de kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen).
+  - Gekozen mappen: een gewijzigd bestand vervangt alleen zijn eigen, bewezen oudere kopie op de NAS (veilig: eerst volledig geüpload en gecontroleerd, dan pas vervangen); anders blijven beide bewaard.
 - **Geen cloud, tenzij je daar zelf voor kiest:** standaard gaan alle gegevens rechtstreeks van telefoon naar NAS. Een clouddienst als back-updoel (fase 8) is altijd een bewuste keuze van de gebruiker en staat standaard uit. Geen analytics, crashrapportage of Google-diensten (geen ML Kit, Firebase of online geocoder); herkenningsmodellen en plaatsgegevens zitten in de app zelf.
 - **Indeling op de NAS:**
   - Foto's/video's: `<doelmap>/<app>/jaar/maand/bestand` (map per app, bijv. `Camera`, `WhatsApp`, `Screenshots`; uit te zetten → `<doelmap>/jaar/maand/bestand`).
@@ -41,15 +41,17 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [x] Map per app vóór jaar/maand (instelbaar); bestaande back-ups verplaatsen naar de nieuwe indeling
 - [x] "NAS controleren": bestanden die van de NAS verwijderd zijn vinden (opnieuw back-uppen na keuze van de gebruiker)
 - [x] Bestanden die een andere app van de telefoon of de NAS verwijdert: direct één melding met OK; terugzetten of opnieuw back-uppen alleen na keuze van de gebruiker. Een onvolledige scan of een onbereikbare NAS telt nooit als verwijderd
-- [x] Database-back-up (standaard aan): na een geslaagde back-up hooguit eens per dag en met "Database nu back-uppen" een gecontroleerde kopie (`VACUUM INTO`, zonder telefoon-URI's, wachtwoorden of sleutels) in `<fotomap>/photomanager backup` op de NAS; oude versies blijven altijd staan. Bij de eerste verbinding met een NAS met back-ups wacht de upload op de keuze terugzetten of niet; terugzetten voegt toe aan de huidige database en koppelt alleen op inhoud (SHA-256), uitsluitingen blijven gelden en terugzetten of opnieuw back-uppen wordt alleen aangeboden
+- [x] Database-back-up (standaard aan): na een geslaagde back-up hooguit eens per dag en met "Nu op de NAS bewaren" een gecontroleerde kopie (`VACUUM INTO`, zonder telefoon-URI's, wachtwoorden of sleutels) in `<fotomap>/photomanager backup` op de NAS; oude versies blijven altijd staan. Bij de eerste verbinding met een NAS met back-ups wacht de upload op de keuze terugzetten of niet; terugzetten voegt toe aan de huidige database en koppelt alleen op inhoud (SHA-256), uitsluitingen blijven gelden en terugzetten of opnieuw back-uppen wordt alleen aangeboden
 - [x] Test op echte telefoon met een Synology NAS (Fairphone 5: eerste back-up, geen dubbele upload, map per app, NAS controleren, wifi-onderbreking)
 
 ## Fase 3 – Galerij
 - [x] Tijdlijn van lokale media met back-upstatus per item
 - [x] Instellingen: mappen, bron-apps en losse foto's daarbinnen uitsluiten van de app; keuzes bewaren na herstart, zonder bestanden op telefoon of NAS te verwijderen
+- [ ] Melden als de NAS-kopie van een uitgesloten foto is verdwenen, met de foto te openen vanuit de melding
 - [x] NAS-weergave: mappen `jaar/maand` bladeren
 - [x] Thumbnails van de NAS uit `@eaDir` (Synology), fallback naar zelf gegenereerde thumbnails met lokale cache
 - [x] Foto- en videoweergave op volledig scherm (lokaal en vanaf NAS)
+- [ ] Foto op volledig scherm in- en uitzoomen (twee vingers, dubbeltikken, slepen), telefoon en NAS
 - [x] Foto's/video's op de NAS verwijderen vanuit de galerij (expliciet, met bevestiging). De app verplaatst zelf niets naar `#recycle`: dat doet DSM als de prullenbak aan staat; de vraag vóór het verwijderen toont of er een prullenbakmap is
 - [ ] Delen via apps op de telefoon (Android-deelmenu): één of meer foto's/video's, vanaf de telefoon én vanaf de NAS (NAS-bestand eerst tijdelijk naar de telefoon, gedeeld via een tijdelijke link die na het delen vervalt)
 
@@ -101,10 +103,27 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 - [x] Open-source-licentie kiezen: GPL-3.0-or-later (`LICENSE` toegevoegd, copyright-kopteksten in de broncode)
 - [x] Git-geschiedenis controleren op geheimen en persoonlijke gegevens; repository openbaar maken
-- [ ] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
+- [x] Release-versies: `versionCode`/`versionName` per release, Git-tags, changelog
 - [x] App-updates zonder app store (code): dagelijkse controle van de nieuwste GitHub-release (standaard aan, uit te zetten), melding en venster, downloaden en installeren alleen na akkoord, controle van pakket, versie en ondertekeningssleutel, geen installatie tijdens backup, terugzetten, verwijderen of database-import
-- [ ] Eerste release publiceren op GitHub (één APK `nas-backup-<versionName>-<versionCode>.apk`), downloadpagina publiceren
-- [ ] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`; de sleutel zelf en een veilige reservekopie moeten nog worden gemaakt); bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
+- [x] Eerste release (0.1.0, 29-12-2026) publiceren op GitHub (één APK `nas-backup-<versionName>-<versionCode>.apk`)
+- [ ] Downloadpagina publiceren
+- [x] Versie 0.1.1 (30-12-2026):
+  - [x] Na een andere NAS-map back-ups buiten de ingestelde map niet meer als "Veilig op de NAS" tellen, bij de NAS-controle melden en bij de volgende back-up automatisch naar de ingestelde map kopiëren
+  - [x] Bij database terugzetten tonen dat op een lopende back-up wordt gewacht, en een back-up naar de oude map stoppen als de NAS-map wijzigt
+  - [x] Vergrendeling altijd samen met de back-upregel verplaatsen bij het terugzetten van een foto, en behouden bij identieke foto's
+  - [x] Foutmelding bij database terugzetten alleen "niets gewijzigd" laten zeggen als dat klopt
+  - [x] Testversie een eigen naam en logo geven, naast de officiële versie te installeren
+  - [x] Bij extra mappen zonder NAS-map het veld "Map voor gekozen mappen" noemen in de foutmelding en dat veld als fout markeren
+  - [x] Een nieuw, hernoemd of gewijzigd bestand uit een extra map mag nooit de NAS-kopie van een ander bestand vervangen, ook niet na een kopie met "(1)" in de naam
+  - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
+  - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
+  - [x] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
+- [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
+- [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
+- [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
+- [ ] Later: uitsluiting van een losse foto meenemen als die foto vanaf de NAS wordt teruggezet
+- [x] Release-build ondertekenen (build leest de sleutel uit omgevingsvariabelen of een niet-gedeelde `keystore.properties`)
+- [ ] Bouwen vanaf de broncode zonder vooraf gebouwde binaire bestanden (bij voorkeur reproduceerbaar)
 - [ ] Fastlane-metadata: beschrijving (NL/EN), schermafbeeldingen, pictogram, changelogs
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)

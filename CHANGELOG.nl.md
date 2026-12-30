@@ -1,11 +1,42 @@
 # Wijzigingslog
 
-## [Nog niet uitgebracht]
+## [0.2.0] - Nog niet uitgebracht
 
 ### Uitsluitingen
 - Sluit foto's en video's van de telefoon per app, per map of één voor één uit van de back-up, op een nieuw scherm Uitsluitingen in de instellingen.
 
-## [0.1.0] - Nog niet uitgebracht
+## [0.1.1] - 2026-12-30
+
+### Testversie
+- De testversie (debug) is een aparte app, Photo Manager TEST, met een eigen icoon, zodat die naast de officiële release kan worden geïnstalleerd.
+
+### Instellingen
+- Als je extra mappen kiest maar de map op de NAS leeg laat, markeert Instellingen nu dat veld en zegt wat je moet invullen.
+- Back-upvoorwaarden en App-gegevens (database- en instellingen-back-up) hebben elk een eigen pagina in Instellingen; de schakelaar voor video's staat op de pagina Back-up.
+
+### Back-up
+- Als je de NAS of een NAS-map wijzigt tijdens een back-up, stopt die back-up en begint hij opnieuw voor het nieuwe doel. Een back-up naar de oude map loopt niet meer door.
+- Na het instellen van een andere NAS-map tellen bestanden in de eerdere map niet meer als "Veilig op de NAS". De Status-tab toont ze op een aparte regel en de Telefoon-tab markeert ze.
+- De volgende back-up kopieert de bestanden die nog op de telefoon staan en in je back-up zitten vanzelf naar de nieuwe NAS-map. De bestanden in de eerdere map blijven staan. Als een bestand niet kan worden gekopieerd, krijg je een melding en probeert de volgende back-up het opnieuw.
+- De NAS-controle meldt nu hoeveel bestanden niet zijn gecontroleerd, omdat ze bij een andere NAS-map horen of omdat hun map er niet is. De app zegt dan niet meer dat alle bestanden op de NAS staan.
+- De verschillen tussen telefoon en NAS kunnen weer worden vernieuwd als er bestanden in een eerdere NAS-map staan. Die bestanden worden als niet gecontroleerd getoond.
+- Een bestand uit een extra map vervangt nu alleen zijn eigen oudere kopie op de NAS. Staat er een ander bestand op die plek, of is de kopie op de NAS gewijzigd, dan blijven beide bewaard, met een naam als "report (1).pdf". Eerder kon de NAS-kopie van een ander bestand verloren gaan. Een gewijzigd bestand dat bij het bijwerken nog op zijn back-up wachtte, kan eenmalig zo'n naam krijgen.
+- De app sluit niet meer als de opslag van de telefoon vol is terwijl hij naar database-back-ups op de NAS zoekt. Hij zegt dat er niets naar de NAS wordt gekopieerd tot er ruimte is, en zoekt later opnieuw.
+
+### Verwijderen
+- "Alleen verwijderen als op de NAS" bewaart nu een foto waarvan de NAS-kopie niet in de NAS-map staat die nu is ingesteld. Als je van beide verwijdert, blijft die NAS-kopie bewaard.
+
+### Vergrendelen
+- Een vergrendelde foto blijft vergrendeld nadat je die terugzet, ook als de app tijdens het terugzetten stopt.
+- Als een vergrendelde foto van de telefoon verdwijnt en dezelfde foto er nog staat of terugkomt, krijgt die foto de vergrendeling. Dit geldt ook bij een teruggezette database.
+
+### Terugzetten
+- Een schermafbeelding of WhatsApp-foto uit een eerdere NAS-map met een map per app gaat terug naar de eigen telefoonmap, niet naar de cameramap.
+- Als er een back-up loopt, toont het terugzetten van een database nu dat het wacht. Je kunt het wachten annuleren.
+- Als de NAS-instellingen zijn gewijzigd nadat de database-back-ups zijn opgezocht, wordt er niets teruggezet en vraagt de app je opnieuw te kiezen.
+- Als het terugzetten van een database maar deels lukt, zegt de app nu wat wel en niet is gelukt. "Er is niets gewijzigd" verschijnt alleen als dat klopt.
+
+## [0.1.0] - 2026-12-29
 
 ### Back-up
 - Kopieert foto's, video's en gekozen mappen van de telefoon naar een Synology NAS via SFTP.
@@ -15,9 +46,12 @@
 - Zet foto's en video's per jaar en maand, optioneel per bron-app.
 - Werkt standaard alleen op wifi. Laden kun je er ook als voorwaarde bij zetten.
 - Controleert of de back-ups nog op de NAS staan.
+- Toont op de Status-tab waarom een gevraagde back-up wacht, zoals een lage batterij, ontbrekende wifi of ontbrekend opladen.
+- Toont foto's en video's die alleen op de telefoon staan en nog niet zijn geback-upt als eigen groep in het overzicht van verschillen.
 
 ### Galerij
 - Toont foto's en video's van de telefoon in een tijdlijn, met de back-upstatus per item.
+- Vernieuwknop bovenaan de Telefoon-tab om nieuwe foto's en video's direct te tonen.
 - Bladert door foto's en video's op de NAS per jaar en maand, en opent ze op volledig scherm.
 - Toont bij elk NAS-bestand of het op de telefoon staat, ontbreekt of onbekend is.
 - Deelt foto's en video's van de telefoon of de NAS met andere apps.
@@ -25,7 +59,8 @@
 
 ### Verwijderen
 - Verwijderen vanuit de NAS-galerij vraagt altijd eerst om bevestiging en noemt het bestand. De vraag toont of er een prullenbakmap op de NAS is gevonden.
-- Telefoonbestanden gaan naar de prullenbak van Android. Je kunt kiezen om ze alleen te verwijderen als een back-up op de NAS bewezen is.
+- Telefoonbestanden gaan naar de prullenbak van Android. Je kunt kiezen om ze alleen te verwijderen als de laatste back-up en NAS-controle tonen dat een back-up op de NAS veilig is (ook offline).
+- Verwijderen van de telefoon wacht als je nog niet terug bent in de app wanneer de tijd voor Ongedaan maken voorbij is. Als je terugkomt, komen wachtende verwijderingen een voor een terug, elk met een eigen Ongedaan maken.
 - Na een NAS-verwijdering zonder duidelijk antwoord telt de app dat NAS-bestand niet meer als back-up.
 
 ### Terugzetten

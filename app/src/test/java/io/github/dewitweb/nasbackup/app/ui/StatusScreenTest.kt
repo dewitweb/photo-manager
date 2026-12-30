@@ -3,6 +3,12 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,13 +20,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
+import io.github.dewitweb.nasbackup.app.status.WaitingReason
+import io.github.dewitweb.nasbackup.app.status.verifyText
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -151,6 +161,34 @@ class StatusScreenTest {
     }
 
     @Test
+    fun files_in_an_earlier_nas_folder_have_their_own_line() {
+        show(StatusUiState(configured = true, done = 3, inOtherFolder = 4))
+        compose.onNodeWithTag("countDone").assertTextEquals("3")
+        compose.onNodeWithTag("countOtherFolder").assertTextEquals("4")
+        compose.onNodeWithText("In een eerdere NAS-map").assertIsDisplayed()
+    }
+
+    @Test
+    fun no_line_for_an_earlier_nas_folder_without_such_files() {
+        show(StatusUiState(configured = true, done = 3))
+        compose.onNodeWithTag("countOtherFolder").assertDoesNotExist()
+    }
+
+    @Test
+    fun verify_result_never_says_all_files_are_there_when_some_were_not_checked() {
+        var result by mutableStateOf(VerifyResult.Checked(checked = 0, missing = 0, notChecked = 2))
+        compose.setContent { Text(verifyText(result), Modifier.testTag("text")) }
+        val notChecked = "2 bestanden zijn niet gecontroleerd. Ze horen bij een andere NAS-map, of hun map is er nu niet."
+        compose.onNodeWithTag("text").assertTextEquals(notChecked)
+        result = VerifyResult.Checked(checked = 5, missing = 0, notChecked = 2)
+        compose.onNodeWithTag("text").assertTextEquals("5 gecontroleerde bestanden staan nog op de NAS. $notChecked")
+        result = VerifyResult.Checked(checked = 5, missing = 3, notChecked = 2)
+        compose.onNodeWithTag("text").assertTextEquals("3 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest. $notChecked")
+        result = VerifyResult.Checked(checked = 5, missing = 0)
+        compose.onNodeWithTag("text").assertTextEquals("Alle 5 geback-upte bestanden staan nog op de NAS.")
+    }
+
+    @Test
     fun verify_nas_is_disabled_while_checking() {
         show(StatusUiState(configured = true, verifying = true))
         compose.onNodeWithTag("verifyNas").assertIsNotEnabled()
@@ -162,5 +200,59 @@ class StatusScreenTest {
         compose.onNodeWithTag("countExcluded").assertTextEquals("4")
         compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
         compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 8 geback-upte bestanden staan nog op de NAS.")
+    }
+
+    @Test
+    fun excluded_files_in_an_earlier_folder_have_their_own_count_and_unchecked_files_are_still_told() {
+        show(
+            StatusUiState(
+                configured = true, excludedInOtherFolder = 3, verifyExcluded = 2,
+                verifyResult = VerifyResult.Checked(checked = 10, missing = 2, notChecked = 3),
+            ),
+        )
+        compose.onNodeWithTag("countExcludedOtherFolder").assertTextEquals("3")
+        compose.onNodeWithTag("countOtherFolder").assertDoesNotExist()
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
+        val resources = ApplicationProvider.getApplicationContext<android.content.Context>().resources
+        compose.onNodeWithTag("verifyResult").assertTextEquals(
+            resources.getQuantityString(R.plurals.status_verify_present, 8, 8) + " " +
+                resources.getQuantityString(R.plurals.status_verify_not_checked, 3, 3),
+        )
+    }
+
+    @Test
+    fun waiting_shows_the_low_battery_with_its_percentage_above_backup_now() {
+        show(
+            StatusUiState(configured = true, waiting = true, waitingReasons = listOf(WaitingReason.BatteryLow(1))),
+        )
+        compose.onNodeWithTag("waitingBattery").assertTextEquals(
+            "Batterij te laag (1%). De back-up start vanzelf als de telefoon verder is opgeladen.",
+        )
+        compose.onNodeWithTag("waitingNeutral").assertDoesNotExist()
+        compose.onNodeWithTag("waitingWifi").assertDoesNotExist()
+    }
+
+    @Test
+    fun waiting_shows_only_the_missing_conditions() {
+        show(
+            StatusUiState(
+                configured = true,
+                waiting = true,
+                waitingReasons = listOf(WaitingReason.NoWifi, WaitingReason.NotCharging),
+            ),
+        )
+        compose.onNodeWithTag("waitingWifi").assertTextEquals("Wacht op wifi zonder datalimiet. De back-up start vanzelf als die er is.")
+        compose.onNodeWithTag("waitingCharging").assertTextEquals(
+            "Wacht op opladen. De back-up start vanzelf als de telefoon oplaadt.",
+        )
+        compose.onNodeWithTag("waitingBattery").assertDoesNotExist()
+        compose.onNodeWithTag("waitingNeutral").assertDoesNotExist()
+    }
+
+    @Test
+    fun waiting_without_a_missing_condition_shows_the_neutral_text() {
+        show(StatusUiState(configured = true, waiting = true))
+        compose.onNodeWithTag("waiting").assertIsDisplayed()
+        compose.onNodeWithTag("waitingNeutral").assertTextEquals("De back-up staat klaar en start vanzelf.")
     }
 }

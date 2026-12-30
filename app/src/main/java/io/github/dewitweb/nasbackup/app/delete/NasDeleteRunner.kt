@@ -66,6 +66,8 @@ class NasDeleteRunner(
     private val remove: (RemoteFs, String) -> Boolean = { remote, path ->
         NasDeleter().deleteSoleCopy(remote, path) { e -> Log.w(TAG, "NAS thumbnails not deleted: ${e.javaClass.simpleName}") }
     },
+    /** Gets the NAS path of a file the NAS acknowledged removing. Never suspends; it does not change the run. */
+    private val nasRemoved: (path: String) -> Unit = {},
     /** Monotonic milliseconds. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val pollMs: Long = POLL_MS,
@@ -270,6 +272,11 @@ class NasDeleteRunner(
                 AckOutcome.Done -> Unit
                 is AckOutcome.Unrecorded -> Log.w(TAG, "A NAS delete is done but not recorded; it needs review", outcome.cause)
                 is AckOutcome.Unknown -> Log.e(TAG, "A NAS delete is done; its record stays SENT", outcome.cause)
+            }
+            try {
+                nasRemoved(path)
+            } catch (e: Exception) {
+                Log.w(TAG, "A removed NAS file was not reported", e)
             }
             Step.Ended
         }

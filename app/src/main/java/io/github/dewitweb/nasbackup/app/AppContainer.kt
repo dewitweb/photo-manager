@@ -32,11 +32,13 @@ import io.github.dewitweb.nasbackup.app.settings.ExclusionStore
 import io.github.dewitweb.nasbackup.app.settings.ExclusionsViewModel
 import io.github.dewitweb.nasbackup.app.settings.FolderGrants
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.orNoneWhileUnreadable
 import io.github.dewitweb.nasbackup.app.settings.SettingsViewModel
 import io.github.dewitweb.nasbackup.app.status.DiffRefresh
 import io.github.dewitweb.nasbackup.app.status.DiffSnapshot
 import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
 import io.github.dewitweb.nasbackup.app.status.DifferencesCache
+import io.github.dewitweb.nasbackup.app.status.DeviceConditionsMonitor
 import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
 import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
@@ -100,6 +102,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.debounce
@@ -113,6 +116,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
@@ -131,6 +135,7 @@ import io.github.dewitweb.nasbackup.app.gallery.NasNotConfiguredException
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.NasVideoConnection
 import io.github.dewitweb.nasbackup.app.gallery.ThumbnailCache
+import io.github.dewitweb.nasbackup.app.gallery.phoneBackups
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
@@ -151,6 +156,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
 import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
 import io.github.dewitweb.nasbackup.app.source.ExclusionCarrier
@@ -198,13 +204,9 @@ class AppContainer(private val context: Context) {
         ExclusionCarrier(exclusionStore, known = { database.files().bySource(MediaStoreScanner.SOURCE) }, warn = { Log.w(MISSING_TAG, it) })
     }
 
-    /** The exclusions for the screens: when they cannot be read, every file is shown as if none is excluded. */
+    /** The exclusions for the screens; see [orNoneWhileUnreadable]. */
     private val shownExclusions: Flow<MediaExclusions>
-        get() = exclusionStore.exclusions.catch { e ->
-            if (e !is IOException) throw e
-            Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}")
-            emit(MediaExclusions())
-        }
+        get() = exclusionStore.exclusions.orNoneWhileUnreadable { e -> Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}") }
 
     /** For actions that end in an upload: the exclusions now, or null when they cannot be read; nothing is uploaded then. */
     private suspend fun exclusionsNow(): MediaExclusions? = try {
@@ -260,6 +262,7 @@ class AppContainer(private val context: Context) {
                 onSettled = ::onSettled,
                 mediaScanLock = mediaScanLock,
                 beforeScan = { scanned, covers -> exclusionCarrier.beforeScan(scanned, covers) },
+                beforeMove = { moves -> exclusionCarrier.beforeMove(moves) },
             ),
             operations = operations,
             language = { LanguageStore.load(context) },
@@ -335,6 +338,7 @@ class AppContainer(private val context: Context) {
             onSettled = ::onSettled,
             exclusions = { exclusionStore.exclusions.first() },
             beforeMediaScan = { scanned, covers -> exclusionCarrier.beforeScan(scanned, covers) },
+            beforeMove = { moves -> exclusionCarrier.beforeMove(moves) },
             guardRemote = { _, remote ->
                 if (database.nasOriginals().hasRestrictions()) {
                     io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs(remote) { path, descendants ->
@@ -371,10 +375,8 @@ class AppContainer(private val context: Context) {
         return { entity -> ContentLocalFile(context.contentResolver, entity, requireOriginal) }
     }
 
-    /** Locks and exclusions follow photos/videos found under a new key; unreadable new files are logged (they stay held, see [settleMoves]). */
-    private suspend fun onSettled(settled: Settled) {
-        settled.moved.forEach { (from, to) -> database.locks().move(LockScope.PHONE, from, to) }
-        exclusionCarrier.afterSettled(settled)
+    /** Unreadable new files are logged; they stay held, see [settleMoves], which also moves the locks. */
+    private fun onSettled(settled: Settled) {
         if (settled.unreadable > 0) Log.w(MISSING_TAG, "Cannot compare ${settled.unreadable} new file(s) with missing backups")
     }
 
@@ -515,7 +517,7 @@ class AppContainer(private val context: Context) {
             },
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
-            excluded = { row -> exclusionsNow()?.excludes(row) ?: true },
+            excluded = { row -> exclusionsNow()?.excludes(row) },
         )
     }
 
@@ -568,30 +570,38 @@ class AppContainer(private val context: Context) {
         null
     }
 
+    /** The scope and photo folder of the indexed NAS files of these settings; null when there can be none. */
+    private fun NasSettings.diffIndexBinding(): Pair<String, String>? = try {
+        if (hostKeyFingerprint.isNullOrBlank()) null
+        else deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(photoBaseDir)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     /** A refresh running, or why the last one did not check the NAS. */
     val diffRefresh: StateFlow<DiffRefresh> = diffRefreshState.asStateFlow()
 
     /**
      * The differences between phone and NAS, built again when the rows, the queued NAS deletes or the settings change.
-     * Saved results are display only. Only a refresh in this process proves a side.
+     * Saved results are display only. Only a refresh in this process proves a side. Files without a known backup follow
+     * every phone scan ([seenOnPhone]).
      */
     val differences: StateFlow<DiffSnapshot> by lazy {
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val indexed = settings.settings.flatMapLatest { current ->
-            val binding = try {
-                if (current.hostKeyFingerprint.isNullOrBlank()) null
-                else current.deleteScope() to io.github.dewitweb.nasbackup.core.backup.RemotePaths.normalizeBaseDir(current.photoBaseDir)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            if (binding == null) flowOf(null) else database.nasIndex().observeFiles(binding.first, binding.second)
-                .map { binding.first to it.map { file -> file.path } }
+            val binding = current.diffIndexBinding()
+            if (binding == null) flowOf(null to emptyList()) else database.nasIndex().observeFiles(binding.first, binding.second)
+                .map { binding to it }
         }
         val imports = database.imports()
-        val rows = combine(imports.observeFiles(), imports.observeIndex(), indexed) { _, _, physical -> physical }
-        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, physical, current ->
+        val rows = combine(imports.observeFiles(), imports.observeIndex(), indexed, seenOnPhone) { _, _, physical, seen -> physical to seen }
+        combine(diffEvidence, savedDiff.state, nasDeleteQueue.intents, rows, settings.settings) { evidence, saved, intents, (physical, seen), current ->
             val scope = current.diffScope()
-            val physicalPaths = physical?.takeIf { it.first == scope }?.second.orEmpty()
+            val (binding, indexedFiles) = physical
+            val physicalPaths = if (binding?.first == scope) indexedFiles.map { it.path } else emptyList()
+            val physicalSizes = indexedFiles.mapTo(HashSet()) { it.size }
+            // The indexed files of the NAS set up now are not read yet: a file may be one of them.
+            val seenNow = if (binding == current.diffIndexBinding()) seen else emptyMap()
             val (files, index) = withContext(Dispatchers.IO) {
                 database.withTransaction { imports.allFiles() to imports.allIndex() }
             }
@@ -601,13 +611,13 @@ class AppContainer(private val context: Context) {
                 diffEvidence.compareAndSet(evidence, DiffEvidence(null, null))
             }
             if (valid) {
-                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             } else if (saved.saved != null) {
-                DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths).let {
+                DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths, seenNow, physicalSizes).let {
                     if (it.cacheProblem == null) it.copy(cacheProblem = saved.problem) else it
                 }
             } else {
-                DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths).copy(cacheProblem = saved.problem)
+                DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             }
         }.combine(shownExclusions) { snapshot, rules -> snapshot.marked(rules) }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
@@ -633,9 +643,9 @@ class AppContainer(private val context: Context) {
                 var nas: NasEvidence? = null
                 val scope = current.diffScope()
                 if (current.targetState != BackupTargetState.NONE && current.canConnect && scope != null) {
-                    val (result, facts) = nasVerifier().verifyWithFacts(current)
+                    val (result, facts, outside) = nasVerifier().verifyWithFacts(current)
                     if (result is VerifyResult.Checked) {
-                        val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key })
+                        val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key }, outside)
                         nas = checked
                         // The check itself moved rows between DONE and NAS_GONE: the scan still proves their phone side.
                         phone = phone?.let { evidence ->
@@ -787,6 +797,9 @@ class AppContainer(private val context: Context) {
     /** Why the queued NAS deletes wait now, as the last run found; null while none waits. Set by [NasDeleteWorker]. */
     val nasDeleteWait = MutableStateFlow<WaitReason?>(null)
 
+    /** NAS paths the NAS acknowledged removing in a queued delete; app-wide, so runs of any age report to the open gallery. No replay. */
+    private val nasRemovedPaths = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
     /** One run over the queued NAS deletes, each on its own new NAS connection. */
     fun nasDeleteRunner() = NasDeleteRunner(
         queue = nasDeletes,
@@ -799,6 +812,7 @@ class AppContainer(private val context: Context) {
         mediaScanLock = mediaScanLock,
         nasLock = nasLock,
         phoneStates = phoneTrash::state,
+        nasRemoved = { path -> nasRemovedPaths.tryEmit(path) },
     )
 
     /**
@@ -876,6 +890,8 @@ class AppContainer(private val context: Context) {
             ::executeDelete,
             onFailed = { Log.w(PhoneTrash.TAG, "Delete failed", it) },
             executeBatch = { plan -> deleteExecutor.executeBatch(plan) { operations.tryEnter() } },
+            visible = phoneTrash.visible,
+            phoneState = phoneTrash::state,
         )
     }
 
@@ -992,6 +1008,12 @@ class AppContainer(private val context: Context) {
     /** The last applied phone scan with the rows taken together with it, under [mediaScanLock]; null after a failed scan. */
     @Volatile
     private var lastScan: PhoneScan? = null
+
+    /**
+     * The rows whose files the last phone scan really saw, as they were then; empty after a failed scan. A row can stay
+     * after its file left the phone, so a row alone does not tell that. For display only, never proof.
+     */
+    private val seenOnPhone = MutableStateFlow<Map<String, RowFingerprint>>(emptyMap())
 
     private data class PhoneScan(val keys: Set<String>, val evidence: PhoneEvidence, val rows: List<BackupFileEntity>)
 
@@ -1190,19 +1212,27 @@ class AppContainer(private val context: Context) {
                 val keys = scanned.mapTo(HashSet()) { it.key }
                 val covers = mediaScope(current.includeVideos)
                 if (!exclusionCarrier.beforeScan(scanned, covers)) throw IOException("Photo exclusions not updated")
-                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
+                dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers) { it.isInNasRoot(current) }
                 scanEpoch++
                 val open = openLocal()
-                onSettled(dao.settleMoves(MediaStoreScanner.SOURCE, keys, covers) { e -> open(e).open().use { Sha256.of(it).hex } })
+                val settled = dao.settleMoves(
+                    MediaStoreScanner.SOURCE, keys, covers, { it.isInNasRoot(current) }, exclusionCarrier::beforeMove,
+                ) { e -> open(e).open().use { Sha256.of(it).hex } }
+                onSettled(settled)
+                if (settled.blocked) throw IOException("Photo exclusions not updated")
                 val rows = dao.bySource(MediaStoreScanner.SOURCE)
                 val presence = updatePresence(keys, current.includeVideos, rows)
                 PhoneScan(
                     keys.toSet(), PhoneEvidence(scanEpoch, System.currentTimeMillis(), presence, rows.associate { it.key to RowFingerprint.of(it) }),
                     rows.toList(),
-                ).also { lastScan = it }
+                ).also { scan ->
+                    lastScan = scan
+                    seenOnPhone.value = scan.evidence.rows.filterKeys { it in keys }
+                }
             } catch (e: Exception) {
                 phonePresence.value = null
                 lastScan = null
+                seenOnPhone.value = emptyMap()
                 diffEvidence.value = DiffEvidence(null, null)
                 when (e) {
                     is SecurityException -> null
@@ -1241,11 +1271,12 @@ class AppContainer(private val context: Context) {
     }
 
     /**
-     * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued. Files the
-     * user excluded are left alone: queuing drops their NAS path, and no upload would follow.
+     * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued, or
+     * null when the exclusions cannot be read: then nothing is queued. Files the user excluded are left alone: queuing drops
+     * their NAS path, and no upload would follow.
      */
-    suspend fun backUpMissingAgain(keys: List<String>): Int = withContext(Dispatchers.IO) {
-        val rules = exclusionsNow() ?: return@withContext 0
+    suspend fun backUpMissingAgain(keys: List<String>): Int? = withContext(Dispatchers.IO) {
+        val rules = exclusionsNow() ?: return@withContext null
         keys.chunked(MAX_KEYS).sumOf { chunk ->
             val allowed = if (rules.isEmpty) chunk else chunk.filterNot { key -> database.files().get(key)?.let(rules::excludes) == true }
             database.files().rebackup(allowed)
@@ -1336,7 +1367,8 @@ class AppContainer(private val context: Context) {
     /** Queues the phone file of [row] for a new backup and starts it with [startBackup]; null when queued. */
     private suspend fun backUpAgain(row: BackupFileEntity, startBackup: (NasSettings) -> Unit): MissingBlock? {
         exclusionBlock(row)?.let { return it }
-        if (backUpMissingAgain(listOf(row.key)) == 0) return MissingBlock.CHANGED
+        val queued = backUpMissingAgain(listOf(row.key)) ?: return MissingBlock.FAILED
+        if (queued == 0) return MissingBlock.CHANGED
         startBackup(settings.current())
         return null
     }
@@ -1386,7 +1418,7 @@ class AppContainer(private val context: Context) {
                     if (path == null || snapshot.sha256 == null) return@use null
                     if (!baseThere(path)) return@use MissingBlock.UNKNOWN
                     val entry = statNas(path) ?: return@use MissingBlock.UNKNOWN
-                    // A NAS file of another size is no copy of this one either (see NasVerifier); a photo upload never overwrites it; a changed file in a chosen folder replaces its older copy.
+                    // A NAS file of another size is no copy of this one either (see NasVerifier); a new backup never overwrites it.
                     if (entry.isPresent && (snapshot.size <= 0 || entry.get().size == snapshot.size)) MissingBlock.REAPPEARED else null
                 }
                 else -> MissingBlock.CHANGED
@@ -1467,7 +1499,8 @@ class AppContainer(private val context: Context) {
     fun phoneGalleryViewModel() = PhoneGalleryViewModel(
         scan = { scanPhoneMedia() },
         changes = MediaStoreChanges.of(context.contentResolver),
-        statuses = database.files().statuses(MediaStoreScanner.SOURCE),
+        statuses = phoneBackups(MediaStoreScanner.SOURCE, database.files().statuses(MediaStoreScanner.SOURCE), settings.settings)
+            .flowOn(Dispatchers.Default),
         locks = database.locks().locked(LockScope.PHONE),
         setLocked = { key, locked -> setLocked(LockScope.PHONE, key, locked) },
         byFolder = settings.settings.map { it.phoneByFolder }.distinctUntilChanged(),
@@ -1494,6 +1527,7 @@ class AppContainer(private val context: Context) {
         exclusions = shownExclusions,
         excludePhotos = { files -> exclusionStore.excludePhotos(files) },
         includePhotos = { keys -> exclusionStore.includePhotos(keys) },
+        warn = { message, cause -> Log.w(PHONE_GALLERY_TAG, message, cause) },
     )
 
     fun exclusionsViewModel() = ExclusionsViewModel(
@@ -1527,7 +1561,10 @@ class AppContainer(private val context: Context) {
         folderSortDescending = settings.settings.map { it.folderSortDescending }.distinctUntilChanged(),
         setFolderSortDescending = { v -> settings.update { it.copy(folderSortDescending = v) } },
         hidden = deletions.hidden,
-        deleted = deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
+        deleted = merge(
+            deletions.executed.filter { it.nasDeleted }.mapNotNull { it.plan.nasPath },
+            nasRemovedPaths,
+        ),
         startRestore = ::startRestore,
         onRestoreFailed = { Log.w(RESTORE_TAG, "Cannot queue the restore", it) },
         presence = phonePresence,
@@ -1562,9 +1599,7 @@ class AppContainer(private val context: Context) {
             backedUpUris = { path -> database.files().urisFor(path).filter { it.startsWith("content://") } },
             index = RoomUploadIndex(database.contentIndex()),
             knownCapturedAt = database.contentIndex()::knownCapturedAt,
-            recordBackedUp = { entity ->
-                database.files().recordRestored(entity).forEach { old -> database.locks().move(LockScope.PHONE, old, entity.key) }
-            },
+            recordBackedUp = database.files()::recordRestored,
             mediaScanLock = mediaScanLock,
             warn = { Log.w(RESTORE_TAG, it) },
         )
@@ -1644,7 +1679,10 @@ class AppContainer(private val context: Context) {
         // The rows are only read while something is excluded.
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val excluded = shownExclusions.flatMapLatest { rules ->
-            if (rules.isEmpty) flowOf(emptyList()) else dao.withoutBackup(MediaStoreScanner.SOURCE).map { rows -> rows.filter(rules::excludes) }
+            if (rules.isEmpty) flowOf(emptyList())
+            else combine(dao.withoutBackup(MediaStoreScanner.SOURCE), dao.backedUp(MediaStoreScanner.SOURCE)) { without, backedUp ->
+                (without + backedUp).filter(rules::excludes)
+            }
         }.flowOn(Dispatchers.Default)
         return StatusViewModel(
             settings = settings.settings,
@@ -1659,12 +1697,14 @@ class AppContainer(private val context: Context) {
             },
             inventory = inventory,
             excluded = excluded,
+            conditions = DeviceConditionsMonitor(context).observe(),
         )
     }
 
     private companion object {
         const val RESTORE_TAG = "NasBackupRestore"
         const val MISSING_TAG = "NasBackupMissing"
+        const val PHONE_GALLERY_TAG = "NasBackupPhoneGallery"
 
         const val MISSING_DEBOUNCE_MS = 1_000L
         const val MAX_KEYS = 500

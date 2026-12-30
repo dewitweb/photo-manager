@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-No release has been published yet. Only the latest version on the `main` branch receives security fixes. Once releases exist, only the latest release will receive fixes.
+Only the latest published release receives security fixes.
 
 ## Reporting a vulnerability
 

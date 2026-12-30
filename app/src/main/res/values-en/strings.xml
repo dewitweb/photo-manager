@@ -18,6 +18,10 @@
     <string name="attention_exclusions_unreadable">The app cannot read which photos and videos are excluded. The backup of photos and videos has stopped.</string>
     <string name="attention_media_unreadable">The photos and videos could not be read. Nothing was backed up; the app will try again later.</string>
     <string name="attention_folder_unreadable">No longer have access to folder(s): %1$s. Select them again in settings.</string>
+    <plurals name="attention_not_copied">
+        <item quantity="one">1 file with a copy in an earlier NAS folder could not be put in the NAS folder that is set now. The next backup tries again.</item>
+        <item quantity="other">%1$d files with a copy in an earlier NAS folder could not be put in the NAS folder that is set now. The next backup tries again.</item>
+    </plurals>
 
     <string name="tab_phone">Phone</string>
     <string name="tab_nas">NAS</string>
@@ -65,7 +69,8 @@
     <string name="delete_failed_nas">The NAS is not reachable. The photo on the NAS is preserved.</string>
     <string name="delete_failed_after_phone">Deleted from phone. The photo on the NAS is preserved.</string>
     <string name="delete_cancelled">Deletion cancelled.</string>
-    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. Wait for the backup, then try again.</string>
+    <string name="delete_changed_waiting">Nothing was deleted. The photo changed, is gone or could not be read while the delete waited. Check the photo and try again.</string>
+    <string name="delete_backup_unproven">Not deleted. The photo changed after the backup or is no longer safely on the NAS. If the NAS copy is missing, first choose Back up again under Status, View deleted files. Then wait for the backup and try again.</string>
     <string name="delete_nas_deleting">Not deleted. The copy of this photo on the NAS is being deleted now. Check afterwards whether the photo is still on the NAS.</string>
     <string name="delete_nas_delete_open">Not deleted. An earlier request to delete the NAS copy of this photo is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
     <string name="delete_trash_unknown">It is not known whether the photo is in the phone\'s trash. Check Android\'s trash.</string>
@@ -81,12 +86,13 @@
     <string name="delete_nas_unrecorded">Deleted from the NAS, but the app could not record this. Is the request still open under Status, Differences between phone and NAS? Then close it after one hour. After that, tap Verify NAS under Status to update it.</string>
     <string name="delete_trashed_without_backup">The photo is in the phone\'s trash, but the app has no proof of a backup of this version. Restore it from the trash to keep it.</string>
     <string name="delete_not_on_nas_title">Not yet safely on NAS</string>
-    <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes.</string>
+    <string name="delete_not_on_nas">This photo is not yet safely on the NAS and will remain on the phone. Wait for the backup, or choose in Settings what swiping left deletes. If the NAS copy is missing, first choose Back up again under Status, View deleted files.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Also on the phone</string>
     <string name="delete_phone_copies">This photo is also still on the phone. Every choice below deletes the file on the NAS. Cancel deletes nothing. What do you want to do with the photo on the phone?</string>
     <string name="delete_phone_copies_delete">Also delete from phone</string>
     <string name="delete_phone_copies_exclude">Keep on phone, don\'t back up anymore</string>
+    <string name="delete_phone_copies_while_excluded">Keep on phone, no backup while the photo is excluded</string>
     <string name="delete_phone_copies_back_up">Keep on phone, back up again next time</string>
     <string name="delete_confirm_nas_title">Delete from the NAS?</string>
     <string name="delete_confirm_nas">This NAS file will be deleted. The app knows no copy of this file on the phone.</string>
@@ -153,8 +159,8 @@
         <item quantity="other">%1$d were not deleted and are still on the phone.</item>
     </plurals>
     <plurals name="delete_batch_done_unproven">
-        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup.</item>
-        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup.</item>
+        <item quantity="one">%1$d changed after the backup or is no longer safely on the NAS; wait for the backup. If the NAS copy is missing, first choose Back up again under Status.</item>
+        <item quantity="other">%1$d changed after the backup or are no longer safely on the NAS; wait for the backup. If the NAS copy is missing, first choose Back up again under Status.</item>
     </plurals>
     <plurals name="delete_batch_done_nas_deleting">
         <item quantity="one">The NAS copy of %1$d is being deleted now.</item>
@@ -192,6 +198,7 @@
         <item quantity="one">%1$d delete was not recorded in the app; the next check updates this.</item>
         <item quantity="other">%1$d deletes were not recorded in the app; the next check updates this.</item>
     </plurals>
+    <string name="delete_batch_changed_waiting">Nothing was deleted. One or more items changed, are gone or could not be read while the delete waited. Check the selection and try again.</string>
     <string name="delete_batch_retry">Select them again to try again.</string>
     <string name="delete_batch_retry_after_update">An app update is being installed; try the rest again after the update.</string>
     <string name="manage_media_title">Manage media</string>
@@ -209,15 +216,23 @@
     <string name="status_not_configured">First configure the connection to your NAS.</string>
     <string name="status_go_to_settings">Go to settings</string>
     <string name="status_done">Safely on NAS</string>
+    <string name="status_other_folder">In an earlier NAS folder</string>
+    <string name="status_other_folder_explanation">These files are not in the NAS folder that is set now. The app does not count them as safe. The next backup also puts the files that are still on the phone and part of your backup in the folder that is set now. The old copies stay.</string>
     <string name="status_on_nas_at_verification">On NAS (last verification)</string>
     <string name="status_count_unknown">Unknown</string>
     <string name="status_pending">Still to be backed up</string>
     <string name="status_failed">Failed</string>
     <string name="status_excluded">Not backing up anymore</string>
     <string name="status_excluded_no_backup">Excluded, no backup</string>
+    <string name="status_excluded_other_folder">Excluded, in an earlier NAS folder</string>
     <string name="excluded_from_backup">Excluded from the backup</string>
     <string name="status_running">In progress: %1$d of %2$d</string>
-    <string name="status_waiting">Waiting for wifi or charging...</string>
+    <string name="status_waiting_battery">Battery too low (%1$d%%). The backup starts by itself when the phone is charged further.</string>
+    <string name="status_waiting_battery_unknown">Battery too low. The backup starts by itself when the phone is charged further.</string>
+    <string name="status_waiting_wifi">Waiting for unmetered Wi-Fi. The backup starts by itself when it is available.</string>
+    <string name="status_waiting_network">Waiting for a network connection.</string>
+    <string name="status_waiting_charging">Waiting for charging. The backup starts by itself when the phone starts charging.</string>
+    <string name="status_waiting_neutral">The backup is ready and starts by itself.</string>
     <string name="status_backup_now">Back up now</string>
     <string name="status_retry_failed">Retry failed files</string>
     <string name="status_verify_nas">Verify NAS</string>
@@ -230,6 +245,14 @@
         <item quantity="one">1 file is missing on the NAS. It will only be backed up again if you choose.</item>
         <item quantity="other">%1$d files are missing on the NAS. They will only be backed up again if you choose.</item>
     </plurals>
+    <plurals name="status_verify_present">
+        <item quantity="one">1 checked file is still on the NAS.</item>
+        <item quantity="other">%1$d checked files are still on the NAS.</item>
+    </plurals>
+    <plurals name="status_verify_not_checked">
+        <item quantity="one">1 file was not checked. It belongs to another NAS folder, or its folder is not there now.</item>
+        <item quantity="other">%1$d files were not checked. They belong to another NAS folder, or their folder is not there now.</item>
+    </plurals>
     <string name="status_missing">Deleted by another app</string>
     <string name="status_show_missing">View deleted files</string>
     <string name="status_phone_gone">Deleted from phone</string>
@@ -237,6 +260,7 @@
     <string name="missing_title">Files deleted by another app</string>
     <string name="missing_phone">Deleted from phone, still on NAS:</string>
     <string name="missing_phone_folder">Deleted from phone, still on NAS (can only be restored via NAS):</string>
+    <string name="missing_phone_outside">Removed from the phone; the copy is in an earlier NAS folder and was not checked:</string>
     <string name="missing_nas">Deleted from NAS, still on phone:</string>
     <string name="missing_both">Deleted from both phone and NAS (the app cannot restore them):</string>
     <plurals name="missing_more">
@@ -246,6 +270,7 @@
     <string name="missing_restore">Restore</string>
     <string name="missing_back_up_again">Back up again</string>
     <string name="missing_view_nas">View on NAS</string>
+    <string name="missing_exclusions_unreadable">The app cannot read which photos and videos are excluded. Nothing is backed up again. Try again later.</string>
     <string name="missing_view_phone">View on phone</string>
     <string name="missing_no_preview_folder">No preview: the app does not show files from backup folders here. View the copy on the NAS.</string>
     <string name="missing_no_preview_both">No preview: no copy is left to show.</string>
@@ -299,6 +324,7 @@
     <string name="diff_side_nas_only">Only on NAS</string>
     <string name="diff_side_phone_only">Only on phone</string>
     <string name="diff_side_both">On both</string>
+    <string name="diff_side_not_backed_up">Only on the phone, not backed up yet</string>
     <string name="diff_side_unknown">Unknown</string>
     <string name="diff_reason_not_backed_up">Not backed up yet: no known backup</string>
     <string name="diff_reason_backup_failed">Backup failed: no known backup</string>
@@ -450,7 +476,7 @@
     <string name="settings_summary_per_app">folder per app</string>
     <string name="settings_swipe_delete_title">Swipe left in Phone tab</string>
     <string name="settings_swipe_delete_phone_only">Delete only from phone</string>
-    <string name="settings_swipe_delete_phone_if_on_nas">Delete only from phone, and only if it\'s already safely on NAS</string>
+    <string name="settings_swipe_delete_phone_if_on_nas">Delete only from phone, and only if it\'s already safely on NAS according to the last backup and NAS check (also works offline)</string>
     <string name="settings_swipe_delete_phone_and_nas">Delete from both phone and NAS</string>
     <string name="settings_swipe_delete_ask">Always ask</string>
     <string name="settings_swipe_delete_local_only">Swiping left moves a photo to the phone\'s trash. You can undo it.</string>
@@ -462,6 +488,7 @@
     <string name="gallery_sort_ascending">Sort folders: 0-9, a-z</string>
     <string name="gallery_sort_descending">Sort folders: z-a, 9-0</string>
     <string name="gallery_phone_other_folder">Other</string>
+    <string name="gallery_phone_refresh">Refresh</string>
     <string name="settings_addresses">NAS addresses</string>
     <string name="settings_addresses_help">One per line, in order to try. For example 192.168.1.10 and then your external address or VPN address (optionally with :port).</string>
     <string name="settings_invalid_addresses">Invalid address: %1$s</string>
@@ -476,7 +503,18 @@
     <string name="settings_folders">Extra folders</string>
     <string name="settings_add_folder">Add folder</string>
     <string name="settings_remove_folder">Remove</string>
-    <string name="settings_when">When</string>
+    <string name="settings_conditions">Backup conditions</string>
+    <string name="settings_app_data">App data</string>
+    <string name="settings_conditions_battery">A backup also waits while the battery is low. Android decides when the battery is low.</string>
+    <string name="settings_summary_wifi_only">Wifi only</string>
+    <string name="settings_summary_any_network">Any network</string>
+    <string name="settings_summary_also_not_charging">also when not charging</string>
+    <string name="settings_summary_only_charging">only while charging</string>
+    <string name="settings_summary_db_and_settings">Database and settings on the NAS</string>
+    <string name="settings_summary_db_only">Only the database on the NAS</string>
+    <string name="settings_summary_settings_only">Only the settings on the NAS</string>
+    <string name="settings_summary_off">Off</string>
+    <string name="settings_app_data_settings">Settings</string>
     <string name="settings_wifi_only">Only over wifi</string>
     <string name="settings_charging_only">Only while charging</string>
     <string name="settings_include_videos">Include videos</string>
@@ -488,8 +526,8 @@
     <string name="problem_no_address">Enter at least one NAS address.</string>
     <string name="problem_no_username">Enter a username.</string>
     <string name="problem_no_password">Enter a password.</string>
-    <string name="problem_invalid_photo_dir">Choose a valid folder for photos (starts with /).</string>
-    <string name="problem_invalid_folder_dir">Choose a valid folder for extra folders (starts with /).</string>
+    <string name="problem_invalid_photo_dir">Enter a folder on the NAS for \"Folder for photos and videos\" (starts with /). Your photos and videos go there.</string>
+    <string name="problem_invalid_folder_dir">Enter a folder on the NAS for \"Folder for selected folders\" (starts with /). Your extra folders go there.</string>
     <string name="problem_duplicate_folder_name">Two extra folders have the same name.</string>
 
     <string name="test_ok">Connected via %1$s.</string>
@@ -502,12 +540,12 @@
     <string name="test_host_key_changed">%1$s is connecting with a different key than before.\n\nPreviously: %2$s\nNow: %3$s\n\nThis happens after reinstalling DSM, but could also mean someone is intercepting traffic. Only accept if you are sure this is your own NAS.</string>
     <string name="test_accept_key">This is my NAS</string>
     <string name="cancel">Cancel</string>
-    <string name="settings_db_backup">Database backup</string>
+    <string name="settings_db_backup">Database</string>
     <string name="settings_db_backup_enabled">Save app database to NAS daily (folder \"photomanager backup\")</string>
     <string name="db_backup_never">No database backup has been made yet.</string>
     <string name="db_backup_last_success">Last database backup: %1$s</string>
     <string name="db_backup_last_failure">Database backup failed on %1$s: %2$s</string>
-    <string name="db_backup_now">Back up database now</string>
+    <string name="db_backup_now">Save to the NAS now</string>
     <string name="db_backup_done">Database backup saved to NAS.</string>
     <string name="db_backup_failed">Database backup failed: %1$s</string>
     <string name="db_backup_not_decided">First choose whether to restore a database backup from this NAS.</string>
@@ -525,6 +563,12 @@
     <string name="db_restore_confirm">The backup from %1$s will be added to current data. Nothing will be overwritten or moved; restore or re-backup will be offered after.</string>
     <string name="db_restore_done">Database restored: %1$d on NAS, %2$d missing from NAS, %3$d excluded. Still to compare with this phone: %4$d.</string>
     <string name="db_restore_failed">Restore failed, nothing was changed: %1$s</string>
+    <string name="db_restore_not_compared">Database restored, but comparing it with this phone failed. The next backup does it again. (%1$s)</string>
+    <string name="db_restore_choice_not_saved">Database restored, but your choice for this NAS was not saved. Choose again. (%1$s)</string>
+    <string name="db_choice_not_saved">Your choice was not saved. Try again. (%1$s)</string>
+    <string name="db_offer_not_saved">The app could not save data on this phone: %1$s. Free up space and try again. Until then, no files are copied to the NAS.</string>
+    <string name="db_restore_waiting">A backup is running. The restore starts by itself when it is done.</string>
+    <string name="db_restore_target_changed">The NAS settings changed meanwhile. Nothing was restored. Choose a database backup again.</string>
     <string name="db_snapshot_newer">Created by a newer app version</string>
     <string name="db_snapshot_unusable">Corrupted or incomplete</string>
     <plurals name="db_snapshot_files">
@@ -656,7 +700,7 @@
     <string name="update_problem_not_newer">You already have the newest version.</string>
     <string name="update_problem_incompatible">The new version does not work on this Android version.</string>
     <string name="update_problem_signer">The new version is not signed with the same key as the installed app. To prevent data loss, the app does not install it.</string>
-    <string name="update_problem_debug_build">This app is a test version (debug). An official version cannot be installed over it. To switch, first make a database backup, remove the test version yourself and install the official version from the download page. The app never removes anything itself.</string>
+    <string name="update_problem_debug_build">This is the test version (debug). It is a separate app and does not get official updates. Install the official version from the download page; it installs next to the test version. Both apps have their own settings. Give the test version its own folder on the NAS.</string>
     <string name="update_problem_install_aborted">The installation was stopped. Nothing changed.</string>
     <string name="update_problem_install_blocked">Android refused the installation. Nothing changed.</string>
     <string name="update_problem_install_failed">The installation failed. Nothing changed.</string>
@@ -701,7 +745,7 @@
         <item quantity="other">%1$d rules</item>
     </plurals>
     <string name="exclusions_title">Exclusions</string>
-    <string name="exclusions_explain">Here you see and change what is left out of the backup. A switch that is on leaves the app or folder out. Excluded photos and videos are not backed up and are hidden in the Phone tab. Nothing is deleted on the phone or on the NAS. Existing backups stay. Files in an extra chosen folder are still backed up. An upload that is running is finished. Exclusions are not in the settings backup.</string>
+    <string name="exclusions_explain">Here you see and change what is left out of the backup. A switch that is on leaves the app or folder out. Excluded photos and videos are not backed up and are hidden in the Phone tab. Nothing is deleted on the phone or on the NAS. Existing backups stay. Excluded photos and videos in an extra chosen folder are still backed up through that folder. An upload that is running is finished. Exclusions are not in the settings backup.</string>
     <string name="exclusions_unreadable">The app cannot read the exclusions. You cannot change them now.</string>
     <string name="exclusions_no_scan">The phone has not been scanned yet. The counts appear when the scan is done.</string>
     <string name="exclusions_no_permission">No access to the photos and videos on the phone. That is why the counts are not known. You can still change the exclusions.</string>
@@ -725,7 +769,9 @@
         <item quantity="other">%1$d single photos and videos excluded</item>
     </plurals>
     <string name="exclusions_through">Through %1$s</string>
+    <string name="exclusions_partly_through">Partly through %1$s</string>
     <string name="exclusions_include">Include again</string>
+    <string name="exclusions_include_photo">Include %1$s again</string>
     <string name="exclusions_include_all">Include all again</string>
     <string name="exclusions_include_all_title">Include all again?</string>
     <string name="exclusions_include_all_text">All single photos and videos are backed up again. A folder or app rule still applies.</string>

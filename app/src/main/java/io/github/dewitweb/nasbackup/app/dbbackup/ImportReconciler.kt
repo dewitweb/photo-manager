@@ -8,13 +8,19 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.Move
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.data.Settled
 import io.github.dewitweb.nasbackup.app.data.UnmatchedExclusion
 import io.github.dewitweb.nasbackup.app.data.settleMoves
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 data class ReconcileResult(
@@ -47,18 +53,28 @@ class ImportReconciler(
     private val hash: (BackupFileEntity) -> String,
     /** The storage volumes mounted now ([android.provider.MediaStore.getExternalVolumeNames]). */
     private val mountedVolumes: () -> Set<String> = { setOf(PRIMARY_VOLUME) },
+    /** For logging: a stop may skip it, so change no data here; [settleMoves] moves the locks itself. */
     private val onSettled: suspend (Settled) -> Unit = {},
     private val mediaScanLock: Mutex = Mutex(),
     /** Called with a scan before it is applied, so the exclusions of single photos can follow their files; false: do not apply it. */
     private val beforeScan: suspend (List<ScannedFile>, (BackupFileEntity) -> Boolean) -> Boolean = { _, _ -> true },
+    /** See [settleMoves]. */
+    private val beforeMove: suspend (List<Move>) -> Boolean = { true },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val imports get() = database.imports()
 
     /**
      * [anyStorage]: the user's choice to compare also the files that were on storage this phone does not show now (an SD
      * card that is not inserted); they show as missing when not found.
+     * [inNasRoot]: whether the NAS copy of a row is in the NAS folder set up now.
+     * Scanning and hashing block, for minutes with many files, so this runs on [io] whatever thread the caller is on.
      */
-    suspend fun reconcile(includeVideos: Boolean, anyStorage: Boolean = false): ReconcileResult {
+    suspend fun reconcile(
+        includeVideos: Boolean, anyStorage: Boolean = false, inNasRoot: (BackupFileEntity) -> Boolean,
+    ): ReconcileResult = withContext(io) { compare(includeVideos, anyStorage, inNasRoot) }
+
+    private suspend fun compare(includeVideos: Boolean, anyStorage: Boolean, inNasRoot: (BackupFileEntity) -> Boolean): ReconcileResult {
         if (imports.unsettled().isEmpty() && imports.importedExclusions().isEmpty()) return ReconcileResult()
         val compared = HashSet<String>()
         mediaScanLock.withLock {
@@ -75,9 +91,10 @@ class ImportReconciler(
             val scope = covers(includeVideos)
             val covers = { e: BackupFileEntity -> !e.key.startsWith(IMPORTED_PREFIX) && scope(e) }
             if (!beforeScan(scanned, covers)) return result(compared)
-            dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers)
-            val settled = dao.settleMoves(MediaStoreScanner.SOURCE, present, covers, hash)
+            dao.applyScan(MediaStoreScanner.SOURCE, scanned, covers, inNasRoot)
+            val settled = dao.settleMoves(MediaStoreScanner.SOURCE, present, covers, inNasRoot, beforeMove, hash)
             if (settled != Settled()) onSettled(settled)
+            if (settled.blocked) return result(compared)
             val unreadable = settled.unreadable + applyExclusions(present, compared)
             if (unreadable == 0) {
                 val visible = if (anyStorage) ({ _: BackupFileEntity -> true }) else storageVisible()
@@ -119,6 +136,7 @@ class ImportReconciler(
         var unreadable = 0
         val matched = mutableListOf<Triple<BackupFileEntity, String, String>>()
         for (phone in imports.waitingWithoutHash().filter { it.key in present && it.size in bySize }) {
+            currentCoroutineContext().ensureActive()
             val sha = try {
                 hash(phone)
             } catch (_: IOException) {

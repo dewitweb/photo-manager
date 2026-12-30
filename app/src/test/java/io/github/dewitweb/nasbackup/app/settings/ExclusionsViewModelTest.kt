@@ -255,4 +255,26 @@ class ExclusionsViewModelTest {
         key = "${MediaStoreScanner.SOURCE}:$id", source = MediaStoreScanner.SOURCE, uri = "content://media/$id",
         name = path.substringAfterLast('/'), relativePath = path, size = 1, modifiedAt = 1, capturedAt = 1,
     )
+
+    @Test
+    fun `regression - a folder hidden by an app rule tells so, also when only a part of it is hidden`() = runTest {
+        rules.value = MediaExclusions(apps = setOf("camera", "Pictures"))
+        val state = scanned(vm(scan = { phone + file(5, "Pictures/p.jpg") }))
+
+        fun row(path: String) = state.folders.first { it.path == path }.let { it.excluded to it.through }
+        assertEquals(true to "Camera", row("DCIM/Camera"))
+        assertEquals(true to "Camera", row("DCIM/Camera/Sub"))
+        assertEquals(false to "Pictures", row("Pictures"))
+        assertEquals(false to null, row("Pictures/Screenshots"))
+    }
+
+    @Test
+    fun `regression - a single excluded photo shows the folder or app that also excludes it`() = runTest {
+        rules.value = MediaExclusions(folders = setOf("pictures"), apps = setOf("camera"), photos = phone.map(ExcludedPhoto::of).toSet())
+        val state = scanned(vm())
+        assertEquals(setOf("a.jpg" to "Camera", "b.jpg" to "Camera", "c.jpg" to "Camera", "s.png" to "Pictures"), state.photos.map { it.name to it.through }.toSet())
+
+        rules.value = MediaExclusions(photos = rules.value.photos)
+        assertEquals(setOf(null), scanned(vm()).photos.map { it.through }.toSet())
+    }
 }

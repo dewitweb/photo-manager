@@ -10,14 +10,19 @@ import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
 import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
-/** Which copies of one photo/video a refresh in this process proved; UNKNOWN whenever that proof is missing, old or for other content. */
-enum class DiffSide { PHONE_ONLY, NAS_ONLY, BOTH, UNKNOWN }
+/**
+ * Which copies of one photo/video a refresh in this process proved; UNKNOWN whenever that proof is missing, old or for
+ * other content. NOT_BACKED_UP is no proof: the last phone scan saw the file and the app knows no backup of it. It is
+ * derived for display only, never saved, and allows no action on the file.
+ */
+enum class DiffSide { PHONE_ONLY, NAS_ONLY, BOTH, NOT_BACKED_UP, UNKNOWN }
 
 enum class DiffReason {
     NOT_BACKED_UP, BACKUP_FAILED, EXCLUDED, NOT_VERIFIED, PHONE_UNKNOWN, IMPORT_UNSETTLED, NO_PHONE_RECORD, NAS_MISSING,
@@ -38,7 +43,7 @@ data class DiffEntry(
     val deletedInApp: Boolean,
     val intentId: String?,
     val viewOnly: Boolean = false,
-    /** The user excluded this file from the backup. Display only: it changes no [side], proof or saved comparison. */
+    /** The user excluded this file from the backup. Display only: it changes no proof or saved comparison; see [marked]. */
     val excluded: Boolean = false,
 ) {
     /** [reason] as told to the user: a file without a NAS copy that the user excluded is not reported as a problem. */
@@ -66,10 +71,20 @@ data class DiffSnapshot(
     val intentionalNasOnly: Int get() = entries.count { it.side == DiffSide.NAS_ONLY && it.deletedInApp }
 }
 
-/** This snapshot with the files that [exclusions] leave out of the backup marked. */
+/**
+ * This snapshot with the files that [exclusions] leave out of the backup marked. NOT_BACKED_UP says that a file still has to
+ * be backed up, so an excluded file is not in it; it is UNKNOWN, like every other file without a proven side.
+ */
 fun DiffSnapshot.marked(exclusions: MediaExclusions): DiffSnapshot =
     if (exclusions.isEmpty) this else copy(
-        entries = entries.map { entry -> if (entry.row != null && exclusions.excludes(entry.row)) entry.copy(excluded = true) else entry },
+        entries = entries.map { entry ->
+            when {
+                entry.row == null || !exclusions.excludes(entry.row) -> entry
+                entry.side == DiffSide.NOT_BACKED_UP ->
+                    entry.copy(side = DiffSide.UNKNOWN, reason = entry.reason ?: DiffReason.NOT_BACKED_UP, excluded = true)
+                else -> entry.copy(excluded = true)
+            }
+        },
     )
 
 /** A refresh running, or why the last one did not check the NAS. */
@@ -91,14 +106,20 @@ data class RowFingerprint(
 /** What one NAS check found for row [key]: [present] at [remotePath]; [status] is the row's status right after that check. */
 data class NasFact(val key: String, val remotePath: String, val sha256: String?, val status: BackupStatus, val present: Boolean)
 
-/** The facts of one successful NAS check in this process, for the NAS set up as [scope]. */
-data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, NasFact>)
+/**
+ * The facts of one successful NAS check in this process, for the NAS set up as [scope]. [outside]: the rows (key to NAS
+ * path) that check says nothing about because their copy is not in the NAS folder set up now; they stay UNKNOWN.
+ */
+data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, NasFact>, val outside: Map<String, String> = emptyMap())
 
 /** One applied phone scan of this process ([generation]) with the rows as they were then. */
 data class PhoneEvidence(val generation: Long, val at: Long, val presence: PhonePresenceIndex, val rows: Map<String, RowFingerprint>)
 
 /** The statuses a NAS check moves between; it never changes whether the phone file is there. */
 private val CHECKED = setOf(BackupStatus.DONE, BackupStatus.NAS_GONE, BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE)
+
+/** The statuses of a file that still has to be backed up; a failed upload and a retry move between them. */
+private val WAITING = setOf(BackupStatus.PENDING, BackupStatus.FAILED)
 
 private val BackupStatus.phoneGone get() = this == BackupStatus.PHONE_GONE || this == BackupStatus.BOTH_GONE
 
@@ -129,7 +150,8 @@ object DifferencesIndex {
 
     fun completeNasCheck(rows: List<BackupFileEntity>, nas: NasEvidence): Boolean =
         rows.filter { it.status in CHECKED && it.remotePath != null }.all { row ->
-            nas.facts[row.key]?.let { it.remotePath == row.remotePath && it.sha256 == row.sha256 && it.status == row.status } == true
+            nas.outside[row.key] == row.remotePath ||
+                nas.facts[row.key]?.let { it.remotePath == row.remotePath && it.sha256 == row.sha256 && it.status == row.status } == true
         }
 
     fun comparison(
@@ -165,15 +187,17 @@ object DifferencesIndex {
         intents: List<PendingNasDelete>,
         saved: SavedComparison,
         physicalPaths: List<String> = emptyList(),
+        seen: Map<String, RowFingerprint> = emptyMap(),
+        physicalSizes: Set<Long> = emptySet(),
     ): DiffSnapshot {
-        val unknown = build(rows, index, null, null, scope, intents, physicalPaths)
+        val unknown = build(rows, index, null, null, scope, intents, physicalPaths, seen, physicalSizes)
         if (scope == null || scope != saved.scope) return unknown.copy(cacheProblem = DiffCacheProblem.SCOPE_CHANGED)
         return unknown.copy(
             checkedAt = saved.checkedAt, scannedAt = saved.scannedAt, scope = saved.scope, cached = true,
             entries = unknown.entries.map { entry ->
                 val row = entry.row
                 val previous = row?.let { saved.rows[it.key] }
-                if (row != null && previous != null && previous.fingerprint == RowFingerprint.of(row)) {
+                if (entry.side == DiffSide.UNKNOWN && row != null && previous != null && previous.fingerprint == RowFingerprint.of(row)) {
                     entry.copy(side = previous.side, reason = previous.reason)
                 } else entry
             },
@@ -182,8 +206,10 @@ object DifferencesIndex {
 
     /**
      * Compares every row with the evidence of this process. BOTH, PHONE_ONLY and NAS_ONLY need a NAS fact and a phone scan
-     * for this very row (same status, NAS path and content) and, for the NAS, the NAS set up now ([scope]). Files not
-     * backed up, imports not compared yet and NAS files without a row are always UNKNOWN.
+     * for this very row (same status, NAS path and content) and, for the NAS, the NAS set up now ([scope]). Imports not
+     * compared yet and NAS files without a row are always UNKNOWN. Files not backed up are NOT_BACKED_UP when [seen], the
+     * rows whose files the last phone scan really saw, has this very row and no known NAS file ([index], [physicalSizes])
+     * has its size; else UNKNOWN.
      */
     fun build(
         rows: List<BackupFileEntity>,
@@ -193,15 +219,41 @@ object DifferencesIndex {
         scope: String?,
         intents: List<PendingNasDelete>,
         physicalPaths: List<String> = emptyList(),
+        seen: Map<String, RowFingerprint> = emptyMap(),
+        physicalSizes: Set<Long> = emptySet(),
     ): DiffSnapshot {
         val checked = nas?.takeIf { scope != null && it.scope == scope }
         val open = intents.filterNot { it.state.terminal }.associateBy({ it.nasPath }, { it.id })
-        val entries = rows.mapTo(ArrayList()) { entry(it, phone, checked, open) }
+        val notBackedUp = notBackedUp(rows, seen, index.mapTo(HashSet(physicalSizes)) { it.size })
+        val entries = rows.mapTo(ArrayList()) { row ->
+            val entry = entry(row, phone, checked, open)
+            if (row.key !in notBackedUp) entry
+            else entry.copy(side = DiffSide.NOT_BACKED_UP, reason = entry.reason.takeIf { it == DiffReason.BACKUP_FAILED })
+        }
         val tracked = rows.mapNotNullTo(HashSet()) { it.remotePath }
         (index.map { it.remotePath } + physicalPaths).distinct().filter { it !in tracked }.forEach { path ->
             entries += DiffEntry("nas:$path", DiffSide.UNKNOWN, DiffReason.NO_PHONE_RECORD, null, path, false, open[path])
         }
         return DiffSnapshot(checked?.at, phone?.at, entries, scope = checked?.scope, inventoryScope = scope)
+    }
+
+    /**
+     * The keys of the photos/videos on the phone without a known backup. A file with a size of [nasSizes] (known NAS
+     * files), of a restored record not compared yet, or of a backed-up file the scan did not see can be that same file, so
+     * it is left out. A failed upload or a retry since the scan does not change which file it is.
+     */
+    private fun notBackedUp(rows: List<BackupFileEntity>, seen: Map<String, RowFingerprint>, nasSizes: Set<Long>): Set<String> {
+        if (seen.isEmpty()) return emptySet()
+        val maybeBackedUp = rows.filter { row ->
+            row.lastError == IMPORT_UNSETTLED || row.key !in seen &&
+                (row.remotePath != null && !row.hasOlderCopy || row.status == BackupStatus.DONE || row.status == BackupStatus.NAS_GONE)
+        }.mapTo(HashSet(nasSizes)) { it.size }
+        return rows.filter { row ->
+            val now = RowFingerprint.of(row)
+            val scanned = seen[row.key]
+            row.source == MediaStoreScanner.SOURCE && row.status in WAITING && row.remotePath == null && now.marker == null &&
+                scanned != null && scanned.status in WAITING && scanned.copy(status = row.status) == now && row.size !in maybeBackedUp
+        }.mapTo(HashSet()) { it.key }
     }
 
     private fun entry(row: BackupFileEntity, phone: PhoneEvidence?, nas: NasEvidence?, open: Map<String, String>): DiffEntry {

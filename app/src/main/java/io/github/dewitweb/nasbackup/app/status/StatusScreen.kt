@@ -82,6 +82,10 @@ fun StatusScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Count(stringResource(R.string.status_done), state.done, "countDone")
+                    if (state.inOtherFolder > 0) {
+                        Count(stringResource(R.string.status_other_folder), state.inOtherFolder, "countOtherFolder")
+                        Text(stringResource(R.string.status_other_folder_explanation), style = MaterialTheme.typography.bodySmall)
+                    }
                     Count(stringResource(R.string.status_on_nas_at_verification), state.onNasAtVerification, "countOnNasAtVerification")
                     state.indexedNasPaths?.let {
                         Row(Modifier.fillMaxWidth()) {
@@ -92,6 +96,9 @@ fun StatusScreen(
                     Count(stringResource(R.string.status_pending), state.pending, "countPending")
                     Count(stringResource(R.string.status_failed), state.failed, "countFailed")
                     if (state.excluded > 0) Count(stringResource(R.string.status_excluded_no_backup), state.excluded, "countExcluded")
+                    if (state.excludedInOtherFolder > 0) {
+                        Count(stringResource(R.string.status_excluded_other_folder), state.excludedInOtherFolder, "countExcludedOtherFolder")
+                    }
                     if (state.missing > 0) {
                         Count(stringResource(R.string.status_missing), state.missing, "countMissing")
                         OutlinedButton(onClick = onShowMissing, modifier = Modifier.testTag("showMissing")) {
@@ -110,7 +117,7 @@ fun StatusScreen(
             }
         }
         if (state.waiting) {
-            item { Text(stringResource(R.string.status_waiting), Modifier.testTag("waiting")) }
+            item { WaitingText(state.waitingReasons) }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,14 +166,39 @@ internal fun verifyText(result: VerifyResult, excluded: Int = 0): String = when 
     is VerifyResult.Checked -> {
         val left = excluded.coerceIn(0, result.missing)
         val missing = result.missing - left
-        if (missing == 0) {
-            pluralStringResource(R.plurals.status_verify_ok, result.checked - left, result.checked - left)
-        } else {
-            pluralStringResource(R.plurals.status_verify_missing, missing, missing)
+        val found = result.checked - left
+        val checked = when {
+            missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, missing, missing)
+            result.notChecked == 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
+            found > 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
+            else -> null
         }
+        val notChecked = if (result.notChecked == 0) null else pluralStringResource(R.plurals.status_verify_not_checked, result.notChecked, result.notChecked)
+        listOfNotNull(checked, notChecked).joinToString(" ")
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)
+}
+
+@Composable
+private fun WaitingText(reasons: List<WaitingReason>) {
+    Column(Modifier.testTag("waiting"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (reasons.isEmpty()) {
+            Text(stringResource(R.string.status_waiting_neutral), Modifier.testTag("waitingNeutral"))
+        }
+        reasons.forEach { reason ->
+            when (reason) {
+                is WaitingReason.BatteryLow -> Text(
+                    reason.percent?.let { stringResource(R.string.status_waiting_battery, it) }
+                        ?: stringResource(R.string.status_waiting_battery_unknown),
+                    Modifier.testTag("waitingBattery"),
+                )
+                WaitingReason.NoNetwork -> Text(stringResource(R.string.status_waiting_network), Modifier.testTag("waitingNetwork"))
+                WaitingReason.NoWifi -> Text(stringResource(R.string.status_waiting_wifi), Modifier.testTag("waitingWifi"))
+                WaitingReason.NotCharging -> Text(stringResource(R.string.status_waiting_charging), Modifier.testTag("waitingCharging"))
+            }
+        }
+    }
 }
 
 @Composable

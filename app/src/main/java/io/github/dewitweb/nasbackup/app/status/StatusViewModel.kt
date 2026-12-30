@@ -14,18 +14,22 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class StatusUiState(
     val configured: Boolean = false,
     val done: Int = 0,
+    /** Backed-up files whose NAS copy is not in the NAS folder set up now: neither safe nor waiting. */
+    val inOtherFolder: Int = 0,
     /** Tracked backup records found on the NAS at the last successful verification. */
     val onNasAtVerification: Int? = null,
     val indexedNasPaths: Long? = null,
@@ -35,10 +39,14 @@ data class StatusUiState(
     val missing: Int = 0,
     /** Files on the phone without a backup because the user excluded them; not part of the counts above. */
     val excluded: Int = 0,
+    /** Excluded files on the phone whose NAS copy is in an earlier NAS folder: not in [inOtherFolder], as no backup copies them. */
+    val excludedInOtherFolder: Int = 0,
     /** Non-null while a backup is running: files done / total in this run. */
     val running: Pair<Int, Int>? = null,
     /** A backup is queued and waiting for its conditions (e.g. Wi-Fi or charging). */
     val waiting: Boolean = false,
+    /** Conditions known to be missing while [waiting]; empty when none is known to be missing. */
+    val waitingReasons: List<WaitingReason> = emptyList(),
     val failedFiles: List<BackupFileEntity> = emptyList(),
     val verifying: Boolean = false,
     /** Result of the last "check NAS", until the next check. */
@@ -68,8 +76,9 @@ class StatusViewModel(
     /** Checks the NAS; with how many of the missing files are excluded ([excludedMissing]). */
     private val verifyNas: suspend (NasSettings) -> Pair<VerifyResult, Int>,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
-    /** The phone files without a backup that the user excluded; see [io.github.dewitweb.nasbackup.app.data.BackupFileDao.withoutBackup]. */
+    /** The excluded phone files that are on the phone, with or without a backup; backed-up ones only matter in an earlier NAS folder. */
     excluded: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
+    conditions: Flow<DeviceConditions> = flowOf(DeviceConditions()),
 ) : ViewModel() {
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
@@ -88,19 +97,28 @@ class StatusViewModel(
                 }
                 val previous = currentSettings.value
                 val changed = previous != null && previous.scope != scope
-                if (changed) verification.value = verification.value.copy(onNasAtVerification = null)
+                if (changed) verification.value = verification.value.copy(onNasAtVerification = null, result = null)
                 currentSettings.value = SettingsSnapshot(settings, scope, (previous?.generation ?: 0L) + if (changed) 1L else 0L)
             }
         }
     }
 
+    /** The queued on-demand backup, if any; its constraints decide which conditions it waits for. */
+    private val queuedNow: Flow<WorkInfo?> = workInfos.map { works ->
+        works.firstOrNull { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags }
+    }
+
     private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
         val s = snapshot?.settings
-        val byStatus = c.associate { it.status to it.count }
+        val byStatus = c.groupBy { it.status }.mapValues { (_, counts) -> counts.sumOf { it.count } }
+        // While the settings are not read yet, a file counts as neither.
+        val doneInRoot = c.filter { it.status == BackupStatus.DONE }.groupBy { s?.isInNasRoot(it.source, it.remotePath) }
+            .mapValues { (_, counts) -> counts.sumOf { it.count } }
         val running = works.firstOrNull { it.state == WorkInfo.State.RUNNING }
         StatusUiState(
             configured = s?.problems()?.isEmpty() == true,
-            done = byStatus[BackupStatus.DONE] ?: 0,
+            done = doneInRoot[true] ?: 0,
+            inOtherFolder = doneInRoot[false] ?: 0,
             onNasAtVerification = if (snapshot?.scope != null && snapshot.generation == v.generation) v.onNasAtVerification else null,
             pending = byStatus[BackupStatus.PENDING] ?: 0,
             failed = byStatus[BackupStatus.FAILED] ?: 0,
@@ -114,21 +132,28 @@ class StatusViewModel(
         )
     }
 
-    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings) { state, count, settings ->
-        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second)
-    }.combine(excluded) { state, rows -> state.without(rows) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
+    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings, conditions, queuedNow) { state, count, settings, device, queued ->
+        val reasons = if (state.waiting && queued != null) missingConditions(queued.constraints, device) else emptyList()
+        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons) to settings?.settings
+    }.combine(excluded) { (state, settings), rows -> state.without(rows, settings) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
 
     /** Takes the excluded [rows] out of the counts and the list; the counts can be a moment older than the rows. */
-    private fun StatusUiState.without(rows: List<BackupFileEntity>): StatusUiState {
+    private fun StatusUiState.without(rows: List<BackupFileEntity>, settings: NasSettings?): StatusUiState {
         if (rows.isEmpty()) return this
-        val byStatus = rows.groupingBy { it.status }.eachCount()
-        val keys = rows.mapTo(HashSet()) { it.key }
+        val (backedUp, noBackup) = rows.partition { it.status == BackupStatus.DONE }
+        val byStatus = noBackup.groupingBy { it.status }.eachCount()
+        val keys = noBackup.mapTo(HashSet()) { it.key }
+        // The next backup does not copy these to the folder set now, so they are not among the files that says that of.
+        val elsewhere = if (settings == null) 0 else backedUp.count { !it.isInNasRoot(settings) }
         fun left(count: Int, status: BackupStatus) = (count - (byStatus[status] ?: 0)).coerceAtLeast(0)
         return copy(
+            inOtherFolder = (inOtherFolder - elsewhere).coerceAtLeast(0),
             pending = left(pending, BackupStatus.PENDING),
             failed = left(failed, BackupStatus.FAILED),
             missing = left(missing, BackupStatus.NAS_GONE),
-            excluded = rows.size,
+            excluded = noBackup.size,
+            excludedInOtherFolder = elsewhere,
             failedFiles = failedFiles.filterNot { it.key in keys },
         )
     }
@@ -152,11 +177,12 @@ class StatusViewModel(
         viewModelScope.launch {
             val (result, excluded) = verifyNas(snapshot.settings)
             val current = currentSettings.value
-            val count = if (result is VerifyResult.Checked && current != null && current.scope == snapshot.scope && current.generation == snapshot.generation) {
-                result.checked - result.missing
-            } else {
-                null
+            // A check that ends after the NAS scope changed stores no result; running still ends.
+            if (current == null || current.scope != snapshot.scope || current.generation != snapshot.generation) {
+                verification.value = Verification()
+                return@launch
             }
+            val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
             verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation, excluded = excluded)
         }
     }

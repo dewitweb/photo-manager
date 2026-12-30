@@ -59,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -112,7 +113,7 @@ class ViewerHostTest {
     private val path = "/photo/a.jpg"
     private val other = "/photo/b.jpg"
     private val plans = CopyOnWriteArrayList<DeletePlan>()
-    private val deletions = DeletionController(scope, { plans += it; DeleteOutcome.Cancelled }, undoMillis = 0)
+    private val deletions = DeletionController(scope, { plans += it; DeleteOutcome.Cancelled }, visible = MutableStateFlow(true), phoneState = { emptyMap() }, undoMillis = 0)
     private val content = OriginalContent(settings.deleteScope(), path, "sha", 1, 1)
     private var readable = true
     private val snackbar = SnackbarHostState()
