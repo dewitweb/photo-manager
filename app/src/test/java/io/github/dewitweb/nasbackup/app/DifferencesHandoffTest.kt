@@ -19,9 +19,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
@@ -43,6 +45,7 @@ import io.github.dewitweb.nasbackup.app.status.DifferencesCache
 import io.github.dewitweb.nasbackup.app.status.DifferencesCacheState
 import io.github.dewitweb.nasbackup.app.status.DifferencesIndex
 import io.github.dewitweb.nasbackup.app.status.MissingBlock
+import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
@@ -377,14 +380,15 @@ class DifferencesHandoffTest {
     }
 
     @Test
-    fun `an excluded photo gone from the NAS keeps its record, is not told as missing and cannot be backed up again`() = runBlocking {
+    fun `an excluded photo gone from the NAS keeps its record, is told apart and cannot be backed up again`() = runBlocking {
         val missing = row.copy(status = BackupStatus.NAS_GONE)
         val lostBoth = row.copy(key = "media:2", name = "b.mp4", relativePath = "DCIM/b.mp4", status = BackupStatus.BOTH_GONE)
         val offPhone = row.copy(key = "media:3", name = "c.mp4", relativePath = "DCIM/c.mp4", status = BackupStatus.PHONE_GONE)
         db.files().upsert(listOf(missing, lostBoth, offPhone))
         exclusions.setFolderExcluded("DCIM", true)
 
-        assertEquals(setOf("media:2", "media:3"), container.goneFiles.first().map { it.key }.toSet())
+        val groups = container.goneFiles.first().let { MissingGroups.of(it.unseen, settings, it.excluded) }
+        assertEquals(listOf(listOf(missing), emptyList(), listOf(lostBoth), listOf(offPhone)), listOf(groups.excludedNas, groups.nas, groups.both, groups.restorable))
         assertEquals(0, container.backUpMissingAgain(listOf(row.key)))
         assertEquals(MissingBlock.EXCLUDED, container.missingGroupActions.backUpAgain(missing))
         val proof = DifferenceProof(settings.deleteScope(), 1, 1, DiffSide.PHONE_ONLY, missing)
@@ -469,5 +473,75 @@ class DifferencesHandoffTest {
         assertNull(container.backUpMissingAgain(listOf(row.key)))
         assertEquals(MissingBlock.FAILED, container.missingGroupActions.backUpAgain(missing))
         assertEquals(missing, db.files().get(row.key))
+    }
+
+    /** The keys the warning shows now: of the normal group for files gone from the NAS, and of the excluded ones. */
+    private suspend fun warned() = container.goneFiles.first().let { MissingGroups.of(it.unseen, settings, it.excluded) }
+        .let { groups -> groups.nas.map { it.key } to groups.excludedNas.map { it.key } }
+
+    /** A NAS check that finds the photo folder, without the photo unless it was put back. */
+    private suspend fun checkNas(nas: FakeNas) {
+        nas.put("/photo/other.jpg", byteArrayOf(1))
+        NasVerifier(db.files(), connector = { { nas.connect() } }).verify(settings)
+    }
+
+    @Test
+    fun `an excluded photo gone from the NAS and seen warns normally once included again, and is never uploaded by itself`() = runBlocking {
+        exclusions.setFolderExcluded("DCIM", true)
+        val nas = FakeNas()
+        checkNas(nas)
+        assertEquals(emptyList<String>() to listOf(row.key), warned())
+
+        container.acknowledgeExcludedMissing(listOf(row.key))
+        checkNas(nas)
+        assertEquals(emptyList<String>() to emptyList<String>(), warned())
+        assertEquals(listOf(row.key), container.goneFiles.first().let { MissingGroups.of(it.rows, settings, it.excluded) }.excludedNas.map { it.key })
+
+        exclusions.setFolderExcluded("DCIM", false)
+        assertEquals(listOf(row.key) to emptyList<String>(), warned())
+        assertTrue(db.files().pending().isEmpty())
+        assertEquals(1, container.backUpMissingAgain(listOf(row.key)))
+    }
+
+    @Test
+    fun `a normal warning already seen stays seen when it is acknowledged as excluded too`() = runBlocking {
+        db.files().upsert(listOf(row.copy(status = BackupStatus.NAS_GONE)))
+        container.acknowledgeMissing(listOf(row.key))
+        exclusions.setFolderExcluded("DCIM", true)
+        container.acknowledgeExcludedMissing(listOf(row.key))
+        exclusions.setFolderExcluded("DCIM", false)
+        assertEquals(emptyList<String>() to emptyList<String>(), warned())
+    }
+
+    @Test
+    fun `the NAS copy of an excluded photo that is back ends the report and a new loss is told again`() = runBlocking {
+        exclusions.setFolderExcluded("DCIM", true)
+        val nas = FakeNas()
+        checkNas(nas)
+        container.acknowledgeExcludedMissing(listOf(row.key))
+
+        nas.put(requireNotNull(row.remotePath), byteArrayOf(1, 2, 3))
+        checkNas(nas)
+        assertEquals(row, db.files().get(row.key))
+        assertTrue(container.goneFiles.first().rows.isEmpty())
+
+        nas.files.remove(row.remotePath)
+        checkNas(nas)
+        assertEquals(emptyList<String>() to listOf(row.key), warned())
+    }
+
+    @Test
+    fun `with unreadable exclusions nothing is told as excluded and one seen as excluded does not warn`() = runBlocking {
+        val seen = row.copy(key = "media:2", status = BackupStatus.NAS_GONE, lastError = EXCLUDED_GONE_ACKNOWLEDGED)
+        db.files().upsert(listOf(row.copy(status = BackupStatus.NAS_GONE), seen))
+        exclusions.setFolderExcluded("DCIM", true)
+        setField("exclusionStore\$delegate", lazyOf(ExclusionStore(object : DataStore<Preferences> {
+            override val data = flow<Preferences> { throw IOException("cannot read") }
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw IOException("cannot read")
+        })))
+
+        assertEquals(listOf(row.key) to emptyList<String>(), warned())
+        val all = container.goneFiles.first()
+        assertEquals(setOf(row.key, seen.key) to emptySet<String>(), all.rows.map { it.key }.toSet() to all.excluded)
     }
 }

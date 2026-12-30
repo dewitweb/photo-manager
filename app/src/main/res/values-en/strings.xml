@@ -225,6 +225,7 @@
     <string name="status_excluded">Not backing up anymore</string>
     <string name="status_excluded_no_backup">Excluded, no backup</string>
     <string name="status_excluded_other_folder">Excluded, in an earlier NAS folder</string>
+    <string name="status_excluded_nas_gone">Excluded, NAS copy gone</string>
     <string name="excluded_from_backup">Excluded from the backup</string>
     <string name="status_running">In progress: %1$d of %2$d</string>
     <string name="status_waiting_battery">Battery too low (%1$d%%). The backup starts by itself when the phone is charged further.</string>
@@ -245,6 +246,10 @@
         <item quantity="one">1 file is missing on the NAS. It will only be backed up again if you choose.</item>
         <item quantity="other">%1$d files are missing on the NAS. They will only be backed up again if you choose.</item>
     </plurals>
+    <plurals name="status_verify_excluded">
+        <item quantity="one">The NAS copy of 1 excluded file is gone. It is not backed up again while it is excluded.</item>
+        <item quantity="other">The NAS copies of %1$d excluded files are gone. They are not backed up again while they are excluded.</item>
+    </plurals>
     <plurals name="status_verify_present">
         <item quantity="one">1 checked file is still on the NAS.</item>
         <item quantity="other">%1$d checked files are still on the NAS.</item>
@@ -262,6 +267,10 @@
     <string name="missing_phone_folder">Deleted from phone, still on NAS (can only be restored via NAS):</string>
     <string name="missing_phone_outside">Removed from the phone; the copy is in an earlier NAS folder and was not checked:</string>
     <string name="missing_nas">Deleted from NAS, still on phone:</string>
+    <string name="missing_excluded_nas">Excluded, NAS copy gone:</string>
+    <string name="missing_excluded_nas_explanation">Still on the phone, but not backed up. Including it again in %1$s &gt; %2$s makes a new backup possible.</string>
+    <string name="missing_acknowledge">OK, understood</string>
+    <string name="missing_acknowledge_all">OK for all</string>
     <string name="missing_both">Deleted from both phone and NAS (the app cannot restore them):</string>
     <plurals name="missing_more">
         <item quantity="one">and 1 more file</item>
@@ -276,6 +285,7 @@
     <string name="missing_no_preview_both">No preview: no copy is left to show.</string>
     <string name="missing_group_phone">Only this group: deleted from phone</string>
     <string name="missing_group_nas">Only this group: deleted from NAS</string>
+    <string name="missing_group_excluded_nas">Only this group: excluded, NAS copy gone</string>
     <string name="missing_group_position">%1$d of %2$d</string>
     <string name="missing_group_back">Back to notification</string>
     <string name="missing_group_delete_nas">Delete NAS copy</string>

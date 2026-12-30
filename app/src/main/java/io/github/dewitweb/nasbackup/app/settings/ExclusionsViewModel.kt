@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.util.TreeSet
 
 /** Whether the phone media could be scanned; the rules are shown in every case. */
 enum class PhoneScanState { WAITING, READY, NO_PERMISSION }
@@ -32,8 +33,8 @@ enum class PhoneScanState { WAITING, READY, NO_PERMISSION }
 data class ExclusionAppRow(val name: String, val count: Int?, val excluded: Boolean)
 
 /**
- * A phone folder. [through] is the excluded folder or app that hides photos of this one. With [excluded] it covers all of
- * them and the switch is fixed; without, it covers only a part and the switch can still exclude the whole folder.
+ * A phone folder. [through] is the excluded folder, or the excluded apps, that hide photos of this one. With [excluded]
+ * it covers all of them and the switch is fixed; without, it covers only a part and the switch can still exclude the whole folder.
  */
 data class ExclusionFolderRow(val path: String, val count: Int?, val excluded: Boolean, val through: String?)
 
@@ -189,8 +190,11 @@ class ExclusionsViewModel(
             val counts = files?.let { folderCounts(it) }
             val hidden = files?.filter { excludedApp(it.relativePath, rules) != null }.orEmpty()
             val hiddenCounts = folderCounts(hidden)
-            val hiddenBy = HashMap<String, String>()
-            hidden.forEach { file -> parents(file).forEach { hiddenBy.putIfAbsent(it, excludedApp(file.relativePath, rules)!!) } }
+            // The excluded apps per folder, each once whatever its case.
+            val hiddenBy = HashMap<String, TreeSet<String>>()
+            hidden.forEach { file ->
+                parents(file).forEach { hiddenBy.getOrPut(it) { TreeSet(String.CASE_INSENSITIVE_ORDER) } += excludedApp(file.relativePath, rules)!! }
+            }
             val names = LinkedHashMap<String, String>()
             files?.forEach { file ->
                 val folder = file.relativePath.substringBeforeLast('/', "")
@@ -207,7 +211,7 @@ class ExclusionsViewModel(
                     path = path,
                     count = counts?.let { it[lower] ?: 0 },
                     excluded = exact || through != null || hiddenBy[lower] != null && hiddenCounts[lower] == counts?.get(lower),
-                    through = if (exact) null else through?.let { names[it] } ?: hiddenBy[lower],
+                    through = if (exact) null else through?.let { names[it] } ?: hiddenBy[lower]?.joinToString(),
                 )
             }.sortedBy { it.path.lowercase() }
         }

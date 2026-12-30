@@ -7,8 +7,8 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
-/** The missing-copy groups a user can page through one item at a time. */
-enum class MissingPhotoGroupKind { PHONE_GONE, NAS_GONE }
+/** The missing-copy groups a user can page through one item at a time. EXCLUDED_NAS_GONE: gone from the NAS, and excluded by the user. */
+enum class MissingPhotoGroupKind { PHONE_GONE, NAS_GONE, EXCLUDED_NAS_GONE }
 
 /**
  * Immutable, ordered snapshot of one missing-copy group. Rows that change after [of] never alter it, and navigation
@@ -76,7 +76,7 @@ class MissingPhotoGroup private constructor(
         private fun BackupFileEntity.belongsTo(kind: MissingPhotoGroupKind): Boolean = when (kind) {
             MissingPhotoGroupKind.PHONE_GONE ->
                 status == BackupStatus.PHONE_GONE && source == MediaStoreScanner.SOURCE && remotePath != null
-            MissingPhotoGroupKind.NAS_GONE -> status == BackupStatus.NAS_GONE
+            MissingPhotoGroupKind.NAS_GONE, MissingPhotoGroupKind.EXCLUDED_NAS_GONE -> status == BackupStatus.NAS_GONE
         }
     }
 }

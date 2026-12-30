@@ -47,6 +47,8 @@ fun MissingGroupViewer(
     onConfirmDelete: () -> Unit,
     onDismissConfirm: () -> Unit,
     onClose: () -> Unit,
+    /** The user saw these items of a group that only informs. */
+    onAcknowledge: (Set<String>) -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     lookupTakenAt: suspend (ViewerItem) -> LocalDateTime? = { null },
     videoPlayer: VideoPlayerContent = { _, _ -> },
@@ -66,7 +68,7 @@ fun MissingGroupViewer(
             videoPlayer = videoPlayer,
             onShown = { onSelect(it.id) },
             groupBanner = { Banner(state, onClose) },
-            groupActions = { item -> Actions(state, item.id, onAct, Modifier.align(Alignment.BottomCenter)) },
+            groupActions = { item -> Actions(state, item.id, onAct, onAcknowledge, Modifier.align(Alignment.BottomCenter)) },
         )
     }
     state.confirm?.let { (key, plan) ->
@@ -99,7 +101,11 @@ private fun Banner(state: MissingGroupState, onClose: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(
-                    if (group.kind == MissingPhotoGroupKind.PHONE_GONE) R.string.missing_group_phone else R.string.missing_group_nas,
+                    when (group.kind) {
+                        MissingPhotoGroupKind.PHONE_GONE -> R.string.missing_group_phone
+                        MissingPhotoGroupKind.NAS_GONE -> R.string.missing_group_nas
+                        MissingPhotoGroupKind.EXCLUDED_NAS_GONE -> R.string.missing_group_excluded_nas
+                    },
                 ),
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
@@ -113,6 +119,9 @@ private fun Banner(state: MissingGroupState, onClose: () -> Unit) {
         }
         statusText(state, current.key)?.let {
             Text(it, color = Color.White, modifier = Modifier.testTag("missingGroupStatus:${current.key}"))
+        }
+        if (group.kind == MissingPhotoGroupKind.EXCLUDED_NAS_GONE && !state.changed(current.key)) {
+            Text(excludedNasExplanation(), color = Color.White, modifier = Modifier.testTag("missingGroupExcluded:${current.key}"))
         }
         val preview = state.previews[current.key]
         if (group.kind == MissingPhotoGroupKind.PHONE_GONE && preview?.pin == null) {
@@ -158,7 +167,9 @@ private fun statusText(state: MissingGroupState, key: String): String? {
 }
 
 @Composable
-private fun Actions(state: MissingGroupState, key: String, onAct: (String, MissingAction) -> Unit, modifier: Modifier) {
+private fun Actions(
+    state: MissingGroupState, key: String, onAct: (String, MissingAction) -> Unit, onAcknowledge: (Set<String>) -> Unit, modifier: Modifier,
+) {
     val mark = state.marks[key]
     val enabled = state.working == null && state.confirm == null && (mark == null || mark.failed) && !state.changed(key)
     val phoneGone = state.group.kind == MissingPhotoGroupKind.PHONE_GONE
@@ -166,6 +177,23 @@ private fun Actions(state: MissingGroupState, key: String, onAct: (String, Missi
         modifier.navigationBarsPadding().padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (state.group.kind == MissingPhotoGroupKind.EXCLUDED_NAS_GONE) {
+            Button(
+                onClick = { onAcknowledge(setOf(key)) }, enabled = state.working == null, modifier = Modifier.testTag("missingGroupAcknowledge:$key"),
+            ) {
+                Text(stringResource(R.string.missing_acknowledge))
+            }
+            if (state.group.total > 1) {
+                OutlinedButton(
+                    onClick = { onAcknowledge(state.group.items.mapTo(HashSet()) { it.key }) },
+                    enabled = state.working == null,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.5f)).testTag("missingGroupAcknowledgeAll"),
+                ) {
+                    Text(stringResource(R.string.missing_acknowledge_all), color = Color.White)
+                }
+            }
+            return@Row
+        }
         if (phoneGone) {
             Button(onClick = { onAct(key, MissingAction.RESTORE) }, enabled = enabled, modifier = Modifier.testTag("missingGroupRestore:$key")) {
                 Text(stringResource(R.string.missing_restore))

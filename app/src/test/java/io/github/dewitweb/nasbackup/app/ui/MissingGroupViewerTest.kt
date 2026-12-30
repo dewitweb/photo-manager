@@ -161,4 +161,31 @@ class MissingGroupViewerTest {
         ).assertExists()
         compose.onNodeWithTag("missingGroupConfirmDelete:p").assertTextEquals("NAS-kopie verwijderen")
     }
+
+    @Test
+    fun an_excluded_photo_opens_from_the_phone_and_offers_only_to_acknowledge_one_or_all() {
+        val group = MissingPhotoGroup.of(MissingPhotoGroupKind.EXCLUDED_NAS_GONE, nasGone)!!
+        val request = group.viewerRequest()
+        assertEquals(listOf("content://media/a", "content://media/b"), request.items.map { it.image })
+        val seen = mutableListOf<Set<String>>()
+        var state by mutableStateOf(MissingGroupState(group))
+        compose.setContent {
+            MissingGroupViewer(
+                state, onSelect = {}, onAct = { _, _ -> }, onConfirmDelete = {}, onDismissConfirm = {}, onClose = {}, onAcknowledge = { seen += it },
+            )
+        }
+        compose.onNodeWithTag("missingGroupLabel").assertTextEquals("Alleen deze groep: uitgesloten, NAS-kopie verdwenen")
+        compose.onNodeWithTag("missingGroupExcluded:a").assertTextEquals(
+            "Nog op de telefoon, maar wordt niet geback-upt. Weer opnemen via Instellingen > Uitsluitingen maakt opnieuw back-uppen mogelijk.",
+        )
+        compose.onNodeWithTag("missingGroupBackUp:a").assertDoesNotExist()
+        compose.onNodeWithTag("missingGroupDelete:a").assertDoesNotExist()
+        compose.onNodeWithTag("missingGroupAcknowledge:a").performClick()
+        compose.onNodeWithTag("missingGroupAcknowledgeAll").performClick()
+        assertEquals(listOf(setOf("a"), setOf("a", "b")), seen)
+
+        state = MissingGroupState(group.confirmResolved(setOf("a"))!!)
+        compose.onNodeWithTag("missingGroupAcknowledge:b").assertExists()
+        compose.onNodeWithTag("missingGroupAcknowledgeAll").assertDoesNotExist()
+    }
 }

@@ -46,6 +46,7 @@ class MissingGroupViewModelTest {
     private val slow = HashMap<String, CompletableDeferred<Unit>>()
     private var decision: (BackupFileEntity) -> SurvivorDecision = { SurvivorDecision.Confirm(DeletePlan(nasPath = it.remotePath, soleRef = it.key)) }
     private var restoredCopy = false
+    private var seenFails = false
     private val calls = mutableListOf<String>()
     private val scheduled = mutableListOf<DeletePlan>()
 
@@ -76,6 +77,7 @@ class MissingGroupViewModelTest {
         restoreEnded = { _, _ -> ended },
         restoredCopy = { restoredCopy },
         previewNas = { calls += "preview:${it.key}"; preview },
+        recordSeen = { keys -> if (seenFails) throw IOException("disk"); calls += "seen:$keys" },
     )
 
     private fun opened(kind: MissingPhotoGroupKind, vararg rows: BackupFileEntity): MissingGroupViewModel {
@@ -245,5 +247,38 @@ class MissingGroupViewModelTest {
         assertNull(s.block)
         assertTrue(s.marks.isEmpty())
         assertTrue(scheduled.isEmpty())
+    }
+
+    private fun excludedGroup() =
+        opened(MissingPhotoGroupKind.EXCLUDED_NAS_GONE, *listOf("a", "b", "c").map { row(it, BackupStatus.NAS_GONE) }.toTypedArray())
+
+    @Test
+    fun `excluded files can only be acknowledged, one or all, without a check of the copies`() {
+        val vm = excludedGroup()
+        MissingAction.entries.forEach { vm.act("a", it) }
+        assertTrue(calls.isEmpty())
+
+        vm.acknowledge(setOf("a"))
+        assertEquals(listOf("b", "c"), vm.state.value!!.group.items.map { it.key })
+        assertNull(vm.state.value!!.working)
+
+        vm.acknowledge(setOf("b", "c"))
+        assertNull(vm.state.value)
+        assertEquals(listOf("seen:[a]", "seen:[b, c]"), calls)
+    }
+
+    @Test
+    fun `an acknowledgement that is not saved keeps the item and says so, and other groups have none`() {
+        val vm = excludedGroup()
+        seenFails = true
+        vm.acknowledge(setOf("a"))
+        assertEquals(3, vm.state.value!!.group.total)
+        assertEquals("a" to MissingBlock.FAILED, vm.state.value!!.block)
+
+        seenFails = false
+        val normal = opened(MissingPhotoGroupKind.NAS_GONE, row("a", BackupStatus.NAS_GONE))
+        normal.acknowledge(setOf("a"))
+        assertEquals(1, normal.state.value!!.group.total)
+        assertTrue(calls.isEmpty())
     }
 }
