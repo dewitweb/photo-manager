@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,13 +64,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 
 enum class SettingsPage { MAIN, CONNECTION, BACKUP, CONDITIONS, APP_DATA, GALLERY, UPDATES, PRIVACY }
 
 private val CONNECTION_PROBLEMS = setOf(NasSettings.Problem.NO_ADDRESS, NasSettings.Problem.NO_USERNAME, NasSettings.Problem.NO_PASSWORD)
 
 /** Shown in the error state of their folder field, so they are not repeated below the fields. */
-private val FIELD_PROBLEMS = setOf(NasSettings.Problem.INVALID_PHOTO_DIR, NasSettings.Problem.INVALID_FOLDER_DIR)
+private val FIELD_PROBLEMS = setOf(NasSettings.Problem.INVALID_PHOTO_DIR, NasSettings.Problem.INVALID_FOLDER_DIR) + NasSettings.SHARED_DIR_PROBLEMS
 
 private fun NasSettings.Problem.page() = if (this in CONNECTION_PROBLEMS) SettingsPage.CONNECTION else SettingsPage.BACKUP
 
@@ -158,6 +160,12 @@ fun SettingsScreen(
                 modifier = Modifier.testTag("invalidAddresses"),
             )
         }
+        // Blocks saving, so the other pages tell why too.
+        if (page != SettingsPage.BACKUP) {
+            state.sharedDirProblem?.let {
+                Text(sharedDirProblemText(it), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("sharedDirProblem"))
+            }
+        }
         if (state.conflict) {
             Text(stringResource(R.string.settings_conflict), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settingsConflict"))
             OutlinedButton(onClick = onReload, modifier = Modifier.testTag("reloadSettings")) { Text(stringResource(R.string.settings_reload)) }
@@ -193,9 +201,9 @@ fun SettingsScreen(
     }
 }
 
-/** An empty form is a valid choice (no NAS), so it shows no problems. */
+/** An empty form is a valid choice (no NAS), so it shows no problems, except one that blocks saving. */
 private fun SettingsUiState.shownProblems() =
-    if (form.toSettings().targetState == BackupTargetState.NONE) emptyList() else problems
+    if (form.toSettings().targetState == BackupTargetState.NONE) listOfNotNull(sharedDirProblem) else problems
 
 private fun SettingsPage.title() = when (this) {
     SettingsPage.CONNECTION -> R.string.settings_connection
@@ -398,6 +406,49 @@ private fun BackupFields(
         }
     }
     OutlinedButton(onClick = onAddFolder, enabled = state.loaded) { Text(stringResource(R.string.settings_add_folder)) }
+    SharedDirFields(state, onEdit)
+}
+
+/** The optional folder for shared copies; its layout is only asked when there is a folder. */
+@Composable
+private fun SharedDirFields(state: SettingsUiState, onEdit: ((SettingsForm) -> SettingsForm) -> Unit) {
+    val form = state.form
+    val problem = state.sharedDirProblem
+    OutlinedTextField(
+        value = form.sharedDir,
+        onValueChange = { v -> onEdit { it.copy(sharedDir = v) } },
+        label = { Text(stringResource(R.string.settings_shared_dir_optional)) },
+        supportingText = { Text(if (problem != null) sharedDirProblemText(problem) else stringResource(R.string.settings_shared_dir_help)) },
+        isError = problem != null,
+        singleLine = true,
+        enabled = state.loaded,
+        modifier = Modifier.fillMaxWidth().testTag("sharedDir"),
+    )
+    if (form.sharedDir.isBlank()) return
+    Text(stringResource(R.string.settings_share_layout), style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.selectableGroup()) {
+        ShareLayout.entries.forEach { layout ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .selectable(
+                        selected = form.shareLayout == layout,
+                        enabled = state.loaded,
+                        role = Role.RadioButton,
+                        onClick = { onEdit { it.copy(shareLayout = layout) } },
+                    )
+                    .testTag("shareLayout:${layout.name}"),
+            ) {
+                RadioButton(selected = form.shareLayout == layout, onClick = null, enabled = state.loaded)
+                Text(stringResource(layout.label()), Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}
+
+internal fun ShareLayout.label() = when (this) {
+    ShareLayout.PER_DAY -> R.string.settings_share_layout_per_day
+    ShareLayout.PER_MONTH -> R.string.settings_share_layout_per_month
 }
 
 @Composable
@@ -518,6 +569,12 @@ private fun Toggle(label: String, checked: Boolean, modifier: Modifier = Modifie
 @Composable
 private fun problemText(problem: NasSettings.Problem): String = stringResource(problem.textRes())
 
+/** In the form the value is not stored yet, so this tells that it cannot be saved instead of that the backup is paused. */
+@Composable
+private fun sharedDirProblemText(problem: NasSettings.Problem): String = stringResource(
+    if (problem == NasSettings.Problem.SHARED_DIR_OVERLAP) R.string.settings_shared_dir_overlap else R.string.settings_shared_dir_invalid,
+)
+
 internal fun NasSettings.Problem.textRes(): Int =
     when (this) {
         NasSettings.Problem.NO_ADDRESS -> R.string.problem_no_address
@@ -530,6 +587,15 @@ internal fun NasSettings.Problem.textRes(): Int =
         NasSettings.Problem.SHARED_DIR_OVERLAP -> R.string.problem_shared_dir_overlap
     }
 
+private fun SharedDirState.textRes() = when (this) {
+    SharedDirState.FOUND -> R.string.test_shared_dir_found
+    SharedDirState.EMPTY -> R.string.test_shared_dir_empty
+    SharedDirState.MISSING -> R.string.test_shared_dir_missing
+    SharedDirState.NOT_A_FOLDER -> R.string.test_shared_dir_not_a_folder
+    SharedDirState.LINK -> R.string.test_shared_dir_link
+    SharedDirState.UNREADABLE -> R.string.test_shared_dir_unreadable
+}
+
 @Composable
 private fun TestResultView(result: ConnectionTestResult?, onConfirmHostKey: (String) -> Unit, onDismiss: () -> Unit) {
     when (result) {
@@ -539,6 +605,10 @@ private fun TestResultView(result: ConnectionTestResult?, onConfirmHostKey: (Str
                 Text(stringResource(R.string.test_ok, result.address.toString()))
                 if (result.unwritableDirs.isNotEmpty()) {
                     Text(stringResource(R.string.test_unwritable, result.unwritableDirs.joinToString()), color = MaterialTheme.colorScheme.error)
+                }
+                result.sharedDir?.let {
+                    val usable = it.state == SharedDirState.FOUND || it.state == SharedDirState.EMPTY
+                    Text(stringResource(it.state.textRes(), it.dir), color = if (usable) Color.Unspecified else MaterialTheme.colorScheme.error)
                 }
             }
         }

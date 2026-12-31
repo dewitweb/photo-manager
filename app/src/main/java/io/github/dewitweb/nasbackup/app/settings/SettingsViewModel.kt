@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ data class SettingsForm(
     val photoFolderPerApp: Boolean = true,
     val folderBaseDir: String = "",
     val sharedDir: String = "",
+    val shareLayout: ShareLayout = ShareLayout.PER_DAY,
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
@@ -53,6 +55,7 @@ data class SettingsForm(
         photoFolderPerApp = photoFolderPerApp,
         folderBaseDir = folderBaseDir.trim(),
         sharedDir = sharedDir.trim(),
+        shareLayout = shareLayout,
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         includeVideos = includeVideos,
@@ -74,6 +77,7 @@ data class SettingsForm(
             photoFolderPerApp = s.photoFolderPerApp,
             folderBaseDir = s.folderBaseDir,
             sharedDir = s.sharedDir,
+            shareLayout = s.shareLayout,
             wifiOnly = s.wifiOnly,
             chargingOnly = s.chargingOnly,
             includeVideos = s.includeVideos,
@@ -102,8 +106,11 @@ data class SettingsUiState(
     val folderAccessMissing: List<String> = emptyList(),
 ) {
     val problems: List<NasSettings.Problem> get() = form.toSettings().problems()
-    val canSave: Boolean get() = form.invalidAddresses.isEmpty()
-    val canTest: Boolean get() = !testing && form.invalidAddresses.isEmpty() && form.toSettings().canConnect
+
+    /** Blocks saving, as stored it would stop every backup, and testing, as the test writes in the backup folders. */
+    val sharedDirProblem: NasSettings.Problem? get() = problems.firstOrNull { it in NasSettings.SHARED_DIR_PROBLEMS }
+    val canSave: Boolean get() = form.invalidAddresses.isEmpty() && sharedDirProblem == null
+    val canTest: Boolean get() = !testing && canSave && form.toSettings().canConnect
 }
 
 class SettingsViewModel(

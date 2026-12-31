@@ -17,6 +17,7 @@ import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigSnapshot
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.update.UpdatePrefs
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -71,6 +72,7 @@ class SettingsRepository(
         p[PHOTO_FOLDER_PER_APP] = settings.photoFolderPerApp
         p[FOLDER_DIR] = settings.folderBaseDir.trim()
         p[SHARED_DIR] = settings.sharedDir.trim()
+        p[SHARE_LAYOUT] = settings.shareLayout.name
         p[WIFI_ONLY] = settings.wifiOnly
         p[CHARGING_ONLY] = settings.chargingOnly
         p[INCLUDE_VIDEOS] = settings.includeVideos
@@ -285,6 +287,7 @@ class SettingsRepository(
             photoFolderPerApp = p[PHOTO_FOLDER_PER_APP] ?: defaults.photoFolderPerApp,
             folderBaseDir = p[FOLDER_DIR] ?: defaults.folderBaseDir,
             sharedDir = p[SHARED_DIR] ?: defaults.sharedDir,
+            shareLayout = ShareLayout.entries.firstOrNull { it.name == p[SHARE_LAYOUT] } ?: defaults.shareLayout,
             wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
             includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
@@ -311,6 +314,7 @@ class SettingsRepository(
         val PHOTO_FOLDER_PER_APP = booleanPreferencesKey("photo_folder_per_app")
         val FOLDER_DIR = stringPreferencesKey("folder_base_dir")
         val SHARED_DIR = stringPreferencesKey("shared_dir")
+        val SHARE_LAYOUT = stringPreferencesKey("share_layout")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only")
         val INCLUDE_VIDEOS = booleanPreferencesKey("include_videos")

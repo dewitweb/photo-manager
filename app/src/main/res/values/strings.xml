@@ -483,6 +483,13 @@
     <string name="settings_folder_dir">Map voor gekozen mappen</string>
     <string name="settings_shared_dir">Gedeelde map</string>
     <string name="settings_folder_dir_help">Bijv. /homes/jouwnaam/Telefoon. Elke gekozen map krijgt hier een eigen submap.</string>
+    <string name="settings_shared_dir_optional">Gedeelde map (optioneel)</string>
+    <string name="settings_shared_dir_help">Laat leeg om kopiëren naar een gedeelde map uit te zetten. De map moet al op de NAS bestaan. De gedeelde map en de back-upmappen mogen niet in elkaar liggen.</string>
+    <string name="settings_shared_dir_invalid">De gedeelde map is geen geldige map op de NAS. Vul een volledig pad onder / in, zonder . of .., bijvoorbeeld /photos. Opslaan kan pas als dit is aangepast.</string>
+    <string name="settings_shared_dir_overlap">De gedeelde map en een back-upmap zijn gelijk of liggen in elkaar. Opslaan kan pas als het aparte mappen zijn.</string>
+    <string name="settings_share_layout">Indeling van de gedeelde map</string>
+    <string name="settings_share_layout_per_day">Per dag, bijvoorbeeld 2026/20261231</string>
+    <string name="settings_share_layout_per_month">Per maand, bijvoorbeeld 2026/12</string>
     <string name="settings_folders">Extra mappen</string>
     <string name="settings_add_folder">Map toevoegen</string>
     <string name="settings_remove_folder">Verwijderen</string>
@@ -512,11 +519,17 @@
     <string name="problem_invalid_photo_dir">Vul bij \"Map voor foto\'s en video\'s\" een map op de NAS in (begint met /). Daar komen je foto\'s en video\'s.</string>
     <string name="problem_invalid_folder_dir">Vul bij \"Map voor gekozen mappen\" een map op de NAS in (begint met /). Daar komen je extra mappen.</string>
     <string name="problem_duplicate_folder_name">Twee extra mappen hebben dezelfde naam.</string>
-    <string name="problem_invalid_shared_dir">De gedeelde map is geen geldige map op de NAS (begint met /). De back-up staat stil tot dit is aangepast.</string>
+    <string name="problem_invalid_shared_dir">De gedeelde map is geen geldige map op de NAS. Vul een volledig pad onder / in, zonder . of .., bijvoorbeeld /photos. De back-up staat stil tot dit is aangepast.</string>
     <string name="problem_shared_dir_overlap">De gedeelde map en een back-upmap zijn gelijk of liggen in elkaar. De back-up staat stil tot het aparte mappen zijn.</string>
 
     <string name="test_ok">Verbonden via %1$s.</string>
     <string name="test_unwritable">Kan niet schrijven in: %1$s. Controleer de rechten in DSM.</string>
+    <string name="test_shared_dir_found">Gedeelde map %1$s gevonden. Schrijven is daar niet getest.</string>
+    <string name="test_shared_dir_empty">Gedeelde map %1$s gevonden, maar hij is leeg. Dat kan ook betekenen dat de schijf niet is gekoppeld. Controleer dat op de NAS.</string>
+    <string name="test_shared_dir_missing">De gedeelde map %1$s bestaat niet. Maak hem op de NAS of controleer de naam.</string>
+    <string name="test_shared_dir_not_a_folder">De gedeelde map %1$s is geen gewone map. Kies een andere map.</string>
+    <string name="test_shared_dir_link">De gedeelde map %1$s wordt via een koppeling (symbolische link) bereikt. Vul het echte pad in.</string>
+    <string name="test_shared_dir_unreadable">De gedeelde map %1$s kan niet worden gelezen. Controleer de rechten op de NAS.</string>
     <string name="test_wrong_password">Gebruikersnaam of wachtwoord klopt niet.</string>
     <string name="test_unreachable">NAS niet bereikbaar:</string>
     <string name="test_unknown_host_key_title">NAS bevestigen</string>

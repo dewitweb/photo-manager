@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.MainActivity
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -40,6 +43,8 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsForm
 import io.github.dewitweb.nasbackup.app.settings.SettingsPage
 import io.github.dewitweb.nasbackup.app.settings.SettingsScreen
 import io.github.dewitweb.nasbackup.app.settings.SettingsUiState
+import io.github.dewitweb.nasbackup.app.settings.SharedDirCheck
+import io.github.dewitweb.nasbackup.app.settings.SharedDirState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -156,6 +161,71 @@ class SettingsScreenTest {
     fun a_restored_shared_folder_that_overlaps_is_explained() {
         show(SettingsUiState(loaded = true, form = complete.copy(sharedDir = "/photo")), page = SettingsPage.BACKUP)
         compose.onNodeWithText("De gedeelde map en een back-upmap zijn gelijk", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun the_layout_of_the_shared_folder_is_only_asked_when_there_is_one() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.BACKUP)
+        compose.onNodeWithText("Gedeelde map (optioneel)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Laat leeg om kopiëren naar een gedeelde map uit te zetten.", substring = true).assertExists()
+        compose.onNodeWithTag("shareLayout:PER_DAY").assertDoesNotExist()
+
+        compose.onNodeWithTag("sharedDir").performScrollTo().performTextInput("/photos")
+        compose.onNodeWithTag("sharedDir").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        compose.onNodeWithTag("shareLayout:PER_DAY").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Per maand, bijvoorbeeld 2026/12").performScrollTo().performClick()
+        compose.onNodeWithTag("shareLayout:PER_MONTH").assertIsSelected()
+        compose.onNodeWithTag("shareLayout:PER_DAY").assertIsNotSelected()
+        compose.onNodeWithTag("save").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun a_wrong_shared_folder_marks_the_field_and_cannot_be_saved() {
+        show(SettingsUiState(loaded = true, form = complete), page = SettingsPage.BACKUP)
+        mapOf(
+            "photos" to "De gedeelde map is geen geldige map op de NAS",
+            "/photo/Phone/x" to "De gedeelde map en een back-upmap zijn gelijk of liggen in elkaar",
+        ).forEach { (dir, text) ->
+            compose.onNodeWithTag("sharedDir").performScrollTo().performTextReplacement(dir)
+            compose.onNodeWithTag("sharedDir").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+            compose.onAllNodesWithText(text, substring = true).assertCountEquals(1)
+            compose.onNodeWithTag("save").performScrollTo().assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun a_wrong_shared_folder_without_a_NAS_is_marked_in_the_menu_and_explained_on_the_other_pages() {
+        show(SettingsUiState(loaded = true, form = SettingsForm(sharedDir = "photos"), dirty = true), page = SettingsPage.MAIN)
+        compose.onAllNodesWithContentDescription("Moet nog ingevuld worden").assertCountEquals(1)
+        compose.onNodeWithTag("menu:CONDITIONS").performScrollTo().performClick()
+        compose.onNodeWithTag("sharedDirProblem").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("save").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun the_connection_test_tells_about_the_shared_folder_below_a_good_login() {
+        var state by mutableStateOf(SettingsUiState(loaded = true, form = complete))
+        compose.setContent {
+            SettingsScreen(
+                state = state,
+                onEdit = {}, onAddFolder = {}, onRemoveFolder = {}, onSave = {}, onTest = {}, onConfirmHostKey = {}, onDismissTestResult = {},
+                initialPage = SettingsPage.CONNECTION,
+            )
+        }
+        mapOf(
+            SharedDirState.FOUND to "Gedeelde map /photos gevonden. Schrijven",
+            SharedDirState.EMPTY to "de schijf niet is gekoppeld",
+            SharedDirState.MISSING to "De gedeelde map /photos bestaat niet.",
+            SharedDirState.NOT_A_FOLDER to "is geen gewone map",
+            SharedDirState.LINK to "wordt via een koppeling",
+            SharedDirState.UNREADABLE to "kan niet worden gelezen",
+        ).forEach { (found, text) ->
+            state = state.copy(testResult = ConnectionTestResult.Ok(NasAddress("192.168.1.10"), emptyList(), SharedDirCheck("/photos", found)))
+            compose.onNodeWithText("Verbonden via 192.168.1.10.").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(text, substring = true).performScrollTo().assertIsDisplayed()
+        }
+        state = state.copy(testResult = ConnectionTestResult.Ok(NasAddress("192.168.1.10"), emptyList()))
+        compose.onNodeWithText("/photos", substring = true).assertDoesNotExist()
     }
 
     @Test

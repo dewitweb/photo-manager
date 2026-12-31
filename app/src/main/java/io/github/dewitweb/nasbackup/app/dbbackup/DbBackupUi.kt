@@ -46,6 +46,7 @@ import io.github.dewitweb.nasbackup.app.settings.SettingsConflictException
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
 import io.github.dewitweb.nasbackup.app.settings.label
 import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -804,6 +805,7 @@ private fun ConfigField.label() = when (this) {
     ConfigField.PHOTO_FOLDER_PER_APP -> R.string.config_field_folder_per_app
     ConfigField.FOLDER_BASE_DIR -> R.string.settings_folder_dir
     ConfigField.SHARED_DIR -> R.string.settings_shared_dir
+    ConfigField.SHARE_LAYOUT -> R.string.settings_share_layout
     ConfigField.FOLDERS -> R.string.settings_folders
     ConfigField.WIFI_ONLY -> R.string.settings_wifi_only
     ConfigField.CHARGING_ONLY -> R.string.settings_charging_only
@@ -823,6 +825,7 @@ private fun valueText(value: Any): String = when (value) {
     is Boolean -> stringResource(if (value) R.string.config_value_on else R.string.config_value_off)
     is AppLanguage -> stringResource(value.label)
     is PhoneDeleteMode -> stringResource(value.label())
+    is ShareLayout -> stringResource(value.label())
     is List<*> -> value.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: stringResource(R.string.config_value_none)
     is String -> value.ifEmpty { stringResource(R.string.config_value_none) }
     else -> value.toString()

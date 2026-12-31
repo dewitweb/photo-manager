@@ -3,10 +3,13 @@
 
 package io.github.dewitweb.nasbackup.app.settings
 
+import io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import io.github.dewitweb.nasbackup.core.remote.RemoteNode
+import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestSftpServer
@@ -16,8 +19,33 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.OutputStream
+import java.nio.file.Files
+import java.time.Instant
 
 class ConnectionTesterTest {
+    /** Fails the test at any change at or below [dir]; an [AssertionError] is not taken as an error of the NAS. */
+    private class ReadOnlyBelow(private val dir: String, private val inner: RemoteFs) : RemoteFs by inner {
+        private fun check(path: String) {
+            if (ProtectedRemoteFs.atOrUnder(path, dir)) throw AssertionError("The test changed $path")
+        }
+
+        override fun mkdirs(path: String) = check(path).let { inner.mkdirs(path) }
+
+        override fun openWrite(path: String, offset: Long): OutputStream = check(path).let { inner.openWrite(path, offset) }
+
+        override fun rename(from: String, to: String) {
+            check(from)
+            check(to)
+            inner.rename(from, to)
+        }
+
+        override fun delete(path: String) = check(path).let { inner.delete(path) }
+
+        override fun removeFile(path: String) = check(path).let { inner.removeFile(path) }
+
+        override fun setModifiedAt(path: String, instant: Instant) = check(path).let { inner.setModifiedAt(path, instant) }
+    }
+
     @get:Rule
     val tmp = TemporaryFolder()
 
@@ -100,5 +128,52 @@ class ConnectionTesterTest {
             assertEquals(ConnectionTestResult.Ok(NasAddress("127.0.0.1", server.port), emptyList()), confirmed)
             assertTrue(root.resolve("photo/Phone").toFile().isDirectory)
         }
+    }
+
+    @Test
+    fun `the shared folder is checked apart from the login and nothing is written there`() {
+        val root = tmp.newFolder("nas").toPath()
+        Files.createDirectories(root.resolve("photos/2026"))
+        Files.createDirectories(root.resolve("empty"))
+        Files.write(root.resolve("file"), byteArrayOf(1))
+        Files.createSymbolicLink(root.resolve("link"), root.resolve("photos"))
+        TestSftpServer(root, tmp.root.toPath()).use { server ->
+            val address = NasAddress("127.0.0.1", server.port)
+            val local = settings.copy(
+                addresses = listOf(address), username = TestSftpServer.USER, password = TestSftpServer.PASSWORD, hostKeyFingerprint = server.fingerprint,
+            )
+            mapOf(
+                "//photos/" to SharedDirCheck("/photos", SharedDirState.FOUND),
+                "/empty" to SharedDirCheck("/empty", SharedDirState.EMPTY),
+                "/missing/photos" to SharedDirCheck("/missing/photos", SharedDirState.MISSING),
+                "/file" to SharedDirCheck("/file", SharedDirState.NOT_A_FOLDER),
+                "/file/photos" to SharedDirCheck("/file/photos", SharedDirState.NOT_A_FOLDER),
+                "/link" to SharedDirCheck("/link", SharedDirState.LINK),
+                "/link/2026" to SharedDirCheck("/link/2026", SharedDirState.LINK),
+                "" to null,
+            ).forEach { (dir, check) ->
+                val tester = ConnectionTester { config -> SftpRemoteFs.connect(config).let { if (check == null) it else ReadOnlyBelow(check.dir, it) } }
+                assertEquals(dir, ConnectionTestResult.Ok(address, emptyList(), check), tester.test(local.copy(sharedDir = dir)))
+            }
+        }
+        assertEquals(setOf("photos", "empty", "file", "link", "photo"), root.toFile().list()?.toSet())
+        assertEquals(listOf("2026"), root.resolve("photos").toFile().list()?.toList())
+        assertEquals(emptyList<String>(), root.resolve("empty").toFile().list()?.toList())
+    }
+
+    @Test
+    fun `a shared folder that cannot be read is reported and the login stays good`() {
+        nas.connect().use { it.mkdirs("/photos") }
+        nas.unreadable += "/photos"
+        val connect = {
+            val inner = nas.connect()
+            object : RemoteFs by inner {
+                override fun lstat(path: String) = inner.stat(path)?.let { RemoteNode(RemoteNodeType.DIRECTORY, null, null) }
+            }
+        }
+        assertEquals(
+            ConnectionTestResult.Ok(home, emptyList(), SharedDirCheck("/photos", SharedDirState.UNREADABLE)),
+            ConnectionTester { connect() }.test(settings.copy(sharedDir = "/photos")),
+        )
     }
 }

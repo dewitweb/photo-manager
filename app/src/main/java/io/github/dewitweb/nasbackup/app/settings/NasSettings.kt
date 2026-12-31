@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.settings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import io.github.dewitweb.nasbackup.core.share.ShareTargetStrategy
 
 /** A NAS address as entered by the user: `host`, `host:port`, `[ipv6]` or `[ipv6]:port`. */
@@ -63,6 +64,8 @@ data class NasSettings(
     val folderBaseDir: String = "",
     /** NAS folder for shared copies; empty = sharing is off. Never a backup, see [isInNasRoot]. */
     val sharedDir: String = "",
+    /** Folders for new shared copies in [sharedDir]; copies that already wait keep the folder the user approved. */
+    val shareLayout: ShareLayout = ShareLayout.PER_DAY,
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
@@ -142,7 +145,7 @@ data class NasSettings(
 
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
-            "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, sharedDir=$sharedDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
+            "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, sharedDir=$sharedDir, shareLayout=$shareLayout, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
             "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders, " +
             "dbBackupEnabled=$dbBackupEnabled, configBackupEnabled=$configBackupEnabled, pendingFolders=$pendingFolders)"
 
@@ -150,12 +153,15 @@ data class NasSettings(
         private val SHARE_BLOCKERS =
             setOf(Problem.INVALID_PHOTO_DIR, Problem.INVALID_FOLDER_DIR, Problem.INVALID_SHARED_DIR, Problem.SHARED_DIR_OVERLAP)
 
-        /** By the rules of [ShareTargetStrategy], which writes the shared copies. */
-        fun isValidSharedDir(dir: String): Boolean = runCatching { ShareTargetStrategy(dir) }.isSuccess
+        /** The problems of the shared folder itself. They stop every backup, so the settings form never saves them. */
+        val SHARED_DIR_PROBLEMS = setOf(Problem.INVALID_SHARED_DIR, Problem.SHARED_DIR_OVERLAP)
+
+        /** By the rules of [ShareTargetStrategy], which writes the shared copies, and of saved settings, which must hold it. */
+        fun isValidSharedDir(dir: String): Boolean = isCleanText(dir) && runCatching { ShareTargetStrategy(dir) }.isSuccess
 
         /** The problem with the shared folder when that is the only one in [problems]: it then needs its own explanation. */
         fun onlySharedDirProblem(problems: List<Problem>): Problem? =
-            problems.singleOrNull()?.takeIf { it == Problem.INVALID_SHARED_DIR || it == Problem.SHARED_DIR_OVERLAP }
+            problems.singleOrNull()?.takeIf { it in SHARED_DIR_PROBLEMS }
 
         private fun isValidDir(dir: String): Boolean =
             dir.startsWith("/") && runCatching { RemotePaths.normalizeBaseDir(dir) }.isSuccess && dir.trim('/').isNotEmpty()

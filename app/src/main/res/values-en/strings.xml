@@ -481,6 +481,13 @@
     <string name="settings_folder_dir">Folder for selected folders</string>
     <string name="settings_shared_dir">Shared folder</string>
     <string name="settings_folder_dir_help">For example /homes/yourname/Phone. Each selected folder gets its own subfolder here.</string>
+    <string name="settings_shared_dir_optional">Shared folder (optional)</string>
+    <string name="settings_shared_dir_help">Leave empty to switch copying to a shared folder off. The folder must already exist on the NAS. The shared folder and the backup folders must not be inside each other.</string>
+    <string name="settings_shared_dir_invalid">The shared folder is not a valid folder on the NAS. Enter a full path below /, without . or .., for example /photos. You can save after you change this.</string>
+    <string name="settings_shared_dir_overlap">The shared folder and a backup folder are the same, or one is inside the other. You can save when they are separate folders.</string>
+    <string name="settings_share_layout">Layout of the shared folder</string>
+    <string name="settings_share_layout_per_day">Per day, for example 2026/20261231</string>
+    <string name="settings_share_layout_per_month">Per month, for example 2026/12</string>
     <string name="settings_folders">Extra folders</string>
     <string name="settings_add_folder">Add folder</string>
     <string name="settings_remove_folder">Remove</string>
@@ -510,11 +517,17 @@
     <string name="problem_invalid_photo_dir">Enter a folder on the NAS for \"Folder for photos and videos\" (starts with /). Your photos and videos go there.</string>
     <string name="problem_invalid_folder_dir">Enter a folder on the NAS for \"Folder for selected folders\" (starts with /). Your extra folders go there.</string>
     <string name="problem_duplicate_folder_name">Two extra folders have the same name.</string>
-    <string name="problem_invalid_shared_dir">The shared folder is not a valid folder on the NAS (starts with /). The backup is paused until this is changed.</string>
+    <string name="problem_invalid_shared_dir">The shared folder is not a valid folder on the NAS. Enter a full path below /, without . or .., for example /photos. The backup is paused until this is changed.</string>
     <string name="problem_shared_dir_overlap">The shared folder and a backup folder are the same, or one is inside the other. The backup is paused until they are separate folders.</string>
 
     <string name="test_ok">Connected via %1$s.</string>
     <string name="test_unwritable">Cannot write to: %1$s. Check permissions in DSM.</string>
+    <string name="test_shared_dir_found">Shared folder %1$s found. Writing there was not tested.</string>
+    <string name="test_shared_dir_empty">Shared folder %1$s found, but it is empty. This can also mean that the disk is not mounted. Check this on the NAS.</string>
+    <string name="test_shared_dir_missing">The shared folder %1$s does not exist. Create it on the NAS or check the name.</string>
+    <string name="test_shared_dir_not_a_folder">The shared folder %1$s is not a normal folder. Choose another folder.</string>
+    <string name="test_shared_dir_link">The shared folder %1$s is reached through a symbolic link. Enter the real path.</string>
+    <string name="test_shared_dir_unreadable">The shared folder %1$s cannot be read. Check the permissions on the NAS.</string>
     <string name="test_wrong_password">Username or password is incorrect.</string>
     <string name="test_unreachable">NAS not reachable:</string>
     <string name="test_unknown_host_key_title">Verify NAS</string>

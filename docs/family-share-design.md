@@ -1,6 +1,6 @@
 # Ontwerp: foto's kopieren naar een gedeelde map
 
-Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Nog niet gebouwd. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
+Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Deels gebouwd, nog niet te gebruiken: de wachtrij, het kopieren op de achtergrond en de instelling zijn er, de knop, het voorstelscherm en de NAS als bron nog niet. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
 
 ## Doel
 
@@ -140,6 +140,8 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 
 ## Scherm
 
+- Instellingen, **Waar op de NAS**: het veld **Gedeelde map (optioneel)** en, als dat is ingevuld, de indeling. Een ongeldige map of een overlap met een back-upmap staat bij het veld en blokkeert opslaan en testen. Beide waarden gaan mee in de back-up van de instellingen.
+- **Verbinding testen** leest de gedeelde map alleen. De test meldt of de map ontbreekt, geen map is, via een koppeling wordt bereikt, niet leesbaar is of leeg is. Schrijven wordt daar niet getest.
 - **Kopieren naar gedeelde map** in de selectiebalk en bij een geopende foto, op de telefoon en in het NAS-tabblad. Los van het Android-deelmenu.
 - Voorstel: per dag of maand de map, het aantal foto's en of de map nieuw is.
 - Foto's zonder back-up staan apart, met de keuze om ze eerst te back-uppen.
@@ -167,7 +169,7 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 
 Nog op te lossen of bewust te aanvaarden:
 
-- Een schijf die niet is gekoppeld, kan een lege map op de koppelplaats achterlaten. De gedeelde map lijkt dan te bestaan, en de app schrijft op de verkeerde schijf.
+- Een schijf die niet is gekoppeld, kan een lege map op de koppelplaats achterlaten. De gedeelde map lijkt dan te bestaan, en de app schrijft op de verkeerde schijf. De verbindingstest waarschuwt bij een lege map, het kopieren zelf niet.
 - Wijzigt de gedeelde map in de instellingen, dan blijft een `.part`-bestand in de oude map staan.
 
 ## Bouwvolgorde

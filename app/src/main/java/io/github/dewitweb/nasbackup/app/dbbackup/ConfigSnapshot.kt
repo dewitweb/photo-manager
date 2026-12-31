@@ -7,10 +7,14 @@ import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
+import io.github.dewitweb.nasbackup.app.settings.MAX_TEXT_CHARS
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
+import io.github.dewitweb.nasbackup.app.settings.isCleanText
+import io.github.dewitweb.nasbackup.app.settings.isWellFormed
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import java.io.IOException
 import java.io.StringReader
 import java.io.StringWriter
@@ -31,7 +35,7 @@ data class ParsedConfigSnapshot(val snapshot: ConfigSnapshot, val ignoredFields:
 /**
  * The portable app preferences, as a whitelist of explicit values. Holds no secrets, permission grants or runtime data:
  * no password, host key fingerprint, folder tree URIs, risk consent, installation ID, backup results or dismissed messages.
- * Every field but [configBackupEnabled] and [sharedDir] is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
+ * Every field but [configBackupEnabled], [sharedDir] and [shareLayout] is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
  */
 data class ConfigSnapshot(
     val addresses: List<NasAddress>,
@@ -66,6 +70,8 @@ data class ConfigSnapshot(
      * backup folder is no reason to refuse the snapshot: [NasSettings.problems] reports it after restoring.
      */
     val sharedDir: String? = null,
+    /** The folders in [sharedDir]; optional like [configBackupEnabled]. */
+    val shareLayout: ShareLayout? = null,
 ) {
     init {
         problem()?.let { throw IllegalArgumentException(it) }
@@ -90,6 +96,7 @@ data class ConfigSnapshot(
             w.name(PHOTO_FOLDER_PER_APP).value(photoFolderPerApp)
             w.name(FOLDER_BASE_DIR).value(folderBaseDir)
             sharedDir?.let { w.name(SHARED_DIR).value(it) }
+            shareLayout?.let { w.name(SHARE_LAYOUT).value(it.name) }
             w.endObject()
             w.name(BACKUP).beginObject()
             w.name(WIFI_ONLY).value(wifiOnly)
@@ -124,7 +131,7 @@ data class ConfigSnapshot(
         !isCleanText(username) -> "Bad username"
         !isValidDirOrEmpty(photoBaseDir) -> "Bad photo folder"
         !isValidDirOrEmpty(folderBaseDir) -> "Bad folder base folder"
-        !sharedDir.isNullOrEmpty() && !(isCleanText(sharedDir) && NasSettings.isValidSharedDir(sharedDir)) -> "Bad shared folder"
+        !sharedDir.isNullOrEmpty() && !NasSettings.isValidSharedDir(sharedDir) -> "Bad shared folder"
         folderNames.size > MAX_FOLDERS -> "Too many folders"
         folderNames.any { !isValidFolderName(it) } -> "Bad folder name"
         // Same rule as NasSettings: two names that end up in the same NAS folder would replace each other's files.
@@ -137,7 +144,6 @@ data class ConfigSnapshot(
         const val MAX_JSON_BYTES = 16 * 1024
         const val MAX_ADDRESSES = 16
         const val MAX_FOLDERS = 32
-        private const val MAX_TEXT_CHARS = 255
         private const val MAX_DEPTH = 8
 
         private const val TYPE = "type"
@@ -153,6 +159,7 @@ data class ConfigSnapshot(
         private const val PHOTO_FOLDER_PER_APP = "photoFolderPerApp"
         private const val FOLDER_BASE_DIR = "folderBaseDir"
         private const val SHARED_DIR = "sharedDir"
+        private const val SHARE_LAYOUT = "shareLayout"
         private const val BACKUP = "backup"
         private const val WIFI_ONLY = "wifiOnly"
         private const val CHARGING_ONLY = "chargingOnly"
@@ -183,6 +190,7 @@ data class ConfigSnapshot(
             photoFolderPerApp = settings.photoFolderPerApp,
             folderBaseDir = settings.folderBaseDir.trim(),
             sharedDir = settings.sharedDir.trim(),
+            shareLayout = settings.shareLayout,
             wifiOnly = settings.wifiOnly,
             chargingOnly = settings.chargingOnly,
             includeVideos = settings.includeVideos,
@@ -247,7 +255,10 @@ data class ConfigSnapshot(
                     photoBaseDir = targets.string(PHOTO_BASE_DIR),
                     photoFolderPerApp = targets.bool(PHOTO_FOLDER_PER_APP),
                     folderBaseDir = targets.string(FOLDER_BASE_DIR),
-                    sharedDir = targets.finish(targets.optionalString(SHARED_DIR)),
+                    sharedDir = targets.optionalString(SHARED_DIR),
+                    shareLayout = targets.finish(targets.optionalString(SHARE_LAYOUT))?.let { name ->
+                        ShareLayout.entries.firstOrNull { it.name == name } ?: throw InvalidConfigSnapshotException("Unknown share layout")
+                    },
                     wifiOnly = backup.bool(WIFI_ONLY),
                     chargingOnly = backup.bool(CHARGING_ONLY),
                     includeVideos = backup.bool(INCLUDE_VIDEOS),
@@ -268,25 +279,6 @@ data class ConfigSnapshot(
             }
             root.finish(Unit)
             return ParsedConfigSnapshot(snapshot, ignored.toList())
-        }
-
-        private fun isCleanText(text: String) = text.length <= MAX_TEXT_CHARS && isWellFormed(text) && text == text.trim() &&
-            text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
-
-        /** True when every surrogate in [text] is part of a valid pair, so it encodes to UTF-8 and back unchanged. */
-        private fun isWellFormed(text: String): Boolean {
-            var i = 0
-            while (i < text.length) {
-                val c = text[i]
-                if (Character.isHighSurrogate(c)) {
-                    if (i + 1 >= text.length || !Character.isLowSurrogate(text[i + 1])) return false
-                    i++
-                } else if (Character.isLowSurrogate(c)) {
-                    return false
-                }
-                i++
-            }
-            return true
         }
 
         /** Empty (not set) or an absolute NAS folder, by the same rule as [NasSettings]; kept exactly as given. */

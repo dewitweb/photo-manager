@@ -9,6 +9,7 @@ import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -231,6 +232,35 @@ class ConfigSnapshotTest {
         assertTrue(NasSettings.Problem.SHARED_DIR_OVERLAP in restored.problems())
         listOf("\"/\"", "\"photos\"", "\"/photos/../x\"", "\"/a\\\\b\"", "\" /photos\"", "null", "5").forEach {
             assertInvalid(replace("\"sharedDir\": \"\"", "\"sharedDir\": $it"))
+        }
+    }
+
+    @Test
+    fun `the layout of the shared folder goes along and a snapshot without it keeps this phone's`() {
+        val monthly = ConfigSnapshot.from(settings.copy(shareLayout = ShareLayout.PER_MONTH), AppLanguage.EN, dailyUpdateCheck = false)
+        assertEquals(ShareLayout.PER_MONTH, parse(monthly.toJson()).snapshot.shareLayout)
+        assertEquals(ShareLayout.PER_MONTH, ConfigRestore.apply(NasSettings(), monthly, setOf(ConfigGroup.TARGETS)).shareLayout)
+        assertEquals(ShareLayout.PER_DAY, ConfigRestore.apply(NasSettings(), monthly, setOf(ConfigGroup.BACKUP)).shareLayout)
+        assertEquals(
+            listOf(ConfigChange(ConfigField.SHARE_LAYOUT, ShareLayout.PER_DAY, ShareLayout.PER_MONTH)),
+            ConfigRestore.changes(NasSettings(), AppLanguage.EN, false, monthly).filter { it.field == ConfigField.SHARE_LAYOUT },
+        )
+
+        val json = snapshot.toJson()
+        val without = json.replace(Regex(""",\s*"shareLayout": "PER_DAY""""), "")
+        assertTrue(json != without)
+        val old = parse(without)
+        assertEquals(snapshot.copy(shareLayout = null), old.snapshot)
+        assertEquals(emptyList<String>(), old.ignoredFields)
+        val phone = NasSettings(shareLayout = ShareLayout.PER_MONTH)
+        assertEquals(ShareLayout.PER_MONTH, ConfigRestore.apply(phone, old.snapshot, setOf(ConfigGroup.TARGETS)).shareLayout)
+        assertTrue(ConfigRestore.changes(phone, AppLanguage.EN, false, old.snapshot).none { it.field == ConfigField.SHARE_LAYOUT })
+    }
+
+    @Test
+    fun `an unknown layout of the shared folder is rejected`() {
+        listOf("\"PER_WEEK\"", "\"per_day\"", "\"\"", "null", "1").forEach {
+            assertInvalid(replace("\"shareLayout\": \"PER_DAY\"", "\"shareLayout\": $it"))
         }
     }
 }

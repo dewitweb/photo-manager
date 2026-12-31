@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.settings
 
+import io.github.dewitweb.nasbackup.app.dbbackup.ConfigSnapshot
 import io.github.dewitweb.nasbackup.app.settings.NasSettings.Problem
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import org.junit.Assert.assertEquals
@@ -114,9 +115,18 @@ class NasSettingsTest {
 
     @Test
     fun `an invalid shared folder is a problem and is never shared to`() {
-        listOf("/", "photos", "/photos/../family", "/a\\b").forEach {
+        listOf("/", "photos", "/photos/../family", "/a\\b", "/pho\ttos", "/photos\u2028x", "/\ud83d", "/" + "a".repeat(255)).forEach {
             assertEquals(it, listOf(Problem.INVALID_SHARED_DIR), complete.copy(sharedDir = it).problems())
             assertFalse(it, complete.copy(sharedDir = it).canShare())
+        }
+    }
+
+    @Test
+    fun `every valid shared folder can be saved with the settings`() {
+        val longest = "/" + "a".repeat(254)
+        listOf("/photos", "//photos/", "/onze foto's/\ud83d\ude00", longest).forEach {
+            assertTrue(it, complete.copy(sharedDir = it).canShare())
+            assertEquals(it, ConfigSnapshot.from(complete.copy(sharedDir = it), AppLanguage.NL, true).sharedDir)
         }
     }
 

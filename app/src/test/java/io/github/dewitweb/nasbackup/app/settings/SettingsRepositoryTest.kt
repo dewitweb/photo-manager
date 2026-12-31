@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -388,5 +389,26 @@ class SettingsRepositoryTest {
         keystore.current = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         repo(keystore.cipher).save(settings.copy(password = "new secret"))
         assertEquals("new secret", repo(keystore.cipher).current().password)
+    }
+
+    @Test
+    fun `the layout of the shared folder is per day by default, is kept and an unknown stored value is the default`() = scope.runTest {
+        assertEquals(ShareLayout.PER_DAY, repo().current().shareLayout)
+        repo().save(settings.copy(sharedDir = "/photos", shareLayout = ShareLayout.PER_MONTH))
+        assertEquals(ShareLayout.PER_MONTH, repo().current().shareLayout)
+        repo().update { it.copy(nasContinuous = false) }
+        assertEquals(ShareLayout.PER_MONTH, repo().current().shareLayout)
+        store.edit { it[stringPreferencesKey("share_layout")] = "PER_WEEK" }
+        assertEquals(ShareLayout.PER_DAY, repo().current().shareLayout)
+        assertEquals("/photos", repo().current().sharedDir)
+    }
+
+    @Test
+    fun `restoring the NAS folders takes over the layout of the shared folder`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings)
+        val saved = ConfigRestore.snapshotOf(settings.copy(sharedDir = "/photos", shareLayout = ShareLayout.PER_MONTH), AppLanguage.EN, false)
+        repo.applyConfig(saved, setOf(ConfigGroup.TARGETS), repo.versioned.first().generation)
+        assertEquals(ShareLayout.PER_MONTH, repo.current().shareLayout)
     }
 }

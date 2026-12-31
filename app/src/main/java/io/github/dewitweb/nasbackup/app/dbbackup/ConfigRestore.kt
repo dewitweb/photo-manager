@@ -28,6 +28,7 @@ enum class ConfigField(val group: ConfigGroup) {
     PHOTO_FOLDER_PER_APP(ConfigGroup.TARGETS),
     FOLDER_BASE_DIR(ConfigGroup.TARGETS),
     SHARED_DIR(ConfigGroup.TARGETS),
+    SHARE_LAYOUT(ConfigGroup.TARGETS),
     FOLDERS(ConfigGroup.FOLDERS),
     WIFI_ONLY(ConfigGroup.BACKUP),
     CHARGING_ONLY(ConfigGroup.BACKUP),
@@ -67,6 +68,7 @@ object ConfigRestore {
         ConfigChange(ConfigField.FOLDER_BASE_DIR, settings.folderBaseDir.trim(), saved.folderBaseDir),
         // Not saved in older snapshots: then no change.
         ConfigChange(ConfigField.SHARED_DIR, settings.sharedDir.trim(), saved.sharedDir ?: settings.sharedDir.trim()),
+        ConfigChange(ConfigField.SHARE_LAYOUT, settings.shareLayout, saved.shareLayout ?: settings.shareLayout),
         ConfigChange(ConfigField.FOLDERS, folderNames(settings), saved.folderNames),
         ConfigChange(ConfigField.WIFI_ONLY, settings.wifiOnly, saved.wifiOnly),
         ConfigChange(ConfigField.CHARGING_ONLY, settings.chargingOnly, saved.chargingOnly),
@@ -101,6 +103,7 @@ object ConfigRestore {
                 photoFolderPerApp = saved.photoFolderPerApp,
                 folderBaseDir = saved.folderBaseDir,
                 sharedDir = saved.sharedDir ?: s.sharedDir,
+                shareLayout = saved.shareLayout ?: s.shareLayout,
             )
         }
         if (ConfigGroup.FOLDERS in groups && folderNames(s) != saved.folderNames) {

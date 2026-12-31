@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelStore
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigGroup
 import io.github.dewitweb.nasbackup.app.dbbackup.ConfigRestore
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -339,15 +340,60 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `the form shows a problem with the stored shared folder and saving keeps that folder`() = scope.runTest {
+    fun `a problem with the shared folder blocks saving and testing until it is solved`() = scope.runTest {
+        // Restored settings can hold such a folder.
         repository.save(NasSettings(sharedDir = "/photo"))
+        val stored = repository.current()
         val vm = viewModel()
         vm.state.first { it.loaded }
         vm.fillComplete()
-        assertEquals(listOf(NasSettings.Problem.SHARED_DIR_OVERLAP), vm.state.value.problems)
+        listOf("/photo" to NasSettings.Problem.SHARED_DIR_OVERLAP, "photos" to NasSettings.Problem.INVALID_SHARED_DIR).forEach { (dir, problem) ->
+            vm.edit { it.copy(sharedDir = dir) }
+            assertEquals(problem, vm.state.value.sharedDirProblem)
+            assertFalse(vm.state.value.canSave)
+            assertFalse(vm.state.value.canTest)
+            vm.save()
+            vm.test()
+            vm.confirmHostKey("SHA256:abc")
+            advanceUntilIdle()
+        }
+        assertEquals(stored, repository.current())
+        assertTrue(vm.state.value.dirty)
+        assertTrue(tested.isEmpty())
+
+        vm.edit { it.copy(sharedDir = " /photos ", shareLayout = ShareLayout.PER_MONTH) }
+        assertTrue(vm.state.value.canTest)
         vm.save()
         vm.awaitSaved()
-        assertEquals("/photo", repository.current().sharedDir)
-        assertTrue(saved.isEmpty())
+        assertEquals("/photos", repository.current().sharedDir)
+        assertEquals(ShareLayout.PER_MONTH, repository.current().shareLayout)
+        assertEquals(1, saved.size)
+    }
+
+    @Test
+    fun `a stored shared folder with a control character is kept and shown as a problem, and can be corrected`() = scope.runTest {
+        repository.save(NasSettings(sharedDir = "/pho\ttos"))
+        assertEquals("/pho\ttos", repository.current().sharedDir)
+        // Fail safe: nothing counts as a backup or may be deleted while it is unclear what is shared.
+        assertTrue(repository.current().mayBeShared("/photo/Phone/a.jpg"))
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.fillComplete()
+        assertEquals(NasSettings.Problem.INVALID_SHARED_DIR, vm.state.value.sharedDirProblem)
+        vm.edit { it.copy(sharedDir = "/photos") }
+        vm.save()
+        vm.awaitSaved()
+        assertEquals("/photos", repository.current().sharedDir)
+        assertEquals(1, saved.size)
+    }
+
+    @Test
+    fun `an invalid shared folder blocks saving also without a NAS`() = scope.runTest {
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.edit { it.copy(sharedDir = "photos") }
+        assertFalse(vm.state.value.canSave)
+        vm.edit { it.copy(sharedDir = "") }
+        assertTrue(vm.state.value.canSave)
     }
 }
