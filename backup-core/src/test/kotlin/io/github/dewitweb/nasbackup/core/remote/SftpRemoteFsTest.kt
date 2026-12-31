@@ -116,6 +116,18 @@ class SftpRemoteFsTest {
     }
 
     @Test
+    fun `list tells links from folders and files`() {
+        val dir = root.resolve("photos").createDirectories()
+        root.resolve("a.jpg").writeBytes(byteArrayOf(1))
+        Files.createSymbolicLink(root.resolve("link"), dir)
+
+        assertEquals(
+            mapOf("photos" to (true to false), "a.jpg" to (false to false), "link" to (false to true)),
+            fs.list("/").associate { it.name to (it.isDirectory to it.isLink) },
+        )
+    }
+
+    @Test
     fun `mkdirs creates nested directories and is idempotent`() {
         fs.mkdirs("/photo/2026/03")
         fs.mkdirs("/photo/2026/03")

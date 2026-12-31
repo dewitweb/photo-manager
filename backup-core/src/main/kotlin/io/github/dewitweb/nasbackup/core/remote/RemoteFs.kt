@@ -15,6 +15,8 @@ data class RemoteEntry(
     val size: Long,
     val isDirectory: Boolean,
     val modifiedAt: Instant?,
+    /** Only from [RemoteFs.list], which does not follow links: a symbolic link, never also [isDirectory]. */
+    val isLink: Boolean = false,
 )
 
 enum class RemoteNodeType { FILE, DIRECTORY, SYMLINK, OTHER, UNKNOWN }

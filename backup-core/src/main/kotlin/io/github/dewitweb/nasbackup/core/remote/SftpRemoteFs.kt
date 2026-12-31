@@ -246,6 +246,7 @@ class SftpRemoteFs internal constructor(
             size = size,
             isDirectory = type == FileMode.Type.DIRECTORY,
             modifiedAt = mtime.takeIf { it > 0 }?.let { Instant.ofEpochSecond(it) },
+            isLink = type == FileMode.Type.SYMLINK,
         )
     }
 }
