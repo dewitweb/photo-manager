@@ -96,6 +96,12 @@ class SftpRemoteFs internal constructor(
         }
     }
 
+    override fun setModifiedAt(path: String, instant: Instant) = io("setModifiedAt $path") {
+        val seconds = instant.epochSecond
+        if (seconds !in 0..MAX_SFTP_SECONDS) throw RemoteFsException("SFTP cannot store the file time $instant for $path")
+        sftp.setattr(path, FileAttributes.Builder().withAtimeMtime(seconds, seconds).build())
+    }
+
     override fun close() {
         closeQuietly { sftp.close() }
         closeQuietly { ssh.disconnect() }
@@ -160,6 +166,9 @@ class SftpRemoteFs internal constructor(
     companion object {
         private const val PIPELINED_REQUESTS = 16
         private const val MAX_WRITE_CHUNK = 32 * 1024
+
+        /** SFTP v3 stores times as unsigned 32-bit seconds. */
+        private const val MAX_SFTP_SECONDS = 0xFFFFFFFFL
 
         private inline fun <T> wrap(operation: String, block: () -> T): T = try {
             block()

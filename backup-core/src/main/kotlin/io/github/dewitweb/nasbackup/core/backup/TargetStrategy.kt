@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.core.backup
 
+import java.time.Instant
 import java.time.ZoneId
 
 /** What to do when the target path already holds different content. */
@@ -25,15 +26,32 @@ class OwnCopy(val path: String, val sha256: String, val isOnlyUser: () -> Boolea
  * Where and how a local file is stored on the NAS.
  * [dedupeByContent] allows skipping the upload when identical content is known elsewhere on the NAS.
  * [ownCopy] is what [ConflictPolicy.REPLACE] may replace; [path] is used when it may not.
+ *
+ * The other fields are for writing into a folder that others use too; their defaults suit a normal backup:
+ * - [modifiedAt]: file time for a newly uploaded file. A file that is already there keeps its time.
+ * - [expectedSha256]: the only content that may be uploaded; anything else gives [UnexpectedContentException].
+ * - [partId]: names the `.part` file after this upload instead of its content, so that two phones never write to the same
+ *   one. Keep it the same between attempts to resume.
+ * - [recoverReplace]: false leaves an interrupted replace alone: it may be a running one of another phone.
  */
 data class TargetPlan(
     val path: String,
     val conflictPolicy: ConflictPolicy,
     val dedupeByContent: Boolean,
     val ownCopy: OwnCopy? = null,
+    val modifiedAt: Instant? = null,
+    val expectedSha256: String? = null,
+    val partId: String? = null,
+    val recoverReplace: Boolean = true,
 ) {
     init {
         require(conflictPolicy != ConflictPolicy.REPLACE || ownCopy != null) { "Only a known own copy can be replaced" }
+        require(conflictPolicy != ConflictPolicy.REPLACE || recoverReplace) { "A replace must recover an interrupted one" }
+        require(partId == null || PART_ID.matches(partId)) { "partId must be 1 to 64 letters, digits or hyphens" }
+    }
+
+    private companion object {
+        val PART_ID = Regex("[A-Za-z0-9-]{1,64}")
     }
 }
 

@@ -62,7 +62,8 @@ sealed interface UploadResult {
 
     /**
      * The file was transferred; [resumedFrom] > 0 when an earlier partial upload was continued and
-     * [replacedPrevious] is true when an older version at the same path was replaced.
+     * [replacedPrevious] is true when an older version at the same path was replaced. [modifiedAtProblem] tells why
+     * [TargetPlan.modifiedAt] could not be set; null when it was set or not asked for.
      */
     data class Uploaded(
         override val remotePath: String,
@@ -71,6 +72,7 @@ sealed interface UploadResult {
         val resumedFrom: Long,
         val replacedPrevious: Boolean = false,
         val managedModifiedAt: Long? = null,
+        val modifiedAtProblem: String? = null,
     ) : UploadResult
 
     /** Identical content already exists on the NAS; nothing was transferred. */
@@ -78,4 +80,7 @@ sealed interface UploadResult {
 }
 
 /** The local file could not be read or changed while uploading. Retrying immediately will not help. */
-class LocalFileException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class LocalFileException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The local file does not have the content [TargetPlan.expectedSha256]; nothing was stored on the NAS. */
+class UnexpectedContentException(message: String) : LocalFileException(message)

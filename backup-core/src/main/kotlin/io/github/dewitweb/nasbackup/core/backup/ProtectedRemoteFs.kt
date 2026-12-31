@@ -7,6 +7,7 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import java.io.IOException
 import java.io.OutputStream
+import java.time.Instant
 
 /** An individual backup file cannot be changed without affecting an indexed original. */
 class ProtectedOriginalException(path: String) : IOException("Indexed original is protected: $path")
@@ -44,6 +45,11 @@ class ProtectedRemoteFs(
     override fun removeFile(path: String) {
         checkPath(path, descendants = true)
         delegate.removeFile(path)
+    }
+
+    override fun setModifiedAt(path: String, instant: Instant) {
+        checkPath(path, descendants = true)
+        delegate.setModifiedAt(path, instant)
     }
 
     private fun checkPath(path: String, descendants: Boolean) {

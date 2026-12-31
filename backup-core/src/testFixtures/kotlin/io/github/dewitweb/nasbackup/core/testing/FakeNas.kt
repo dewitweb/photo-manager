@@ -7,18 +7,29 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * In-memory [RemoteFs] shared by all "connections" to the same fake NAS.
- * Supports injecting a connection drop after a number of written bytes.
+ * Supports injecting a connection drop after a number of written bytes. As on a POSIX server, an open write handle keeps
+ * writing to the same file after a rename, and to nothing visible after a delete.
  */
 class FakeNas {
     val files = mutableMapOf<String, ByteArray>()
     val dirs = mutableSetOf("/")
+
+    /** Times set with [RemoteFs.setModifiedAt]; other files have [Instant.EPOCH]. Writing to a file resets its time. */
+    val modifiedTimes = mutableMapOf<String, Instant>()
+
+    /** When set, [RemoteFs.setModifiedAt] fails with this, e.g. an [UnsupportedOperationException]. */
+    var modifiedAtFailure: Exception? = null
+
+    private class WriteHandle(var path: String?, var position: Int)
+
+    private val writeHandles = ConcurrentHashMap.newKeySet<WriteHandle>()
 
     /** When set, the next writes fail once this many bytes were written in total, then the value is cleared. */
     var dropAfterBytes: Long? = null
@@ -49,6 +60,7 @@ class FakeNas {
     fun put(path: String, data: ByteArray) {
         mkdirs(path.substringBeforeLast('/').ifEmpty { "/" })
         files[path] = data
+        modifiedTimes.remove(path)
     }
 
     private fun mkdirs(path: String) {
@@ -73,7 +85,7 @@ class FakeNas {
         }
 
         private fun entry(path: String): RemoteEntry? {
-            files[path]?.let { return RemoteEntry(path, path.substringAfterLast('/'), it.size.toLong(), false, Instant.EPOCH) }
+            files[path]?.let { return RemoteEntry(path, path.substringAfterLast('/'), it.size.toLong(), false, modifiedTimes[path] ?: Instant.EPOCH) }
             if (path in dirs) return RemoteEntry(path, path.substringAfterLast('/'), 0, true, Instant.EPOCH)
             return null
         }
@@ -97,6 +109,8 @@ class FakeNas {
             val existing = if (offset == 0L) ByteArray(0) else files[path] ?: throw RemoteFsException("no such file")
             if (offset > existing.size) throw RemoteFsException("offset beyond end")
             files[path] = existing.copyOf(offset.toInt())
+            modifiedTimes.remove(path)
+            val handle = WriteHandle(path, offset.toInt()).also { writeHandles += it }
             return object : OutputStream() {
                 override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
@@ -114,11 +128,17 @@ class FakeNas {
                 }
 
                 private fun append(b: ByteArray, off: Int, len: Int) {
-                    val buf = ByteArrayOutputStream()
-                    buf.write(files[path] ?: ByteArray(0))
-                    buf.write(b, off, len)
-                    files[path] = buf.toByteArray()
+                    handle.path?.let { current ->
+                        val old = files[current] ?: ByteArray(0)
+                        files[current] = old.copyOf(maxOf(old.size, handle.position + len)).also { b.copyInto(it, handle.position, off, off + len) }
+                        modifiedTimes.remove(current)
+                    }
+                    handle.position += len
                     bytesWritten += len
+                }
+
+                override fun close() {
+                    writeHandles -= handle
                 }
             }
         }
@@ -133,17 +153,34 @@ class FakeNas {
             check()
             if (to in files || to in dirs) throw RemoteFsException("target exists")
             files[to] = files.remove(from) ?: throw RemoteFsException("no such file")
+            modifiedTimes.remove(to)
+            modifiedTimes.remove(from)?.let { modifiedTimes[to] = it }
+            writeHandles.filter { it.path == from }.forEach { it.path = to }
         }
 
         override fun delete(path: String) {
             check()
             files.remove(path)
             dirs.remove(path)
+            forget(path)
         }
 
         override fun removeFile(path: String) {
             check()
             files.remove(path) ?: throw RemoteFsException("no such file: $path")
+            forget(path)
+        }
+
+        private fun forget(path: String) {
+            modifiedTimes.remove(path)
+            writeHandles.filter { it.path == path }.forEach { it.path = null }
+        }
+
+        override fun setModifiedAt(path: String, instant: Instant) {
+            check()
+            modifiedAtFailure?.let { throw it }
+            if (path !in files) throw RemoteFsException("no such file: $path")
+            modifiedTimes[path] = instant
         }
 
         override fun close() {

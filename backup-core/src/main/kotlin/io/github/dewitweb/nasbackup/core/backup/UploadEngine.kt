@@ -8,15 +8,18 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
 
 /** The uploaded data on the NAS did not match the local file; the partial upload was discarded. */
 class VerificationFailedException(message: String) : RemoteFsException(message)
 
 /**
  * Uploads a single [LocalFile] to the location given by a [TargetPlan]:
- * 1. hash the local file (SHA-256) and skip it if identical content is already on the NAS;
- * 2. write to a hidden `.part` file named after the content hash, resuming an earlier partial upload when consistent;
- * 3. verify size (and by default the SHA-256 of the remote data);
+ * 1. hash the local file (SHA-256), refuse it when it is not [TargetPlan.expectedSha256], and skip it if identical
+ *    content is already on the NAS;
+ * 2. write to a hidden `.part` file named after the content hash or [TargetPlan.partId], resuming an earlier
+ *    partial upload when consistent;
+ * 3. verify size (and the SHA-256 of the remote data, by default or with an expected one), then set [TargetPlan.modifiedAt] if possible;
  * 4. move it into place: as a new name next to different content ([ConflictPolicy.KEEP_BOTH]) or replacing
  *    the proven older version of the same file ([OwnCopy]) via a temporary backup that is recovered if the replace was
  *    interrupted ([ConflictPolicy.REPLACE]).
@@ -35,6 +38,15 @@ class UploadEngine(
         progress: (sent: Long, total: Long) -> Unit = { _, _ -> },
     ): UploadResult {
         val local = hashLocal(file)
+        if (plan.expectedSha256 != null && !plan.expectedSha256.equals(local.hex, ignoreCase = true)) {
+            val unexpected = UnexpectedContentException("${file.name} no longer has the expected content")
+            try {
+                removeOwnPart(remote, plan)
+            } catch (e: Exception) {
+                unexpected.addSuppressed(e)
+            }
+            throw unexpected
+        }
 
         if (plan.dedupeByContent) {
             for (known in index.candidates(local.hex).distinct()) {
@@ -42,7 +54,7 @@ class UploadEngine(
                     if (!index.verifyCandidate(remote, known, local.hex, local.bytes)) continue
                     val entry = remote.stat(known)
                     if (entry != null && isSameContent(remote, known, entry.isDirectory, entry.size, local)) {
-                        return alreadyPresent(plan, file, known, local)
+                        return alreadyPresent(remote, plan, file, known, local)
                     }
                 } catch (_: IOException) {
                     // A stale or unreadable candidate must not hide another matching physical path.
@@ -56,7 +68,7 @@ class UploadEngine(
         return when (plan.conflictPolicy) {
             ConflictPolicy.KEEP_BOTH -> {
                 // Photos are never replaced, so they have nothing to recover.
-                if (!plan.dedupeByContent) recoverInterruptedReplace(remote, plan.path, null)
+                if (!plan.dedupeByContent && plan.recoverReplace) recoverInterruptedReplace(remote, plan.path, null)
                 uploadKeepingBoth(remote, file, plan, dir, local, progress)
             }
             ConflictPolicy.REPLACE -> uploadReplacing(remote, file, plan, requireNotNull(plan.ownCopy), dir, local, progress)
@@ -82,13 +94,16 @@ class UploadEngine(
         }
         identical?.let {
             if (uploaded != null) remote.delete(uploaded.path)
-            return alreadyPresent(plan, file, it, local)
+            return alreadyPresent(remote, plan, file, it, local)
         }
 
-        val (part, offset, sent) = uploaded ?: uploadPart(remote, file, dir, local, progress)
+        val (part, offset, sent, timeProblem) = uploaded ?: uploadPart(remote, file, plan, dir, local, progress)
         remote.rename(part, target)
         recordIfDeduplicated(plan, file, local, target)
-        return UploadResult.Uploaded(target, local.hex, sent, offset, managedModifiedAt = managedModifiedAt(remote, target, local.bytes))
+        return UploadResult.Uploaded(
+            target, local.hex, sent, offset,
+            managedModifiedAt = managedModifiedAt(remote, target, local.bytes), modifiedAtProblem = timeProblem,
+        )
     }
 
     private fun uploadReplacing(
@@ -108,17 +123,17 @@ class UploadEngine(
         val existing = remote.stat(target)
         if (existing != null && isSameContent(remote, target, existing.isDirectory, existing.size, local)) {
             if (leftover) remote.delete(previous)
-            return alreadyPresent(plan, file, target, local)
+            return alreadyPresent(remote, plan, file, target, local)
         }
 
-        val uploaded = uploadPart(remote, file, dir, local, progress)
+        val uploaded = uploadPart(remote, file, plan, dir, local, progress)
         // Checked right before the replace: the upload may have taken long.
         if (!isOwnOlderCopy(remote, target, own)) {
             val result = uploadKeepingBoth(remote, file, plan, dir, local, progress, uploaded)
             if (leftover) remote.delete(previous)
             return result
         }
-        val (part, offset, sent) = uploaded
+        val (part, offset, sent, timeProblem) = uploaded
         if (leftover) remote.delete(previous)
         remote.rename(target, previous)
         try {
@@ -131,7 +146,7 @@ class UploadEngine(
         recordIfDeduplicated(plan, file, local, target)
         return UploadResult.Uploaded(
             target, local.hex, sent, offset, replacedPrevious = true,
-            managedModifiedAt = managedModifiedAt(remote, target, local.bytes),
+            managedModifiedAt = managedModifiedAt(remote, target, local.bytes), modifiedAtProblem = timeProblem,
         )
     }
 
@@ -163,28 +178,52 @@ class UploadEngine(
     private fun isOwnOlderCopy(remote: RemoteFs, path: String, own: OwnCopy): Boolean =
         own.isOnlyUser() && remote.stat(path)?.isDirectory == false && remoteHash(remote, path) == own.sha256
 
-    private data class PartUpload(val path: String, val resumedFrom: Long, val sent: Long)
+    private data class PartUpload(val path: String, val resumedFrom: Long, val sent: Long, val modifiedAtProblem: String?)
+
+    private fun partPath(dir: String, id: String) = "$dir/.nas-backup-$id.part"
 
     private fun uploadPart(
         remote: RemoteFs,
         file: LocalFile,
+        plan: TargetPlan,
         dir: String,
         local: Sha256.Result,
         progress: (Long, Long) -> Unit,
     ): PartUpload {
-        val part = "$dir/.nas-backup-${local.hex.take(PART_HASH_CHARS)}.part"
+        val part = partPath(dir, plan.partId ?: local.hex.take(PART_HASH_CHARS))
         val offset = resumableOffset(remote, part, file, local.bytes)
         val sent = transfer(remote, file, part, offset, local.bytes, progress)
-        verify(remote, part, local)
-        return PartUpload(part, offset, sent)
+        verify(remote, part, local, checkHash = verifyRemoteHash || plan.expectedSha256 != null)
+        return PartUpload(part, offset, sent, plan.modifiedAt?.let { setModifiedAt(remote, part, it) })
+    }
+
+    /** Returns why the time could not be set, or null. A refusal by [ProtectedRemoteFs] passes through and stops the upload. */
+    private fun setModifiedAt(remote: RemoteFs, part: String, instant: Instant): String? = try {
+        remote.setModifiedAt(part, instant)
+        null
+    } catch (e: RemoteFsException) {
+        e.message ?: e.toString()
+    } catch (e: UnsupportedOperationException) {
+        e.message ?: e.toString()
     }
 
     private fun isSameContent(remote: RemoteFs, path: String, isDirectory: Boolean, size: Long, local: Sha256.Result) =
         !isDirectory && size == local.bytes && remoteHash(remote, path) == local.hex
 
-    private fun alreadyPresent(plan: TargetPlan, file: LocalFile, path: String, local: Sha256.Result): UploadResult {
+    private fun alreadyPresent(remote: RemoteFs, plan: TargetPlan, file: LocalFile, path: String, local: Sha256.Result): UploadResult {
         recordIfDeduplicated(plan, file, local, path)
+        try {
+            removeOwnPart(remote, plan)
+        } catch (_: IOException) {
+            // The content is safe already; only a hidden leftover stays behind.
+        }
         return UploadResult.AlreadyPresent(path, local.hex)
+    }
+
+    /** Removes what an earlier attempt left behind. Without a [TargetPlan.partId] a part is not known to be our own. */
+    private fun removeOwnPart(remote: RemoteFs, plan: TargetPlan) {
+        val part = partPath(RemotePaths.parent(plan.path), plan.partId ?: return)
+        if (remote.stat(part)?.isDirectory == false) remote.delete(part)
     }
 
     private fun recordIfDeduplicated(plan: TargetPlan, file: LocalFile, local: Sha256.Result, path: String) {
@@ -240,9 +279,9 @@ class UploadEngine(
         return position - offset
     }
 
-    private fun verify(remote: RemoteFs, part: String, local: Sha256.Result) {
+    private fun verify(remote: RemoteFs, part: String, local: Sha256.Result, checkHash: Boolean) {
         val remoteSize = remote.stat(part)?.size
-        val ok = remoteSize == local.bytes && (!verifyRemoteHash || remoteHash(remote, part) == local.hex)
+        val ok = remoteSize == local.bytes && (!checkHash || remoteHash(remote, part) == local.hex)
         if (!ok) {
             remote.delete(part)
             throw VerificationFailedException("Uploaded data for $part does not match the local file")

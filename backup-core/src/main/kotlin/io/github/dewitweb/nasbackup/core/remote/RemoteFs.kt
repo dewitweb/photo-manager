@@ -63,6 +63,10 @@ interface RemoteFs : AutoCloseable {
      * [RemoveRefusedException] tells that nothing was removed; after any other failure the NAS may still have done it.
      */
     fun removeFile(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a remove")
+
+    /** Sets the modification time of the existing file [path], in whole seconds. */
+    fun setModifiedAt(path: String, instant: Instant): Unit =
+        throw UnsupportedOperationException("This NAS connection cannot set a file time")
 }
 
 open class RemoteFsException(message: String, cause: Throwable? = null) : IOException(message, cause)

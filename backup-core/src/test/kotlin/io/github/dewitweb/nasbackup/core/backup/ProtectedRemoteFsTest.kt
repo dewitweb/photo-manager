@@ -75,4 +75,35 @@ class ProtectedRemoteFsTest {
         guarded().use { remote -> remote.delete("/photo/original.jpg2") }
         assertArrayEquals(bytes, nas.files[original])
     }
+
+    @Test
+    fun `a file time is only set inside the allowed folder and not through a link`() {
+        val time = Instant.parse("2026-12-31T22:00:00Z")
+        nas.put("/photos/a.jpg", bytes)
+        nas.put("/photos/link/b.jpg", bytes)
+        nas.put(original, bytes)
+        val connection = nas.connect()
+        val linked = object : RemoteFs by connection {
+            override fun lstat(path: String): RemoteNode? = connection.stat(path)?.let {
+                val type = if (it.isDirectory) RemoteNodeType.DIRECTORY else RemoteNodeType.FILE
+                RemoteNode(if (path == "/photos/link") RemoteNodeType.SYMLINK else type, it.size, it.modifiedAt)
+            }
+        }
+        ProtectedRemoteFs(linked) { path, _ -> !ProtectedRemoteFs.atOrUnder(path, "/photos") }.use { remote ->
+            for (refused in listOf(original, "/photos/../photo/original.jpg", "/photos/link/b.jpg", "/photos/link")) {
+                assertThrows<ProtectedOriginalException>(refused) { remote.setModifiedAt(refused, time) }
+            }
+            remote.setModifiedAt("/photos/a.jpg", time)
+        }
+        assertEquals(mapOf("/photos/a.jpg" to time), nas.modifiedTimes)
+    }
+
+    @Test
+    fun `a file time is not set on a protected original or a folder above it`() {
+        nas.put(original, bytes)
+        guarded().use { remote ->
+            assertThrows<ProtectedOriginalException> { remote.setModifiedAt(original, Instant.EPOCH) }
+            assertThrows<ProtectedOriginalException> { remote.setModifiedAt("/photo", Instant.EPOCH) }
+        }
+    }
 }

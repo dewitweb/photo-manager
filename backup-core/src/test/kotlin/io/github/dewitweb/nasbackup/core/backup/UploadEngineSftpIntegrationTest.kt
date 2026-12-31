@@ -17,6 +17,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.time.ZoneId
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readBytes
@@ -87,5 +88,30 @@ class UploadEngineSftpIntegrationTest {
         assertThrows<RemoteFsException> {
             connect().use { fs -> engine.upload(fs, file, photos.plan(file)) { sent, _ -> if (sent > 300_000) server.stop() } }
         }
+    }
+
+    @Test
+    fun `writes a shared copy with its own part and time over guarded SFTP`() {
+        val file = TestFile("IMG.jpg", Random(6).nextBytes(1024 * 1024))
+        val taken = Instant.parse("2019-05-04T10:20:30Z")
+        val plan = TargetPlan(
+            "/photos/2019/20190504/IMG.jpg", ConflictPolicy.KEEP_BOTH, dedupeByContent = false,
+            modifiedAt = taken, expectedSha256 = Sha256.of(file.data), partId = "share-1", recoverReplace = false,
+        )
+        root.resolve("photos").createDirectories()
+        val folder = root.resolve("photos/2019/20190504")
+        fun guarded() = ProtectedRemoteFs(connect()) { path, _ -> !ProtectedRemoteFs.atOrUnder(path, "/photos") }
+        assertThrows<IllegalStateException> {
+            guarded().use { fs -> engine.upload(fs, file, plan) { sent, _ -> check(sent < 400_000) { "simulated abort" } } }
+        }
+        assertEquals(listOf(".nas-backup-share-1.part"), Files.list(folder).use { s -> s.map { it.fileName.toString() }.toList() })
+
+        val result = guarded().use { engine.upload(it, file, plan) } as UploadResult.Uploaded
+
+        assertTrue(result.resumedFrom > 0)
+        assertEquals(null, result.modifiedAtProblem)
+        assertEquals(taken, Files.getLastModifiedTime(folder.resolve("IMG.jpg")).toInstant())
+        assertArrayEquals(file.data, folder.resolve("IMG.jpg").readBytes())
+        assertEquals(listOf("IMG.jpg"), Files.list(folder).use { s -> s.map { it.fileName.toString() }.toList() })
     }
 }

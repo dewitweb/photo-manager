@@ -22,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.io.IOException
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readBytes
@@ -253,5 +254,30 @@ class SftpRemoteFsTest {
     fun `operations fail cleanly after the connection drops`() {
         server.stop()
         assertThrows<RemoteFsException> { fs.list("/") }
+    }
+
+    @Test
+    fun `setModifiedAt sets only the time, in whole seconds`() {
+        write("/a.jpg", byteArrayOf(1, 2, 3))
+        val permissions = Files.getPosixFilePermissions(root.resolve("a.jpg"))
+        // 2040 does not fit in signed 32-bit seconds. The test server stores it, but fails when it has to report it.
+        for (time in listOf("1970-01-01T00:00:00Z", "2019-05-04T10:20:30Z", "2040-01-01T00:00:00Z").map(Instant::parse)) {
+            fs.setModifiedAt("/a.jpg", time.plusMillis(900))
+            assertEquals(time, Files.getLastModifiedTime(root.resolve("a.jpg")).toInstant())
+            if (time.epochSecond <= Int.MAX_VALUE) assertEquals(time, fs.lstat("/a.jpg")!!.modifiedAt)
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3), root.resolve("a.jpg").readBytes())
+        assertEquals(permissions, Files.getPosixFilePermissions(root.resolve("a.jpg")))
+    }
+
+    @Test
+    fun `setModifiedAt refuses a time that SFTP cannot store and a missing file`() {
+        write("/a.jpg", byteArrayOf(1))
+        val before = Files.getLastModifiedTime(root.resolve("a.jpg"))
+        for (time in listOf(Instant.ofEpochMilli(-1), Instant.ofEpochSecond(0x1_0000_0000L), Instant.MIN, Instant.MAX)) {
+            assertThrows<RemoteFsException>("$time") { fs.setModifiedAt("/a.jpg", time) }
+        }
+        assertEquals(before, Files.getLastModifiedTime(root.resolve("a.jpg")))
+        assertThrows<RemoteFsException> { fs.setModifiedAt("/missing.jpg", Instant.EPOCH) }
     }
 }
