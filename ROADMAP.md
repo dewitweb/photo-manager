@@ -125,9 +125,9 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
 
-## Later: delen met het gezin (optioneel)
-- [x] Ontwerp vastgelegd en gecontroleerd in [Foto's delen met het gezin](docs/family-share-design.md)
-- [ ] Kopie van gekozen foto's in een gedeelde map op de NAS, per dag (`jaar/jaarmaanddag omschrijving`)
+## Later: kopieren naar een gedeelde map (optioneel)
+- [x] Ontwerp vastgelegd en gecontroleerd in [Foto's kopieren naar een gedeelde map](docs/family-share-design.md)
+- [ ] Kopie van gekozen foto's in een gedeelde map op de NAS, per dag (`jaar/jaarmaanddag omschrijving`) of per maand (`jaar/maand`)
 
 ## Na de deelfunctie: bestandsnaam van de release
 De app zoekt een update op de exacte naam `nas-backup-<versie>-<versiecode>.apk`. Daarom gaat hernoemen in twee releases. De pakketnaam `io.github.dewitweb.nasbackup` blijft gelijk, anders werken updates niet meer.

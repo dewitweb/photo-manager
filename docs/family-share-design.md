@@ -1,14 +1,15 @@
-# Ontwerp: foto's delen met het gezin
+# Ontwerp: foto's kopieren naar een gedeelde map
 
 Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Nog niet gebouwd. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
 
 ## Doel
 
-De gebruiker kiest foto's of video's en tikt op **Delen met gezin**. De app zet een **kopie** in een gedeelde map op de NAS, in de map van de juiste dag. Een galerij zoals Noodle Gallery toont die map aan het gezin.
+De gebruiker kiest foto's of video's en tikt op **Kopieren naar gedeelde map**. De app zet een **kopie** in een gedeelde map op de NAS, in de map van de juiste dag of maand. Anderen zien die map via een netwerkmap of een galerij, zoals Noodle Gallery. Dat kan een gezin zijn, maar ook vrienden of een vereniging.
 
 - De back-up in de eigen map blijft de enige back-up. Delen verandert daar niets aan.
 - De app gebruikt geen API van de galerij. Het werkt met elke galerij die een map leest.
 - Standaard uit. Zonder ingestelde gedeelde map is de knop er niet.
+- De app is niet gebouwd voor een bepaald huishouden. De plaats van de gedeelde map en de indeling zijn instellingen. In de schermen staat nergens "gezin".
 
 Niet in de eerste versie: stoppen met delen, automatisch delen, albums in de galerij en delen buiten het thuisnetwerk.
 
@@ -23,7 +24,14 @@ Niet in de eerste versie: stoppen met delen, automatisch delen, albums in de gal
 
 ## Map en naam
 
-De gedeelde map volgt de bestaande indeling `jaar/jaarmaanddag omschrijving`:
+De gebruiker kiest de indeling in de instellingen:
+
+| Indeling | Map | Gebruik |
+|---|---|---|
+| **Per dag** (standaard) | `jaar/jaarmaanddag omschrijving` | Mappen per gebeurtenis |
+| **Per maand** | `jaar/maand`, zoals `2026/12` | Gelijk aan de indeling van de back-up |
+
+Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de map ligt vast. Alle andere regels gelden voor beide. De gekozen map staat per foto vast in de wachtrij, dus een andere indeling geldt alleen voor nieuwe kopieen. De rest van dit hoofdstuk beschrijft **per dag**:
 
 ```text
 /photos/2026/20261231/IMG_1.jpg
@@ -126,8 +134,8 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 
 ## Scherm
 
-- **Delen met gezin** in de selectiebalk en bij een geopende foto, op de telefoon en in het NAS-tabblad. Los van het Android-deelmenu.
-- Voorstel: per dag de map, het aantal foto's en of de map nieuw is.
+- **Kopieren naar gedeelde map** in de selectiebalk en bij een geopende foto, op de telefoon en in het NAS-tabblad. Los van het Android-deelmenu.
+- Voorstel: per dag of maand de map, het aantal foto's en of de map nieuw is.
 - Foto's zonder back-up staan apart, met de keuze om ze eerst te back-uppen.
 - Status bij de foto: wacht, gedeeld of mislukt. "Gedeeld" betekent: gekopieerd op dat moment. Een ander kan de kopie later verwijderen.
 
@@ -135,6 +143,7 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 
 - `IMG-20250426-WA0001.jpg` zonder opnamedatum en met een wijzigingstijd in juni komt in `20250426`. Een datum uit alleen de index vraagt om bevestiging.
 - Planner: geen, een en meer mappen, `20250426koningsdag` telt niet mee, jaarwisseling, tijdzone, schrikkeldag, onbekende datum.
+- Per maand: jaarwisseling, tijdzone, onbekende datum en een andere indeling terwijl er kopieen wachten.
 - Omschrijving met `/`, `..`, leeg, spaties en emoji.
 - Een gedeelde kopie maakt een foto niet "veilig op de NAS" en geeft geen verwijderen vrij.
 - Een foto die al in de back-up staat, wordt toch gekopieerd.
@@ -153,7 +162,7 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 1. `backup-core`: planner, strategie, bestandstijd en de nieuwe velden in `TargetPlan`.
 2. `app`: tabel, migratie en database-back-up.
 3. `app`: wachtrij en worker, eerst alleen met de telefoon als bron.
-4. `app`: instelling, knop en voorstelscherm.
+4. `app`: instelling, knop en voorstelscherm. Eerst de indeling per maand toevoegen aan de planner en de strategie in `backup-core`.
 5. De NAS als bron.
 
 Elke stap heeft eigen tests, een onafhankelijke review en een aparte commit. Test op een echte telefoon gebeurt eerst met de testversie en een aparte testmap op de NAS.
