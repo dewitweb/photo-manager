@@ -1927,6 +1927,24 @@ class DeleteExecutorTest {
     }
 
     @Test
+    fun `regression - a shared folder set during the last look at the NAS file still keeps it`() = runTest {
+        val direct = planFor(DeleteTarget.Nas(path, confirmed = true))
+        beforeNasStat = { settings = settings.copy(sharedDir = "/photo/Camera") }
+        val outcome = executor().execute(direct) as DeleteOutcome.Failed
+        assertTrue("${outcome.cause}", outcome.cause is InSharedFolder)
+
+        settings = settings.copy(sharedDir = "")
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        beforeNasStat = {}
+        beforeNasDelete = { settings = settings.copy(sharedDir = "/photo/Camera") }
+        val last = executor().execute(DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))) as DeleteOutcome.Failed
+        assertTrue("${last.cause}", last.cause is InSharedFolder)
+
+        assertEquals(0, removes)
+        assertTrue(path in nas.files && intents().isEmpty())
+    }
+
+    @Test
     fun `regression - a last NAS copy counts as deleted only when the NAS confirmed its remove`() = runTest {
         db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
         db.contentIndex().put(ContentIndexEntity("sha1", path, 1))

@@ -25,6 +25,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -240,7 +241,8 @@ class DeleteExecutor(
 
     /**
      * Sends the one remove of the NAS file at [path] with [send] and updates its rows; null when both are done. The remove
-     * is recorded durably right before it goes out ([NasDeleteQueue.markDirectSent]); without that record nothing is sent.
+     * is recorded durably right before it goes out ([NasDeleteQueue.markDirectSent]); without that record, or when [path] is
+     * in the shared folder by then, nothing is sent.
      * The record stays open, and so blocks what needs this NAS file, until the NAS told what it did or the user closes it.
      * Runs under [nasLock] and is not cancellable, so [send] and [existsOnNas] must end by themselves.
      */
@@ -259,6 +261,8 @@ class DeleteExecutor(
         var sent = false
         val removed = try {
             send {
+                // Read again: the NAS was asked after the checks, and the shared folder may have changed meanwhile.
+                if (runBlocking { settings() }.mayBeShared(path)) throw InSharedFolder()
                 requests.markDirectSent(request)
                 sent = true
             }
