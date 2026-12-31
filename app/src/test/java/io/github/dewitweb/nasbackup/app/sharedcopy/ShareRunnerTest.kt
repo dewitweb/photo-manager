@@ -18,6 +18,7 @@ import io.github.dewitweb.nasbackup.app.sharedcopy.ShareFixture.Companion.data
 import io.github.dewitweb.nasbackup.core.backup.LocalFileException
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -302,6 +303,8 @@ class ShareRunnerTest {
         val good = f.settings
         val cases = listOf(
             good.copy(hostKeyFingerprint = "SHA256:y") to ShareProblem.NAS_CHANGED,
+            good.copy(username = "other") to ShareProblem.NAS_CHANGED,
+            good.copy(username = "") to ShareProblem.NOT_SET_UP,
             good.copy(sharedDir = "/other") to ShareProblem.FOLDER_CHANGED,
             good.copy(sharedDir = "") to ShareProblem.NOT_SET_UP,
             good.copy(photoBaseDir = "/photos/backup") to ShareProblem.NOT_SET_UP,
@@ -321,7 +324,7 @@ class ShareRunnerTest {
 
         f.riskAccepted = true
         f.copies.retry("1", 5)
-        f.settings = good.copy(addresses = listOf(NasAddress("10.0.0.2")), sharedDir = "/photos/")
+        f.settings = good.copy(addresses = listOf(NasAddress("10.0.0.2")), username = " w ", sharedDir = "/photos/")
         assertEquals(ShareRun(1, 0, 0), run())
     }
 
@@ -507,5 +510,188 @@ class ShareRunnerTest {
         f.phone.failure = LocalFileException("grew while uploading")
         run()
         assertEquals(SharedCopyState.FAILED to ShareProblem.SOURCE_UNREADABLE, f.state(1) to f.problem(1))
+    }
+
+    /** Leaves a part of photo 1 on the NAS and takes the photo off the phone. */
+    private suspend fun partWithoutSource() {
+        f.approved(1, data(1, 300_000))
+        nas.dropAfterBytes = nas.bytesWritten + 200_000
+        f.before = { op, _, _ -> if (op == "write") nas.failConnects = 1 }
+        run()
+        f.before = { _, _, _ -> }
+        nas.failConnects = 0
+        assertEquals(setOf("$DAY/.nas-backup-part-1.part"), f.shared().keys)
+        f.phone.content.clear()
+    }
+
+    @Test
+    fun `regression - when the original is gone only its own part is removed`() = runBlocking<Unit> {
+        partWithoutSource()
+        val foreign = setOf("$DAY/.nas-backup-part-2.part", "$DAY/1.jpg", "/photos/2026/.nas-backup-part-1.part")
+        foreign.forEach { nas.put(it, byteArrayOf(7)) }
+        run()
+        assertEquals(SharedCopyState.SOURCE_GONE to ShareProblem.SOURCE_MISSING, f.state(1) to f.problem(1))
+        assertEquals(foreign, f.shared().keys)
+    }
+
+    @Test
+    fun `a part that cannot be removed does not change that the original is gone`() = runBlocking<Unit> {
+        partWithoutSource()
+        f.before = { op, _, _ -> if (op == "delete") throw RemoteFsException("permission denied") }
+        assertEquals(ShareRun(0, 1, 0, firstProblem = ShareProblem.SOURCE_MISSING), run())
+        assertEquals(SharedCopyState.SOURCE_GONE, f.state(1))
+    }
+
+    @Test
+    fun `a connection lost while the part is removed is made again`() = runBlocking<Unit> {
+        partWithoutSource()
+        var deletes = 0
+        f.before = { op, _, fs -> if (op == "delete" && ++deletes == 1) { fs.close(); throw RemoteFsException("reset") } }
+        run()
+        assertEquals(SharedCopyState.SOURCE_GONE to 2, f.state(1) to deletes)
+        assertTrue(f.shared().isEmpty())
+    }
+
+    @Test
+    fun `regression - a copy that breaks the connection in each run fails, and a retry counts from the start`() = runBlocking<Unit> {
+        f.approved(1)
+        f.before = { op, _, fs -> if (op == "write") { fs.close(); throw RemoteFsException("reset") } }
+        repeat(2) {
+            repeat(ShareRunner.MAX_LOST_RUNS - 1) { assertEquals(ShareRun(0, 0, 1, ShareWait.OFFLINE), run()) }
+            assertEquals(ShareRun(0, 1, 0, firstProblem = ShareProblem.NAS_ERROR), run())
+            assertEquals(SharedCopyState.FAILED to ShareProblem.NAS_ERROR, f.state(1) to f.problem(1))
+            assertEquals(1, f.copies.retry("1", 5))
+        }
+    }
+
+    @Test
+    fun `copies that fail for lost connections also end the run after two in a row`() = runBlocking<Unit> {
+        for (n in 1..3) {
+            f.approved(n)
+            f.copies.recordLost("$n", ShareRunner.MAX_LOST_RUNS - 1, 0, 0)
+        }
+        f.before = { op, _, fs -> if (op == "write") { fs.close(); throw RemoteFsException("reset") } }
+        assertEquals(ShareRun(0, 2, 1, ShareWait.OFFLINE, ShareProblem.NAS_ERROR), run())
+    }
+
+    @Test
+    fun `a copy whose part grows in each run is never given up`() = runBlocking<Unit> {
+        val data = f.approved(1, data(1, 1_500_000))
+        var written = false
+        f.before = { op, _, fs ->
+            if (op == "openWrite") written = false
+            if (op == "write") {
+                if (written) { fs.close(); throw RemoteFsException("reset") }
+                written = true
+            }
+        }
+        var runs = 0
+        while (f.state(1) == SharedCopyState.PENDING && runs < 20) {
+            run()
+            runs++
+        }
+        assertTrue("$runs", runs > ShareRunner.MAX_LOST_RUNS)
+        assertEquals(SharedCopyState.DONE, f.state(1))
+        assertArrayEquals(data, nas.files["$DAY/1.jpg"])
+    }
+
+    @Test
+    fun `a NAS that cannot be reached does not count as a lost connection`() = runBlocking<Unit> {
+        f.approved(1)
+        nas.failConnects = Int.MAX_VALUE
+        repeat(ShareRunner.MAX_LOST_RUNS + 1) { run() }
+        nas.failConnects = 0
+        // The connection is lost once and then the NAS is away.
+        f.before = { op, _, fs -> if (op == "write") { fs.close(); nas.failConnects = 1; throw RemoteFsException("reset") } }
+        repeat(ShareRunner.MAX_LOST_RUNS + 1) { assertEquals(ShareWait.OFFLINE, run().wait) }
+        assertEquals(SharedCopyState.PENDING to 0, f.copies.get("1")!!.let { it.state to it.lostRuns })
+    }
+
+    @Test
+    fun `regression - a backup that is missing on the NAS does not mean that the phone file is gone`() = runBlocking<Unit> {
+        val data = f.approved(1)
+        f.phone.content.clear()
+        f.phone.sees = false
+        // The content is proven by another record that has no phone file.
+        f.db.files().upsert(listOf(f.file(1, data).copy(status = BackupStatus.NAS_GONE), f.file(2, data).copy(uri = "")))
+        run()
+        assertEquals(SharedCopyState.FAILED to ShareProblem.SOURCE_UNREADABLE, f.state(1) to f.problem(1))
+
+        for (gone in listOf(BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE)) {
+            f.copies.approveAgain("1", "media:1", data.size.toLong(), 1, 5)
+            f.db.files().upsert(listOf(f.file(1, data).copy(status = gone)))
+            run()
+            assertEquals("$gone", SharedCopyState.SOURCE_GONE to ShareProblem.SOURCE_MISSING, f.state(1) to f.problem(1))
+        }
+    }
+
+    @Test
+    fun `regression - an unexpected error of the connect leaves the rest waiting and what is done is counted`() = runBlocking<Unit> {
+        f.approved(1)
+        f.approved(2)
+        val bug = IllegalStateException("library bug")
+        // Other addresses need a new connection for the second photo.
+        f.after = { op, _ -> if (op == "rename") f.settings = f.settings.copy(addresses = listOf(NasAddress("10.0.0.2"))) }
+        val connect = f.connect
+        f.connect = { if (it.first().host == "10.0.0.2") throw bug else connect(it) }
+        assertEquals(ShareRun(1, 0, 1, ShareWait.LATER, needsUser = bug), run())
+        assertEquals(listOf("2"), f.copies.pendingIds())
+
+        f.connect = { throw CancellationException("stopped") }
+        assertTrue(runCatching { f.runner().run() }.exceptionOrNull() is CancellationException)
+        assertEquals(SharedCopyState.PENDING, f.state(2))
+    }
+
+    @Test
+    fun `the target tells every NAS key and user apart`() {
+        fun host(key: String, user: String) = f.settings.copy(hostKeyFingerprint = key, username = user).shareTarget()!!.host
+        assertEquals(ShareFixture.HOST, host("SHA256:x", "w"))
+        assertEquals(4, setOf(host("a:b", "c"), host("a", "b:c"), host("a", "B:c"), host("a:1:b", "c")).size)
+    }
+
+    /** Each attempt loses its connection after [writes] writes. */
+    private fun breakAfter(writes: () -> Int) {
+        var written = 0
+        f.before = { op, _, fs ->
+            if (op == "openWrite") written = 0
+            if (op == "write" && ++written > writes()) { fs.close(); throw RemoteFsException("reset") }
+        }
+    }
+
+    @Test
+    fun `regression - a part that started again is measured from its new size`() = runBlocking<Unit> {
+        val data = f.approved(1, data(1, 1_500_000))
+        // Almost complete before, now gone from the NAS.
+        f.copies.recordLost("1", ShareRunner.MAX_LOST_RUNS - 1, 1_400_000, 0)
+        breakAfter { 1 }
+        assertEquals(ShareRun(0, 0, 1, ShareWait.OFFLINE), run())
+        assertEquals(Triple(0, 2 * 65_536L, 1), f.copies.get("1")!!.let { Triple(it.lostRuns, it.partBytes, it.partRestarts) })
+        var runs = 0
+        while (f.state(1) == SharedCopyState.PENDING && runs++ < 20) run()
+        assertEquals(SharedCopyState.DONE, f.state(1))
+        assertArrayEquals(data, nas.files["$DAY/1.jpg"])
+    }
+
+    @Test
+    fun `a part that grows and starts again each time is given up`() = runBlocking<Unit> {
+        f.approved(1, data(1, 1_500_000))
+        var runs = 0
+        breakAfter { if (runs % 2 == 0) 4 else 1 }
+        while (f.state(1) == SharedCopyState.PENDING && runs < 20) {
+            run()
+            nas.files.remove("$DAY/.nas-backup-part-1.part")
+            runs++
+        }
+        assertEquals(SharedCopyState.FAILED to ShareProblem.NAS_ERROR, f.state(1) to f.problem(1))
+        assertEquals(2 * ShareRunner.MAX_PART_RESTARTS, runs)
+    }
+
+    @Test
+    fun `a run that never gets to the upload does not count as a part that started again`() = runBlocking<Unit> {
+        f.approved(1)
+        f.copies.recordLost("1", 0, 500, 0)
+        f.before = { op, _, fs -> if (op == "mkdirs") { fs.close(); throw RemoteFsException("reset") } }
+        run()
+        assertEquals(Triple(1, 500L, 0), f.copies.get("1")!!.let { Triple(it.lostRuns, it.partBytes, it.partRestarts) })
     }
 }

@@ -109,7 +109,7 @@ Foto's zonder opnamedatum in het bestand, zoals van WhatsApp, krijgen in de gale
 
 ## Wachtrij
 
-Tabel `shared_copies`: id (tekst, UUID), `partId`, host, gedeelde map, SHA-256, grootte, naam, opnamedatum, gekozen map, eindpad, status en foutmelding.
+Tabel `shared_copies`: id (tekst, UUID), `partId`, host, gedeelde map, SHA-256, grootte, naam, opnamedatum, gekozen map, eindpad, status, foutmelding en een teller voor verbroken verbindingen. `host` is de vingerafdruk van de NAS samen met de gebruikersnaam, met de lengte van de vingerafdruk ervoor, zodat de tekst eenduidig is. Een andere gebruiker kan onder hetzelfde pad een andere map zien.
 
 ```text
 PENDING -> DONE
@@ -123,12 +123,18 @@ PENDING -> DONE
 - De runner leest de regel opnieuw onder de mutex, vlak voor het kopieren.
 - Is de foto op de telefoon verplaatst, dan zoekt de runner het origineel op SHA-256 voordat hij `SOURCE_GONE` meldt.
 - Deelt de gebruiker een foto opnieuw die al wacht, dan verandert de regel niet en zegt de app dat hij al wacht.
+- Meldt de runner `SOURCE_GONE`, dan verwijdert hij eerst het eigen `.part`-bestand van die regel. Lukt dat niet, dan blijft de uitkomst gelijk.
 - `partId` is uniek in de tabel.
 - Een lopende back-up houdt `nasLock` vast tot hij klaar is. Delen wacht dan, en het scherm toont dat. Een verwijderopdracht die tijdens het delen start, stopt met `BUSY` en probeert het later opnieuw. Dat is bestaand gedrag.
 - Stopt de app na het hernoemen maar voor `DONE`, dan vindt de volgende poging gelijke inhoud op het doel en wordt het `DONE`.
 - Delen twee telefoons tegelijk een bestand met dezelfde naam, dan faalt het tweede hernoemen. `UploadEngine` probeert dat niet opnieuw. `ShareRunner` doet dat wel, hooguit drie keer, en zoekt dan een nieuwe vrije naam.
 - Een fout bij een foto stopt de andere niet.
-- Is de gedeelde map of de NAS intussen gewijzigd in de instellingen, dan gaat een wachtend bestand niet naar de nieuwe plek. Het wordt `FAILED` met uitleg.
+- Verbreekt een foto in drie uitvoeringen op rij steeds de verbinding, zonder dat het `.part`-bestand groeit, dan wordt hij `FAILED`. Begint het `.part`-bestand opnieuw, dan telt de groei vanaf de nieuwe grootte. Bij de derde keer opnieuw beginnen wordt de foto ook `FAILED`, anders kan dat eindeloos doorgaan. Een NAS die niet bereikbaar is, telt niet mee. Opnieuw proberen begint weer bij nul.
+- Een onverwachte fout bij het verbinden stopt de uitvoering. Alles blijft wachten tot een latere poging.
+- Kan alleen de gebruiker het probleem oplossen, zoals een verkeerd wachtwoord, dan geldt een pauze van zes uur. Een NAS kan de telefoon anders blokkeren. In die pauze start de app niet vanzelf. Na de pauze start er ook niets op dat moment: de volgende start komt als de app op de voorgrond komt, na een back-up of na een wijziging van de instellingen. Een nieuw akkoord, opnieuw proberen, een back-up die op de NAS is ingelogd en een ander adres, gebruiker, wachtwoord of vingerafdruk beëindigen de pauze meteen.
+- Wijzigt de regel voor wifi, dan krijgt een wachtende uitvoering de nieuwe regel. Een lopende kopie stopt daar niet voor.
+- Na een uitvoering gaan wachtende verwijderopdrachten voor de NAS verder, behalve als de NAS de instellingen weigert.
+- Is de gedeelde map, de NAS of de gebruiker intussen gewijzigd in de instellingen, dan gaat een wachtend bestand niet naar de nieuwe plek. Het wordt `FAILED` met uitleg.
 
 De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De eigen back-up van de database controleert de tabellen streng. Die moet de nieuwe versie kennen en oude back-ups blijven lezen. Het id is een tekst: een automatisch nummer maakt de tabel `sqlite_sequence`, en die keurt de controle af. Dan mislukt elke back-up van de database. De inhoud van `shared_copies` gaat in de eerste versie niet mee: de app maakt de tabel leeg in de kopie en weigert een kopie waarin hij niet leeg is. Na terugzetten op een nieuwe telefoon weet de app dus niet meer wat al is gedeeld. Opnieuw delen naar dezelfde map geeft geen dubbele foto.
 
@@ -156,6 +162,13 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 - Gedeelde map binnen een back-upmap en andersom wordt geweigerd, ook na het terugzetten van instellingen.
 - Een back-up van de database van de vorige versie blijft leesbaar. Een nieuwe back-up lukt ook met wachtende regels in `shared_copies`.
 - De bestaande tests voor back-ups slagen zonder wijziging.
+
+## Voor de release
+
+Nog op te lossen of bewust te aanvaarden:
+
+- Een schijf die niet is gekoppeld, kan een lege map op de koppelplaats achterlaten. De gedeelde map lijkt dan te bestaan, en de app schrijft op de verkeerde schijf.
+- Wijzigt de gedeelde map in de instellingen, dan blijft een `.part`-bestand in de oude map staan.
 
 ## Bouwvolgorde
 

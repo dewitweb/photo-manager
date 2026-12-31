@@ -61,21 +61,26 @@ class BackupWorker(
             if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
+            var loggedIn = false
             val result = runForCurrentTarget(
                 dbBackup.runLock, container.settings.settings,
                 // The progress of the stopped run says nothing about the new target.
                 onRestart = { showProgress(0, 0, null) },
-            ) { settings -> backUp(dbBackup, settings) }
-            // The NAS was reachable: queued NAS deletes and shared copies may go on now (nothing starts when none is queued).
+            ) { settings ->
+                loggedIn = false
+                backUp(dbBackup, settings) { loggedIn = it }
+            }
+            // The NAS may be reachable: queued NAS deletes and shared copies may go on now (nothing starts when none is queued).
             if (result is Result.Success) {
                 container.kickNasDeletes()
-                container.resumeSharedCopies()
+                if (loggedIn) container.sharedCopiesNasReached() else container.resumeSharedCopies()
             }
             result
         }
     }
 
-    private suspend fun backUp(dbBackup: DbBackupService, settings: NasSettings): Result {
+    /** [loggedIn] gets whether this run proved that the NAS accepts [settings]; not called when it did not get that far. */
+    private suspend fun backUp(dbBackup: DbBackupService, settings: NasSettings, loggedIn: (Boolean) -> Unit): Result {
         // Checked again with the settings this run uses, before any connection: they may have changed while it waited.
         if (!conditionsMet(settings)) return conditionsNotMet()
         if (settings.problems().isEmpty()) {
@@ -110,7 +115,7 @@ class BackupWorker(
         }
         // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
         if (outcome is BackupOutcome.Finished) {
-            container.nasVerifier().verify(settings)
+            loggedIn(provesLogin(outcome, container.nasVerifier().verify(settings)))
             val db = dbBackup.backupIfDueLocked(settings)
             if (db is DbBackupResult.Failed) notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_backup_failed_notification))
             if (db is DbBackupResult.ConfigFailed || db is DbBackupResult.PublishedWithoutConfig) {
@@ -167,6 +172,16 @@ class BackupWorker(
                 is BackupOutcome.Unreachable -> Result.retry()
                 is BackupOutcome.NotConfigured, BackupOutcome.NoMediaPermission, is BackupOutcome.NeedsUser -> Result.failure(data)
             }
+        }
+
+        /**
+         * Whether a finished backup and the NAS check after it ([verified]) prove that the NAS accepted the login. A backup
+         * without anything to upload never connects, and a check that was refused is the newest answer of the NAS.
+         */
+        fun provesLogin(outcome: BackupOutcome.Finished, verified: VerifyResult): Boolean = when (verified) {
+            is VerifyResult.Checked -> true
+            VerifyResult.NeedsUser -> false
+            VerifyResult.Unreachable -> outcome.uploaded + outcome.alreadyPresent > 0
         }
 
         /** Text for a notification asking the user to act, or null when nothing is needed. */

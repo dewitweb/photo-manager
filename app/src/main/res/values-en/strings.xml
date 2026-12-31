@@ -726,7 +726,7 @@
     <string name="shared_copy_result">Copied: %1$d. Not copied: %2$d. Still waiting: %3$d.</string>
     <string name="shared_copy_problem_not_set_up">The shared folder is not set up correctly. Nothing was copied.</string>
     <string name="shared_copy_problem_risk">The warning in the app is not accepted. Nothing was copied.</string>
-    <string name="shared_copy_problem_nas_changed">The NAS in the settings is not the one you chose the photo for. Choose the photo again to copy it to this NAS.</string>
+    <string name="shared_copy_problem_nas_changed">The NAS or the user in the settings is not the one you chose the photo for. Choose the photo again to copy it to this NAS.</string>
     <string name="shared_copy_problem_folder_changed">The shared folder in the settings is not the one you chose the photo for. Choose the photo again to copy it to this folder.</string>
     <string name="shared_copy_problem_not_backed_up">There is no proven backup of this file in the backup folder that is set up. Back it up first and try again.</string>
     <string name="shared_copy_problem_folder_missing">The shared folder is not on the NAS. Check the folder name and whether the disk is connected, and try again.</string>

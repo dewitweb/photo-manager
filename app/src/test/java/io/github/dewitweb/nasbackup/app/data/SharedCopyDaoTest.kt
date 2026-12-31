@@ -58,6 +58,7 @@ class SharedCopyDaoTest {
     @Test
     fun `approving a failed copy or one without source again keeps its part and takes the new source and date`() = runTest {
         enqueue(copy("1"), copy("2", sha256 = "sha2"))
+        for (id in listOf("1", "2")) assertEquals(1, dao.recordLost(id, 2, 7, 1))
         assertEquals(1, dao.markFailed("1", "offline", 2))
         assertEquals(1, dao.markSourceGone("2", "changed", 2))
         assertNull(dao.nextPending())
@@ -170,6 +171,7 @@ class SharedCopyDaoTest {
             assertEquals(0, dao.markDone(id, "/late.jpg", null, 9))
             assertEquals(0, dao.markFailed(id, "late", 9))
             assertEquals(0, dao.markSourceGone(id, "late", 9))
+            assertEquals(0, dao.recordLost(id, 1, 9, 1))
         }
 
         assertEquals(before, listOf("1", "2", "3").map { dao.get(it) })
@@ -178,6 +180,7 @@ class SharedCopyDaoTest {
     @Test
     fun `retry queues only a failed copy and keeps its part`() = runTest {
         enqueue(copy("1"), copy("2", sha256 = "s2"), copy("3", sha256 = "s3"), copy("4", sha256 = "s4"))
+        dao.recordLost("1", 2, 7, 1)
         dao.markFailed("1", "offline", 2)
         dao.markDone("2", "/photos/a.jpg", null, 2)
         dao.markSourceGone("3", "changed", 2)
@@ -185,6 +188,11 @@ class SharedCopyDaoTest {
         assertEquals(listOf(1, 0, 0, 0), listOf("1", "2", "3", "4").map { dao.retry(it, 3) })
 
         assertEquals(copy("1").copy(updatedAt = 3), dao.get("1"))
+
+        dao.recordLost("1", 2, 7, 1)
+        dao.markFailed("1", "offline", 4)
+        assertEquals(1, dao.retryContent("SHA256:x", "/photos", "sha", 5))
+        assertEquals(copy("1").copy(updatedAt = 5), dao.get("1"))
     }
 
     @Test

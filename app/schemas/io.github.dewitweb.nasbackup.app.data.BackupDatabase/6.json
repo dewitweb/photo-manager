@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "014c5d2e2ad20867b491bb140a122a13",
+    "identityHash": "1c49d02ffed2c26b80d8f3f740aeb921",
     "entities": [
       {
         "tableName": "backup_files",
@@ -687,7 +687,7 @@
       },
       {
         "tableName": "shared_copies",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `part_id` TEXT NOT NULL, `source_key` TEXT, `host` TEXT NOT NULL, `shared_dir` TEXT NOT NULL, `sha256` TEXT NOT NULL, `size` INTEGER NOT NULL, `name` TEXT NOT NULL, `captured_at` INTEGER, `year_folder` TEXT NOT NULL, `folder` TEXT NOT NULL, `final_path` TEXT, `state` TEXT NOT NULL, `error` TEXT, `time_problem` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `part_id` TEXT NOT NULL, `source_key` TEXT, `host` TEXT NOT NULL, `shared_dir` TEXT NOT NULL, `sha256` TEXT NOT NULL, `size` INTEGER NOT NULL, `name` TEXT NOT NULL, `captured_at` INTEGER, `year_folder` TEXT NOT NULL, `folder` TEXT NOT NULL, `final_path` TEXT, `state` TEXT NOT NULL, `error` TEXT, `time_problem` TEXT, `lost_runs` INTEGER NOT NULL DEFAULT 0, `part_bytes` INTEGER NOT NULL DEFAULT 0, `part_restarts` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -775,6 +775,27 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "lostRuns",
+            "columnName": "lost_runs",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "partBytes",
+            "columnName": "part_bytes",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "partRestarts",
+            "columnName": "part_restarts",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
             "fieldPath": "createdAt",
             "columnName": "created_at",
             "affinity": "INTEGER",
@@ -827,7 +848,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '014c5d2e2ad20867b491bb140a122a13')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1c49d02ffed2c26b80d8f3f740aeb921')"
     ]
   }
 }

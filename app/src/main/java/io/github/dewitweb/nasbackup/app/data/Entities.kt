@@ -20,6 +20,8 @@ enum class BackupStatus {
     PENDING, DONE, FAILED, EXCLUDED, PHONE_GONE, NAS_GONE, BOTH_GONE;
 
     val isGone: Boolean get() = this == PHONE_GONE || this == NAS_GONE || this == BOTH_GONE
+
+    val isGoneFromPhone: Boolean get() = this == PHONE_GONE || this == BOTH_GONE
 }
 
 /** Marks a gone row as seen by the user; every new move into a gone status clears it, so that case is shown again. */
@@ -179,6 +181,7 @@ data class SharedCopyEntity(
     @ColumnInfo(name = "part_id") val partId: String,
     /** [BackupFileEntity.key] of the phone file to copy from; null when there is none. */
     @ColumnInfo(name = "source_key") val sourceKey: String?,
+    /** The NAS and the account on it: [io.github.dewitweb.nasbackup.app.sharedcopy.ShareTarget.host]. */
     val host: String,
     @ColumnInfo(name = "shared_dir") val sharedDir: String,
     val sha256: String,
@@ -193,6 +196,12 @@ data class SharedCopyEntity(
     val error: String? = null,
     /** Why the file time of a DONE copy could not be set. */
     @ColumnInfo(name = "time_problem") val timeProblem: String? = null,
+    /** Runs in a row in which this copy lost every connection while its part did not grow. */
+    @ColumnInfo(name = "lost_runs", defaultValue = "0") val lostRuns: Int = 0,
+    /** The size of the part on the NAS as the last run that lost its connections saw it; only used to tell whether it grows. */
+    @ColumnInfo(name = "part_bytes", defaultValue = "0") val partBytes: Long = 0,
+    /** How often such a run found a smaller part than the one before. */
+    @ColumnInfo(name = "part_restarts", defaultValue = "0") val partRestarts: Int = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )

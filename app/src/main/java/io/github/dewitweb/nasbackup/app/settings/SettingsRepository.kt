@@ -62,6 +62,7 @@ class SettingsRepository(
 
     private fun write(p: MutablePreferences, settings: NasSettings) {
         val keepStored = settings.password.isEmpty() && settings.passwordUnreadable && sameAccount(p, settings)
+        if (p[SHARE_NEEDS_USER_AT] != null && !toSettings(p).logsInLike(settings)) p.remove(SHARE_NEEDS_USER_AT)
         p[ADDRESSES] = settings.addresses.joinToString("\n")
         p[USERNAME] = settings.username.trim()
         if (settings.password.isNotEmpty()) p[PASSWORD] = cipher.encrypt(settings.password) else if (!keepStored) p.remove(PASSWORD)
@@ -87,6 +88,25 @@ class SettingsRepository(
     private fun sameAccount(p: Preferences, settings: NasSettings): Boolean =
         p[ADDRESSES].orEmpty().lines().mapNotNull(NasAddress::parse).toSet() == settings.addresses.toSet() &&
             p[USERNAME].orEmpty() == settings.username.trim()
+
+    private fun NasSettings.logsInLike(other: NasSettings): Boolean =
+        addresses == other.addresses && username.trim() == other.username.trim() && password == other.password &&
+            hostKeyFingerprint == other.hostKeyFingerprint
+
+    /**
+     * When a run of the shared copies last stopped for a problem only the user can solve; null when there is none or when
+     * the address, account, password or NAS key changed since. See [io.github.dewitweb.nasbackup.app.sharedcopy.ShareStarter].
+     */
+    suspend fun shareNeedsUserAt(): Long? = store.data.first()[SHARE_NEEDS_USER_AT]
+
+    /** Records that logging in with [refused] failed, unless the settings log in differently by now. */
+    suspend fun recordShareNeedsUser(at: Long, refused: NasSettings) {
+        store.edit { if (toSettings(it).logsInLike(refused)) it[SHARE_NEEDS_USER_AT] = at }
+    }
+
+    suspend fun clearShareNeedsUser() {
+        if (shareNeedsUserAt() != null) store.edit { it.remove(SHARE_NEEDS_USER_AT) }
+    }
 
     /** Changes the settings in one step, so a change made meanwhile (e.g. restored settings) is never undone. */
     suspend fun update(transform: (NasSettings) -> NasSettings) {
@@ -317,6 +337,7 @@ class SettingsRepository(
         val PENDING_GRANT_RELEASES = stringSetPreferencesKey("pending_grant_releases")
         val GENERATION = longPreferencesKey("settings_generation")
         val BLOCK_SCREEN_CAPTURE = booleanPreferencesKey("block_screen_capture")
+        val SHARE_NEEDS_USER_AT = longPreferencesKey("share_needs_user_at")
 
         /** Owned by [io.github.dewitweb.nasbackup.app.update.UpdatePrefs] in the same store; written here only by [applyConfig]. */
         val UPDATE_AUTO_CHECK = UpdatePrefs.AUTO_CHECK

@@ -728,7 +728,7 @@
     <string name="shared_copy_result">Gekopieerd: %1$d. Niet gekopieerd: %2$d. Wacht nog: %3$d.</string>
     <string name="shared_copy_problem_not_set_up">De gedeelde map is niet goed ingesteld. Er is niets gekopieerd.</string>
     <string name="shared_copy_problem_risk">De waarschuwing in de app is niet aanvaard. Er is niets gekopieerd.</string>
-    <string name="shared_copy_problem_nas_changed">De NAS in de instellingen is een andere dan bij je keuze. Kies de foto opnieuw om die naar deze NAS te kopiëren.</string>
+    <string name="shared_copy_problem_nas_changed">De NAS of de gebruiker in de instellingen is een andere dan bij je keuze. Kies de foto opnieuw om die naar deze NAS te kopiëren.</string>
     <string name="shared_copy_problem_folder_changed">De gedeelde map in de instellingen is een andere dan bij je keuze. Kies de foto opnieuw om die naar deze map te kopiëren.</string>
     <string name="shared_copy_problem_not_backed_up">Er is geen bewezen back-up van dit bestand in de ingestelde back-upmap. Maak eerst een back-up en probeer het opnieuw.</string>
     <string name="shared_copy_problem_folder_missing">De gedeelde map staat niet op de NAS. Controleer de naam van de map en of de schijf is aangesloten, en probeer het opnieuw.</string>

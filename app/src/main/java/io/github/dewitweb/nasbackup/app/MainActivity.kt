@@ -325,6 +325,7 @@ class MainActivity : ComponentActivity() {
                 scheduler.schedulePeriodic(saved)
                 nasVm.reload()
                 dbVm.checkOffer()
+                container.sharedCopiesSettingsSaved()
             })
         }
         val blockScreenCapture by this@MainActivity.blockScreenCapture.collectAsStateWithLifecycle()
@@ -349,7 +350,12 @@ class MainActivity : ComponentActivity() {
         }
         // Also after a stop right after restoring settings.
         LaunchedEffect(Unit) { refreshSchedule() }
-        LaunchedEffect(dbState.message) { if (dbState.message is DbBackupMessage.ConfigRestored) refreshSchedule() }
+        LaunchedEffect(dbState.message) {
+            if (dbState.message is DbBackupMessage.ConfigRestored) {
+                refreshSchedule()
+                container.sharedCopiesSettingsSaved()
+            }
+        }
         LaunchedEffect(Unit) { container.replayedLanguage.collect { if (it != null) recreateIfLanguageChanged() } }
         LaunchedEffect(Unit) {
             container.languageReplayFailed.collect { failed ->

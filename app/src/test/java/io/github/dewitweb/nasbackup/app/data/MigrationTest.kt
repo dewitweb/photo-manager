@@ -138,6 +138,11 @@ class MigrationTest {
             assertEquals(before.keys + "shared_copies", tables(db).toSet())
             assertEquals(before, content(db, before.keys.toList()))
             assertEquals(emptyList<List<String?>>(), strings(db, "SELECT * FROM shared_copies"))
+            db.execSQL(
+                "INSERT INTO shared_copies (id, part_id, host, shared_dir, sha256, size, name, year_folder, folder, state, created_at, updated_at) " +
+                    "VALUES ('x', 'p', 'h', '/photos', 'abc', 1, 'a.jpg', '2026', '20261231', 'PENDING', 1, 1)",
+            )
+            assertEquals(listOf(listOf<String?>("0", "0", "0")), strings(db, "SELECT lost_runs, part_bytes, part_restarts FROM shared_copies"))
         }
     }
 

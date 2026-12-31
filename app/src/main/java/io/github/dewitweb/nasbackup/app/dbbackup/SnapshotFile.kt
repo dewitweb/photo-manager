@@ -24,7 +24,7 @@ object SnapshotSchema {
         3 to "efa660749475ef24b1f0fbfa7df85b3b",
         4 to "dad28d9f3b1c2154955daa106138475a",
         5 to "24cff570a9230155bd36ea0a3bac1b9b",
-        6 to "014c5d2e2ad20867b491bb140a122a13",
+        6 to "1c49d02ffed2c26b80d8f3f740aeb921",
     )
 
     private val FILES = setOf(
@@ -39,7 +39,7 @@ object SnapshotSchema {
     private val MEMBERS = setOf("intent_id", "phone_key", "request_id", "uri", "phone_size", "phone_modified_at", "proven_at")
     private val SHARED = setOf(
         "id", "part_id", "source_key", "host", "shared_dir", "sha256", "size", "name", "captured_at", "year_folder", "folder",
-        "final_path", "state", "error", "time_problem", "created_at", "updated_at",
+        "final_path", "state", "error", "time_problem", "lost_runs", "part_bytes", "part_restarts", "created_at", "updated_at",
     )
 
     fun tables(version: Int): Map<String, Set<String>> = buildMap {

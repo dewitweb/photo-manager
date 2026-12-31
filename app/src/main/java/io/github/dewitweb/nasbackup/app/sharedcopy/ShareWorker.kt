@@ -13,6 +13,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -21,19 +22,22 @@ import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
  * Runs the waiting copies to the shared folder ([ShareRunner]) as a foreground (data sync) job. WorkManager starts it again
  * after the process died or the phone restarted; the queue itself is in the database. Like [NasDeleteWorker] it never asks
  * for a retry: when copies must wait it plans a later start ([ShareWakeWorker]) and ends, so a new approval never waits
- * behind a retry delay. A problem only the user can solve plans nothing: opening the app or a new approval starts it again.
+ * behind a retry delay. A problem only the user can solve plans nothing; [ShareStarter] tells what starts it again.
  */
 class ShareWorker(context: Context, params: WorkerParameters, private val deps: Dependencies) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) : this(context, params, ContainerDependencies(context))
@@ -58,6 +62,12 @@ class ShareWorker(context: Context, params: WorkerParameters, private val deps: 
         /** Why the copies wait now, for the screens; null when nothing waits. */
         fun waiting(reason: ShareWait?)
 
+        /** The run could not go on with the settings [refused]; null when a run ended without a problem for the user. */
+        suspend fun needsUser(refused: NasSettings?)
+
+        /** Queued NAS deletes found the NAS in use during the run and may go on now. */
+        fun kickNasDeletes()
+
         suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) = worker.setForeground(info)
     }
 
@@ -80,6 +90,12 @@ class ShareWorker(context: Context, params: WorkerParameters, private val deps: 
         override fun waiting(reason: ShareWait?) {
             container.sharedCopies.wait.value = reason
         }
+
+        override suspend fun needsUser(refused: NasSettings?) {
+            if (refused == null) container.settings.clearShareNeedsUser() else container.settings.recordShareNeedsUser(System.currentTimeMillis(), refused)
+        }
+
+        override fun kickNasDeletes() = container.kickNasDeletes()
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -124,6 +140,13 @@ class ShareWorker(context: Context, params: WorkerParameters, private val deps: 
                 // Updating the notification is best effort; the copy itself goes on.
             }
         }
+        try {
+            deps.needsUser(run.refusedSettings)
+        } catch (e: IOException) {
+            Log.w(ShareRunner.TAG, "The result of a run is not recorded; it may be tried again too early", e)
+        }
+        // With settings the NAS refuses, a delete would only be one more failed login.
+        if (run.wait != ShareWait.NEEDS_USER) deps.kickNasDeletes()
         if (run.ended > 0 || run.wait == ShareWait.NEEDS_USER) showResult(resultText(applicationContext, run))
         return when (run.wait) {
             null -> {
@@ -172,21 +195,60 @@ class ShareWorker(context: Context, params: WorkerParameters, private val deps: 
         const val UNIQUE_WORK = "shared-copy"
         const val UNIQUE_LATER = "shared-copy-later"
 
-        /** Queues one run behind the running one, if any; it starts when a network ([unmetered]: Wi-Fi) is there. Blocking. */
-        fun enqueue(workManager: WorkManager, unmetered: Boolean, attempt: Int = 0) {
-            val network = if (unmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
-            val request = OneTimeWorkRequestBuilder<ShareWorker>()
-                .setInputData(workDataOf(KEY_ATTEMPT to attempt))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
-                .addTag(TAG)
-                .build()
-            workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request).result.get()
+        /**
+         * Makes sure that a run starts after this call, when a network ([unmetered]: Wi-Fi) is there: one that waits already
+         * reads the queue when it starts, else one is queued behind the running one, if any. An
+         * [explicit] start does not wait for a run that Android stopped and starts again only after a delay. Blocking.
+         */
+        fun enqueue(workManager: WorkManager, unmetered: Boolean, attempt: Int = 0, explicit: Boolean = false) {
+            if (explicit) {
+                val runs = workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get().filterNot { it.state.isFinished }
+                if (runs.none { it.state == WorkInfo.State.RUNNING } && runs.any { it.runAttemptCount > 0 }) {
+                    return replace(workManager, unmetered, attempt)
+                }
+            }
+            if (unfinished(workManager, unmetered, attempt).none { it != WorkInfo.State.RUNNING }) append(workManager, unmetered, attempt)
         }
 
-        /** Like [enqueue], unless a run is active or waits for its network already. Blocking. */
-        fun resume(workManager: WorkManager, unmetered: Boolean) {
-            if (workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get().all { it.state.isFinished }) enqueue(workManager, unmetered)
+        /** Like [enqueue], unless a run is active; without [start] only the network of the unfinished runs is set. Blocking. */
+        fun resume(workManager: WorkManager, unmetered: Boolean, start: Boolean = true) {
+            if (unfinished(workManager, unmetered, 0).isEmpty() && start) append(workManager, unmetered, 0)
         }
+
+        /**
+         * Puts one new run in the place of all others. One that started meanwhile is cancelled too: its copy keeps waiting with
+         * its part, and the new run starts copying only when the old one ended ([ShareRunner] runs once at a time).
+         */
+        internal fun replace(workManager: WorkManager, unmetered: Boolean, attempt: Int) {
+            workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.REPLACE, request(unmetered, attempt)).result.get()
+        }
+
+        private fun append(workManager: WorkManager, unmetered: Boolean, attempt: Int) {
+            workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request(unmetered, attempt)).result.get()
+        }
+
+        private fun request(unmetered: Boolean, attempt: Int, id: UUID = UUID.randomUUID()) = OneTimeWorkRequestBuilder<ShareWorker>()
+            .setId(id)
+            .setInputData(workDataOf(KEY_ATTEMPT to attempt))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(unmetered)).build())
+            .addTag(TAG)
+            .build()
+
+        private fun network(unmetered: Boolean) = if (unmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+        /** The states of the runs that did not end; each gets the network of the settings of now. */
+        private fun unfinished(workManager: WorkManager, unmetered: Boolean, attempt: Int): List<WorkInfo.State> =
+            workManager.getWorkInfosForUniqueWork(UNIQUE_WORK).get().filter { info ->
+                !info.state.isFinished &&
+                    (info.constraints.requiredNetworkType == network(unmetered) || setNetwork(workManager, info.id, unmetered, attempt))
+            }.map { it.state }
+
+        /**
+         * Changes the network the run [id] waits for; false when it ended meanwhile. The work is updated in place, not cancelled:
+         * a run that is or starts copying goes on, and uses the new network only when Android stops it and starts it again.
+         */
+        internal fun setNetwork(workManager: WorkManager, id: UUID, unmetered: Boolean, attempt: Int): Boolean =
+            workManager.updateWork(request(unmetered, attempt, id)).get() != WorkManager.UpdateResult.NOT_APPLIED
 
         /** Plans one later start; a newer plan replaces it. The delays are those of the queued NAS deletes. */
         fun later(workManager: WorkManager, attempt: Int) {
@@ -217,7 +279,7 @@ class ShareWorker(context: Context, params: WorkerParameters, private val deps: 
 /** Starts a planned later run of the waiting shared copies; it does nothing else. */
 class ShareWakeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        (applicationContext as NasBackupApp).container.startSharedCopies(inputData.getInt(ShareWorker.KEY_ATTEMPT, 0))
+        (applicationContext as NasBackupApp).container.shareStarter.wake(inputData.getInt(ShareWorker.KEY_ATTEMPT, 0))
         return Result.success()
     }
 }

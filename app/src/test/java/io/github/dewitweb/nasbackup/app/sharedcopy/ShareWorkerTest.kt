@@ -24,6 +24,7 @@ import androidx.work.workDataOf
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
 import io.github.dewitweb.nasbackup.app.data.SharedCopyState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 
 @RunWith(AndroidJUnit4::class)
@@ -53,6 +55,9 @@ class ShareWorkerTest {
     private val later = mutableListOf<Int>()
     private val waits = mutableListOf<ShareWait?>()
     private var failure: Exception? = null
+    private val refused = mutableListOf<NasSettings?>()
+    private var recordFailure: IOException? = null
+    private var deleteKicks = 0
 
     private val deps = object : ShareWorker.Dependencies {
         override suspend fun hasWork() = failure?.let { throw it } ?: (f.copies.nextPending() != null)
@@ -71,6 +76,16 @@ class ShareWorkerTest {
 
         override fun waiting(reason: ShareWait?) {
             waits += reason
+        }
+
+        override suspend fun needsUser(refused: NasSettings?) {
+            recordFailure?.let { throw it }
+            this@ShareWorkerTest.refused += refused
+        }
+
+        override fun kickNasDeletes() {
+            assertFalse(f.nasLock.isLocked)
+            deleteKicks++
         }
 
         override suspend fun startForeground(worker: CoroutineWorker, info: ForegroundInfo) {
@@ -190,9 +205,9 @@ class ShareWorkerTest {
         assertEquals(listOf(NetworkType.UNMETERED), infos().map { it.constraints.requiredNetworkType })
         assertEquals(WorkInfo.State.ENQUEUED, infos().single().state)
 
-        // A new approval gets its own run behind the one that may be about to end.
-        ShareWorker.enqueue(workManager, unmetered = false)
-        assertEquals(2, infos().size)
+        // One that waits reads the queue when it starts, so a new approval needs no second one.
+        ShareWorker.enqueue(workManager, unmetered = true)
+        assertEquals(1, infos().size)
 
         ShareWorker.later(workManager, 1)
         ShareWorker.later(workManager, 2)
@@ -204,5 +219,106 @@ class ShareWorkerTest {
     fun `no text of sharing names a household`() {
         val texts = (ShareProblem.entries.map { it.text } + R.string.shared_copy_title + R.string.diff_note_in_shared_folder).map(context::getString)
         texts.forEach { assertFalse(it, Regex("gezin|famil", RegexOption.IGNORE_CASE).containsMatchIn(it)) }
+    }
+
+    private fun infos() = WorkManager.getInstance(context).getWorkInfosForUniqueWork(ShareWorker.UNIQUE_WORK).get()
+
+    private fun await(condition: () -> Boolean) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (!condition()) {
+            assertTrue("timeout", System.nanoTime() < end)
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun `regression - a waiting run takes over a changed network rule`() {
+        val workManager = WorkManager.getInstance(context)
+        fun networks() = infos().map { it.state to it.constraints.requiredNetworkType }
+        ShareWorker.resume(workManager, unmetered = true)
+        ShareWorker.resume(workManager, unmetered = false)
+        assertEquals(listOf(WorkInfo.State.ENQUEUED to NetworkType.CONNECTED), networks())
+        ShareWorker.enqueue(workManager, unmetered = true)
+        assertEquals(listOf(WorkInfo.State.ENQUEUED to NetworkType.UNMETERED), networks())
+        // Also when no new run may start now.
+        ShareWorker.resume(workManager, unmetered = false, start = false)
+        assertEquals(listOf(WorkInfo.State.ENQUEUED to NetworkType.CONNECTED), networks())
+    }
+
+    @Test
+    fun `a run that starts while the network rule changes is not stopped and a new approval follows it`() = runBlocking<Unit> {
+        f.approved(1)
+        val inCall = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        f.before = { op, _, _ -> if (op == "write") { inCall.countDown(); release.await() } }
+        val workManager = WorkManager.getInstance(context)
+        ShareWorker.enqueue(workManager, unmetered = true)
+        val id = infos().single().id
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(id)
+        inCall.await()
+
+        // As when it was still waiting at the check.
+        assertTrue(ShareWorker.setNetwork(workManager, id, unmetered = false, attempt = 0))
+        assertEquals(WorkInfo.State.RUNNING, infos().single().state)
+        f.approved(2)
+        ShareWorker.enqueue(workManager, unmetered = false)
+        ShareWorker.enqueue(workManager, unmetered = true)
+        assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), infos().map { it.state }.toSet())
+        assertEquals(2, infos().size)
+        assertEquals(NetworkType.UNMETERED, infos().single { it.id != id }.constraints.requiredNetworkType)
+
+        release.countDown()
+        await { infos().single { it.id == id }.state.isFinished }
+        assertEquals(WorkInfo.State.SUCCEEDED, infos().single { it.id == id }.state)
+        assertEquals(SharedCopyState.DONE, f.state(1))
+        assertEquals(WorkInfo.State.ENQUEUED, infos().single { it.id != id }.state)
+        // It ended, so it takes no other network any more.
+        assertFalse(ShareWorker.setNetwork(workManager, id, unmetered = true, attempt = 0))
+    }
+
+    @Test
+    fun `regression - after a run the queued NAS deletes may go on, except with settings the NAS refuses`() = runBlocking<Unit> {
+        f.approved(1)
+        f.settings = f.settings.copy(password = "")
+        work()
+        assertEquals(0 to listOf<NasSettings?>(f.settings), deleteKicks to refused.toList())
+
+        // A record that fails plans no early retry.
+        recordFailure = IOException("disk full")
+        work()
+        assertEquals(emptyList<Int>() to ShareWait.NEEDS_USER, later to waits.last())
+        recordFailure = null
+
+        f.settings = f.settings.copy(password = "p")
+        work()
+        assertEquals(1 to null, deleteKicks to refused.last())
+    }
+
+    @Test
+    fun `a delayed run that starts just before it is replaced leaves its copy waiting for the new run`() = runBlocking<Unit> {
+        val data = f.approved(1, ShareFixture.data(1, 300_000))
+        val inCall = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        f.before = { op, _, _ -> if (op == "write") { inCall.countDown(); release.await() } }
+        val workManager = WorkManager.getInstance(context)
+        val driver = WorkManagerTestInitHelper.getTestDriver(context)!!
+        ShareWorker.enqueue(workManager, unmetered = true)
+        driver.setAllConstraintsMet(infos().single().id)
+        inCall.await()
+
+        // An explicit start that sees it running queues behind it.
+        ShareWorker.enqueue(workManager, unmetered = true, explicit = true)
+        assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), infos().map { it.state }.toSet())
+
+        // As when it was still waiting at the check.
+        ShareWorker.replace(workManager, unmetered = true, attempt = 0)
+        val next = infos().single { !it.state.isFinished }.id
+        driver.setAllConstraintsMet(next)
+        assertEquals(SharedCopyState.PENDING, f.state(1))
+        release.countDown()
+        await { infos().single { it.id == next }.state.isFinished }
+        assertEquals(SharedCopyState.DONE, f.state(1))
+        assertEquals(setOf("${ShareFixture.DAY}/1.jpg"), f.shared().keys)
+        assertTrue(data.contentEquals(f.shared().values.single()))
     }
 }

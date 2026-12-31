@@ -18,6 +18,7 @@ import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteNode
 import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
+import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.sync.Mutex
 import java.io.ByteArrayInputStream
@@ -45,6 +46,8 @@ internal class ShareFixture {
     val runLock = Mutex()
     val nasLock = Mutex()
     val phone = FakePhone()
+    var host = HOST
+    var connect: (List<SftpConfig>) -> RemoteFs = { HookedFs(nas.connect()) }
 
     /** Called before and after each NAS call that names a path, on the thread of the call; may throw. */
     @Volatile
@@ -54,7 +57,7 @@ internal class ShareFixture {
     var after: (op: String, path: String) -> Unit = { _, _ -> }
 
     fun runner() = ShareRunner(
-        copies, db.files(), settings = { settings }, riskAccepted = { riskAccepted }, phone = phone, connect = { HookedFs(nas.connect()) },
+        copies, db.files(), settings = { settings }, riskAccepted = { riskAccepted }, phone = phone, connect = connect,
         nasLock = nasLock, networkAllowed = { networkAllowed }, clock = { 99 }, runLock = runLock,
     )
 
@@ -122,7 +125,7 @@ internal class ShareFixture {
     )
 
     fun copy(n: Int, data: ByteArray, name: String = "$n.jpg") = SharedCopyEntity(
-        id = "$n", partId = "part-$n", sourceKey = "media:$n", host = "SHA256:x", sharedDir = "/photos", sha256 = Sha256.of(data),
+        id = "$n", partId = "part-$n", sourceKey = "media:$n", host = host, sharedDir = "/photos", sha256 = Sha256.of(data),
         size = data.size.toLong(), name = name, capturedAt = CAPTURED, yearFolder = "2026", folder = "20261231", createdAt = n.toLong(), updatedAt = 1,
     )
 
@@ -151,6 +154,8 @@ internal class ShareFixture {
     }
 
     companion object {
+        /** The NAS key and user of [settings]. */
+        const val HOST = "8:SHA256:x:w"
         const val CAPTURED = 1_798_675_200_000L
         const val DAY = "/photos/2026/20261231"
 

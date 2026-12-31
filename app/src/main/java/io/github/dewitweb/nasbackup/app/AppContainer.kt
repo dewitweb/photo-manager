@@ -165,7 +165,7 @@ import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhone
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareQueue
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareRunner
-import io.github.dewitweb.nasbackup.app.sharedcopy.ShareWorker
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareStarter
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -816,7 +816,7 @@ class AppContainer(private val context: Context) {
 
     /** The user's queue of copies to the shared folder. */
     val sharedCopies: ShareQueue by lazy {
-        ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { startSharedCopies() })
+        ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { shareStarter.start() })
     }
 
     fun shareRunner() = ShareRunner(
@@ -836,17 +836,21 @@ class AppContainer(private val context: Context) {
         networkAllowed = { BackupScheduler.conditionsMet(context, it.copy(chargingOnly = false)) },
     )
 
-    /** Queues a run of the waiting shared copies after a running one; [attempt] counts the waits in a row. */
-    suspend fun startSharedCopies(attempt: Int = 0) = withContext(Dispatchers.IO) {
-        ShareWorker.enqueue(WorkManager.getInstance(context), settings.current().wifiOnly, attempt)
-    }
+    val shareStarter: ShareStarter by lazy { ShareStarter(database.sharedCopies(), settings, { WorkManager.getInstance(context) }) }
 
-    /** Waiting shared copies go on when no run of them is planned, e.g. after the user solved a problem. Never throws. */
-    fun resumeSharedCopies() {
+    /** The app is in front: waiting shared copies go on; see [ShareStarter.resume]. Never throws. */
+    fun resumeSharedCopies() = startSharedCopies { resume() }
+
+    /** A backup reached the NAS; see [ShareStarter.nasReached]. Never throws. */
+    fun sharedCopiesNasReached() = startSharedCopies { nasReached() }
+
+    /** See [ShareStarter.settingsSaved]. Never throws. */
+    fun sharedCopiesSettingsSaved() = startSharedCopies { settingsSaved() }
+
+    private fun startSharedCopies(how: suspend ShareStarter.() -> Unit) {
         appScope.launch(Dispatchers.IO) {
             try {
-                if (!awaitRiskAccepted() || database.sharedCopies().nextPending() == null) return@launch
-                ShareWorker.resume(WorkManager.getInstance(context), settings.current().wifiOnly)
+                if (awaitRiskAccepted()) shareStarter.how()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

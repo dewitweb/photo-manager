@@ -47,7 +47,7 @@ enum class ShareWait {
     OFFLINE,
     NEEDS_WIFI,
 
-    /** Wrong password, an unknown or changed NAS key, or incomplete settings: nothing is tried until the app is opened again. */
+    /** Wrong password, an unknown or changed NAS key, or incomplete settings; see [ShareStarter] for when it is tried again. */
     NEEDS_USER,
     UPDATE_PENDING,
 

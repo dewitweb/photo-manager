@@ -27,7 +27,7 @@ class ShareQueueTest {
     private var kicks = 0
     private var kick: () -> Unit = {}
     private val queue = ShareQueue(f.copies, f.db.files(), settings, kick = { kicks++; kick() }, clock = { 5 })
-    private val target = ShareTarget("SHA256:x", "/photos")
+    private val target = ShareTarget(ShareFixture.HOST, "/photos")
 
     @After
     fun tearDown() = f.db.close()
@@ -60,7 +60,7 @@ class ShareQueueTest {
     @Test
     fun `nothing is queued for another target than the one that was shown or while sharing is off`() = runBlocking<Unit> {
         backedUp(1)
-        for (changed in listOf(f.settings.copy(sharedDir = "/other"), f.settings.copy(hostKeyFingerprint = "SHA256:y"), f.settings.copy(sharedDir = ""))) {
+        for (changed in listOf(f.settings.copy(sharedDir = "/other"), f.settings.copy(hostKeyFingerprint = "SHA256:y"), f.settings.copy(username = "other"), f.settings.copy(sharedDir = ""))) {
             settings.value = changed
             assertEquals(listOf(ShareEnqueueResult.TARGET_CHANGED), queue.enqueue(target, listOf(item(1))))
         }

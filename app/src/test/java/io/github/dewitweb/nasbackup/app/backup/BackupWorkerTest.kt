@@ -180,4 +180,18 @@ class BackupWorkerTest {
         val text = BackupWorker.attentionText(context, BackupOutcome.NeedsUser.HostKeyChanged("a", "b"))!!
         assertEquals(true, text.contains("gestopt"))
     }
+
+    @Test
+    fun `regression - only a backup that used the NAS proves the login`() {
+        val nothing = BackupOutcome.Finished(0, 0, 0)
+        val checked = VerifyResult.Checked(0, 0)
+        assertTrue(BackupWorker.provesLogin(nothing, checked))
+        assertFalse(BackupWorker.provesLogin(nothing, VerifyResult.NeedsUser))
+        assertFalse(BackupWorker.provesLogin(nothing, VerifyResult.Unreachable))
+        assertFalse(BackupWorker.provesLogin(BackupOutcome.Finished(0, 0, 3), VerifyResult.Unreachable))
+        assertTrue(BackupWorker.provesLogin(BackupOutcome.Finished(1, 0, 0), VerifyResult.Unreachable))
+        assertTrue(BackupWorker.provesLogin(BackupOutcome.Finished(0, 1, 0), VerifyResult.Unreachable))
+        // Refused after the upload, e.g. a password changed on the NAS.
+        assertFalse(BackupWorker.provesLogin(BackupOutcome.Finished(1, 0, 0), VerifyResult.NeedsUser))
+    }
 }

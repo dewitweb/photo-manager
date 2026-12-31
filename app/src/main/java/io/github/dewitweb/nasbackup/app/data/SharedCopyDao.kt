@@ -63,7 +63,7 @@ interface SharedCopyDao {
 
     @Query(
         "UPDATE shared_copies SET state = 'PENDING', source_key = :sourceKey, size = :size, captured_at = :capturedAt, " +
-            "error = NULL, updated_at = :at WHERE id = :id AND state IN ('FAILED', 'SOURCE_GONE')",
+            "error = NULL, lost_runs = 0, part_bytes = 0, part_restarts = 0, updated_at = :at WHERE id = :id AND state IN ('FAILED', 'SOURCE_GONE')",
     )
     suspend fun approveAgain(id: String, sourceKey: String?, size: Long, capturedAt: Long?, at: Long): Int
 
@@ -90,13 +90,23 @@ interface SharedCopyDao {
     @Query("UPDATE shared_copies SET state = 'SOURCE_GONE', error = :error, updated_at = :at WHERE id = :id AND state = 'PENDING'")
     suspend fun markSourceGone(id: String, error: String, at: Long): Int
 
+    /** A run lost the connection during this copy, which keeps waiting; a new approval or a retry starts the count again. */
+    @Query(
+        "UPDATE shared_copies SET lost_runs = :lostRuns, part_bytes = :partBytes, part_restarts = :partRestarts " +
+            "WHERE id = :id AND state = 'PENDING'",
+    )
+    suspend fun recordLost(id: String, lostRuns: Int, partBytes: Long, partRestarts: Int): Int
+
     /** The user tries a FAILED copy again as it was approved. */
-    @Query("UPDATE shared_copies SET state = 'PENDING', error = NULL, updated_at = :at WHERE id = :id AND state = 'FAILED'")
+    @Query(
+        "UPDATE shared_copies SET state = 'PENDING', error = NULL, lost_runs = 0, part_bytes = 0, part_restarts = 0, updated_at = :at " +
+            "WHERE id = :id AND state = 'FAILED'",
+    )
     suspend fun retry(id: String, at: Long): Int
 
     /** Like [retry], for every FAILED copy of the content [sha256] in this shared folder. */
     @Query(
-        "UPDATE shared_copies SET state = 'PENDING', error = NULL, updated_at = :at " +
+        "UPDATE shared_copies SET state = 'PENDING', error = NULL, lost_runs = 0, part_bytes = 0, part_restarts = 0, updated_at = :at " +
             "WHERE host = :host AND shared_dir = :sharedDir AND sha256 = :sha256 AND state = 'FAILED'",
     )
     suspend fun retryContent(host: String, sharedDir: String, sha256: String, at: Long): Int
