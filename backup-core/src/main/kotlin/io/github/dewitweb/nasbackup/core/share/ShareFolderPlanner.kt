@@ -7,6 +7,7 @@ import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.FileNameDates
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 /** [capturedAt] is the capture date read from the file itself (EXIF or video metadata), else null. Never pass a stored date (index or MediaStore DATE_TAKEN): that can be a modified time or the first day of a month folder. */
@@ -31,6 +32,13 @@ data class ShareDayGroup(val date: LocalDate, val items: List<ShareCandidate>)
 
 data class ShareGrouping(val days: List<ShareDayGroup>, val undated: List<ShareCandidate>)
 
+/** Layout of the shared folders: one folder per day, or one folder per month (`<year>/<MM>`). */
+enum class ShareLayout { PER_DAY, PER_MONTH }
+
+data class ShareMonthGroup(val month: YearMonth, val items: List<ShareCandidate>)
+
+data class ShareMonthGrouping(val months: List<ShareMonthGroup>, val undated: List<ShareCandidate>)
+
 class ShareFolderPlanner(private val zone: ZoneId) {
 
     /** Day of [item]: the capture date in [zone] when known, else the date in its file name, else null. */
@@ -49,6 +57,17 @@ class ShareFolderPlanner(private val zone: ZoneId) {
             if (day == null) undated += item else byDay.getOrPut(day.date) { mutableListOf() } += item
         }
         return ShareGrouping(byDay.map { (date, dayItems) -> ShareDayGroup(date, dayItems) }, undated)
+    }
+
+    /** Groups [items] per month, months ascending and item order kept; items without a day are returned as undated. */
+    fun groupByMonth(items: List<ShareCandidate>): ShareMonthGrouping {
+        val byMonth = sortedMapOf<YearMonth, MutableList<ShareCandidate>>()
+        val undated = mutableListOf<ShareCandidate>()
+        for (item in items) {
+            val day = dayOf(item)
+            if (day == null) undated += item else byMonth.getOrPut(YearMonth.from(day.date)) { mutableListOf() } += item
+        }
+        return ShareMonthGrouping(byMonth.map { (month, monthItems) -> ShareMonthGroup(month, monthItems) }, undated)
     }
 
     /** Folder proposal for [day]; [existingFolders] are the plain names in the year folder of that day. */
@@ -70,6 +89,9 @@ class ShareFolderPlanner(private val zone: ZoneId) {
     fun firstDay(grouping: ShareGrouping): LocalDate? = grouping.days.minOfOrNull { it.date }
 
     fun yearFolder(day: LocalDate): String = day.year.toString().padStart(4, '0')
+
+    /** Month folder for [day], two digits from "01" to "12". */
+    fun monthFolder(day: LocalDate): String = day.monthValue.toString().padStart(2, '0')
 
     /** Full folder name: yyyyMMdd, plus the trimmed [description] made safe as one segment as a whole. */
     fun folderName(day: LocalDate, description: String): String {

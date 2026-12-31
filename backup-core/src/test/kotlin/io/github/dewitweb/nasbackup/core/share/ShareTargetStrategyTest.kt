@@ -121,6 +121,50 @@ class ShareTargetStrategyTest {
     }
 
     @Test
+    fun `plan for a month folder gives the exact path and keeps both`() {
+        val plan = strategy.plan(share(folder = "12", name = "IMG_1.jpg"))
+
+        assertEquals("/photo/Gedeeld/2026/12/IMG_1.jpg", plan.path)
+        assertEquals(ConflictPolicy.KEEP_BOTH, plan.conflictPolicy)
+        assertEquals(sha, plan.expectedSha256)
+    }
+
+    @Test
+    fun `month folders from 01 to 12 are accepted`() {
+        for (month in 1..12) {
+            val folder = month.toString().padStart(2, '0')
+
+            assertEquals("/photo/Gedeeld/2026/$folder/a.jpg", strategy.plan(share(folder = folder, name = "a.jpg")).path)
+        }
+    }
+
+    @Test
+    fun `invalid month folder is rejected`() {
+        val folders = listOf(
+            "00",
+            "13",
+            "1",
+            "012",
+            "12 text",
+            " 12",
+            "12 ",
+            "\u0661\u0662",
+            "\u0661\u0663",
+            "1\u0662",
+            "12\n",
+        )
+        for (folder in folders) {
+            assertThrows<IllegalArgumentException>("'$folder'") { strategy.plan(share(folder = folder)) }
+        }
+    }
+
+    @Test
+    fun `day folders are still accepted next to month folders`() {
+        assertEquals("/photo/Gedeeld/2026/20261231/a.jpg", strategy.plan(share(folder = "20261231", name = "a.jpg")).path)
+        assertEquals("/photo/Gedeeld/2026/20261231 x/a.jpg", strategy.plan(share(folder = "20261231 x", name = "a.jpg")).path)
+    }
+
+    @Test
     fun `invalid sha256 is rejected`() {
         for (hash in listOf("", "a".repeat(63), "a".repeat(65), "g".repeat(64), " ${"a".repeat(63)}", "a".repeat(63) + "-")) {
             assertThrows<IllegalArgumentException>("'$hash'") { strategy.plan(share(sha256 = hash)) }

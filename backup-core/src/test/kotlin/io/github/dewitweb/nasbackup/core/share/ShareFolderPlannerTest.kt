@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 
@@ -185,5 +186,71 @@ class ShareFolderPlannerTest {
     @Test
     fun `pads the year folder to four digits`() {
         assertEquals("0005", planner.yearFolder(LocalDate.of(5, 1, 1)))
+    }
+
+    @Test
+    fun `groups by month over a year, months ascending`() {
+        val items = listOf(
+            named("IMG_20261201_100000.jpg"),
+            named("IMG_20260115_100000.jpg"),
+            named("IMG_20260701_100000.jpg"),
+            named("IMG_20260131_100000.jpg"),
+        )
+
+        val grouping = planner.groupByMonth(items)
+
+        assertEquals(
+            listOf(
+                ShareMonthGroup(YearMonth.of(2026, 1), listOf(items[1], items[3])),
+                ShareMonthGroup(YearMonth.of(2026, 7), listOf(items[2])),
+                ShareMonthGroup(YearMonth.of(2026, 12), listOf(items[0])),
+            ),
+            grouping.months,
+        )
+        assertEquals(emptyList<ShareCandidate>(), grouping.undated)
+    }
+
+    @Test
+    fun `puts an item in the month of its day in the zone of the planner`() {
+        val item = ShareCandidate("1", "a.jpg", Instant.parse("2026-01-31T23:30:00Z"))
+
+        assertEquals(
+            listOf(ShareMonthGroup(YearMonth.of(2026, 2), listOf(item))),
+            planner.groupByMonth(listOf(item)).months,
+        )
+        assertEquals(
+            listOf(ShareMonthGroup(YearMonth.of(2026, 1), listOf(item))),
+            ShareFolderPlanner(ZoneId.of("UTC")).groupByMonth(listOf(item)).months,
+        )
+    }
+
+    @Test
+    fun `keeps item order within a month and lists undated items apart`() {
+        val late = named("IMG_20260320_100000.jpg")
+        val early = named("IMG_20260305_100000.jpg")
+        val undated = named("holiday.jpg")
+        val captured = ShareCandidate("c", "c.jpg", Instant.parse("2026-03-01T08:00:00Z"))
+
+        val grouping = planner.groupByMonth(listOf(late, undated, early, captured))
+
+        assertEquals(listOf(ShareMonthGroup(YearMonth.of(2026, 3), listOf(late, early, captured))), grouping.months)
+        assertEquals(listOf(undated), grouping.undated)
+    }
+
+    @Test
+    fun `takes the month from the file name when no capture date is known`() {
+        val item = named("IMG-20260315-WA0001.jpg")
+
+        assertEquals(
+            listOf(ShareMonthGroup(YearMonth.of(2026, 3), listOf(item))),
+            planner.groupByMonth(listOf(item)).months,
+        )
+    }
+
+    @Test
+    fun `pads the month folder to two digits`() {
+        assertEquals("01", planner.monthFolder(LocalDate.of(2026, 1, 5)))
+        assertEquals("09", planner.monthFolder(LocalDate.of(2026, 9, 30)))
+        assertEquals("12", planner.monthFolder(LocalDate.of(2026, 12, 31)))
     }
 }

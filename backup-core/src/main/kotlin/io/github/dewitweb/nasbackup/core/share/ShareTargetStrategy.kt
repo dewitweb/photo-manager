@@ -9,7 +9,10 @@ import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.backup.TargetPlan
 import java.time.Instant
 
-/** The content and place the user approved for one shared copy. [folder] is the plain folder name inside [yearFolder]. */
+/**
+ * The content and place the user approved for one shared copy. [folder] is the plain folder name inside [yearFolder]:
+ * a day folder (eight digits first) or a month folder (`01` to `12`).
+ */
 data class ApprovedShare(val yearFolder: String, val folder: String, val name: String, val sha256: String, val modifiedAt: Instant?, val partId: String)
 
 /**
@@ -46,6 +49,7 @@ class ShareTargetStrategy(sharedDir: String) {
         require(folder.isNotBlank()) { "folder must not be blank" }
         require(folder != "." && folder != "..") { "folder must not be '.' or '..'" }
         require(folder.none { it == '/' || it == '\\' || it == '\u0000' }) { "folder must be one plain path segment" }
+        if (MONTH_FOLDER.matches(folder)) return
         require(folder.length >= DATE_LENGTH && isDigits(folder.take(DATE_LENGTH), DATE_LENGTH)) {
             "folder must start with eight digits"
         }
@@ -66,5 +70,6 @@ class ShareTargetStrategy(sharedDir: String) {
         const val DATE_LENGTH = 8
         const val RESERVED_PREFIX = ".nas-backup-"
         val SHA256_HEX = Regex("[0-9A-Fa-f]{64}")
+        val MONTH_FOLDER = Regex("0[1-9]|1[0-2]")
     }
 }
