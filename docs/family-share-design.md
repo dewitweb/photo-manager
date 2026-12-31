@@ -1,6 +1,6 @@
 # Ontwerp: foto's kopieren naar een gedeelde map
 
-Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Deels gebouwd, nog niet te gebruiken: de wachtrij, het kopieren op de achtergrond en de instelling zijn er, de knop, het voorstelscherm en de NAS als bron nog niet. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
+Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Deels gebouwd, nog niet getest op een telefoon: de wachtrij, het kopieren op de achtergrond en de instelling zijn er, net als de knop, het voorstelscherm en de status voor foto's op de telefoon. De NAS als bron is er nog niet. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
 
 ## Doel
 
@@ -49,7 +49,7 @@ Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de
 | Meer | De gebruiker kiest |
 | Een symbolische link | Melden. De app schrijft niet via een link en maakt niet vanzelf een tweede map. De gebruiker kan een andere map kiezen |
 
-- Mappen van kopieen die nog wachten tellen mee. Het scherm toont dat zo'n map nog niet op de NAS hoeft te staan.
+- Mappen van kopieen die nog wachten of zijn mislukt tellen mee. Het scherm toont dat zo'n map nog niet op de NAS hoeft te staan.
 - Bij het akkoord kijkt de app nog een keer naar de mappen. Past het voorstel niet meer, of lukt het kijken niet, dan komt er niets in de wachtrij en ziet de gebruiker het nieuwe voorstel of het probleem.
 - Foto's van meer dagen: standaard een map per dag. De gebruiker kan ook kiezen voor **een map voor alles**, met de eerste dag als datum. Elke foto houdt dan zijn eigen opnametijd als bestandstijd. Handig voor een vakantie.
 - De omschrijving wordt alleen bij het delen gevraagd. De app hernoemt later geen mappen, want de galerij ziet de foto's dan als nieuw.
@@ -176,6 +176,7 @@ Nog op te lossen of bewust te aanvaarden:
 
 - Een schijf die niet is gekoppeld, kan een lege map op de koppelplaats achterlaten. De gedeelde map lijkt dan te bestaan, en de app schrijft op de verkeerde schijf. De verbindingstest waarschuwt bij een lege map, het kopieren zelf niet.
 - Wijzigt de gedeelde map in de instellingen, dan blijft een `.part`-bestand in de oude map staan.
+- Vervalt een mislukte kopie omdat de gebruiker een andere map kiest, dan kan het verborgen `.part`-bestand ervan op de NAS blijven staan.
 
 ## Bouwvolgorde
 

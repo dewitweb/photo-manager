@@ -249,11 +249,42 @@ class SharedCopyDaoTest {
     }
 
     @Test
-    fun `one approval for two folders is retried in both, and only waiting folders are told`() = runTest {
+    fun `regression - of one approval for two folders the failed copy is told, also when the other one is done later`() = runTest {
+        suspend fun status() = dao.observeStatus("SHA256:x", "/photos").first().single().state
+        enqueue(copy("1"), copy("2").copy(folder = "20261231 party"))
+        dao.markFailed("1", "offline", 2)
+        dao.markDone("2", "/photos/2026/20261231 party/a.jpg", null, 3)
+        assertEquals(SharedCopyState.FAILED, status())
+        assertEquals(1, retryAll(4))
+        dao.markDone("1", "/photos/2026/20261231/a.jpg", null, 5)
+        assertEquals(SharedCopyState.DONE, status())
+    }
+
+    @Test
+    fun `retrying everything takes the latest approval of each content in this shared folder only`() = runTest {
+        enqueue(copy("old"), copy("b", sha256 = "s2"), copy("done", sha256 = "s3"), copy("x", sha256 = "s4").copy(sharedDir = "/other"))
+        enqueue(copy("new", at = 3).copy(folder = "20261231 party"))
+        dao.markDone("new", "/photos/2026/20261231 party/a.jpg", null, 4)
+        dao.markDone("done", "/photos/a.jpg", null, 4)
+        for (id in listOf("old", "b", "x")) dao.markFailed(id, "offline", 5)
+
+        assertEquals(1, dao.retryAll("SHA256:x", "/photos", 6))
+
+        assertEquals(
+            listOf(SharedCopyState.FAILED, SharedCopyState.DONE, SharedCopyState.PENDING, SharedCopyState.DONE, SharedCopyState.FAILED),
+            states("old", "new", "b", "done", "x"),
+        )
+    }
+
+    @Test
+    fun `one approval for two folders is retried in both, and only the folders of waiting and failed copies are told`() = runTest {
+        suspend fun open() = dao.openFolders("SHA256:x", "/photos").map { it.folder to it.state }.toSet()
         enqueue(copy("1"), copy("2").copy(folder = "20261231 party"), copy("3").copy(host = "other", folder = "x"))
-        assertEquals(setOf("20261231", "20261231 party"), dao.pendingFolders("SHA256:x", "/photos").map { it.folder }.toSet())
+        assertEquals(setOf("20261231" to SharedCopyState.PENDING, "20261231 party" to SharedCopyState.PENDING), open())
         for (id in listOf("1", "2")) dao.markFailed(id, "offline", 2)
-        assertTrue(dao.pendingFolders("SHA256:x", "/photos").isEmpty())
+        assertEquals(setOf("20261231" to SharedCopyState.FAILED, "20261231 party" to SharedCopyState.FAILED), open())
         assertEquals(2, retryAll(3))
+        for (id in listOf("1", "2")) dao.markDone(id, "/photos/$id.jpg", null, 4)
+        assertTrue(open().isEmpty())
     }
 }

@@ -26,6 +26,9 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProblem
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareSummary
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareWait
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
@@ -56,7 +59,46 @@ class StatusScreenTest {
             onShowMissing = { clicks += "missing" },
             onShowDifferences = { clicks += "differences" },
             target = target,
+            onRetrySharedCopies = { clicks += "retryShared" },
+            onDismissSharedCopies = { clicks += "dismissShared" },
         )
+    }
+
+    @Test
+    fun copies_to_the_shared_folder_that_wait_or_failed_are_told_with_the_reason() {
+        show(StatusUiState(configured = true, sharedCopies = ShareSummary(2, 1, ShareWait.NEEDS_WIFI, listOf(ShareProblem.NAME_TAKEN))))
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("sharedCopies"))
+        compose.onNodeWithTag("sharedCopiesWaiting").assertTextEquals("2 foto's en video's wachten. De app wacht op wifi zonder datalimiet.")
+        compose.onNodeWithTag("sharedCopiesFailed")
+            .assertTextEquals("1 foto of video is mislukt. De naam werd steeds door een ander bestand gebruikt. Probeer het opnieuw.")
+        compose.onNodeWithTag("sharedCopiesRetry").performClick()
+        assertEquals(listOf("retryShared"), clicks)
+    }
+
+    @Test
+    fun an_unknown_reason_does_not_promise_that_copying_goes_on_now() {
+        show(StatusUiState(configured = true, sharedCopies = ShareSummary(waiting = 1)))
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("sharedCopies"))
+        compose.onNodeWithTag("sharedCopiesWaiting").assertTextEquals("1 foto of video wacht. De app kopieert op de achtergrond zodra dat kan.")
+    }
+
+    @Test
+    fun failed_copies_for_an_earlier_shared_folder_are_apart_and_can_be_hidden() {
+        show(StatusUiState(configured = true, sharedCopies = ShareSummary(failedElsewhere = 2, problemsElsewhere = listOf(ShareProblem.FOLDER_CHANGED))))
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("sharedCopies"))
+        compose.onNodeWithTag("sharedCopiesElsewhere").assertTextEquals(
+            "2 foto's en video's zijn mislukt voor een eerdere NAS of gedeelde map. De gedeelde map in de instellingen is een andere dan bij je keuze. " +
+                "Kies de foto opnieuw om die naar deze map te kopiëren.",
+        )
+        compose.onNodeWithTag("sharedCopiesRetry").assertDoesNotExist()
+        compose.onNodeWithTag("sharedCopiesDismiss").performClick()
+        assertEquals(listOf("dismissShared"), clicks)
+    }
+
+    @Test
+    fun without_waiting_or_failed_shared_copies_nothing_is_told() {
+        show(StatusUiState(configured = true, done = 1))
+        compose.onNodeWithTag("sharedCopies").assertDoesNotExist()
     }
 
     @Test

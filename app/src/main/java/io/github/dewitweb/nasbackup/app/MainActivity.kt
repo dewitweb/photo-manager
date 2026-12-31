@@ -79,6 +79,8 @@ import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposalScreen
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareScreenState
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
@@ -242,6 +244,9 @@ class MainActivity : ComponentActivity() {
         val target by container.backupTarget.collectAsStateWithLifecycle()
         val shownTab = target?.let { tabFor(tab, it) }
         LaunchedEffect(shownTab) { if (shownTab != null) selectTab(shownTab) }
+        // The user went from the proposal for shared copies to the settings; it is shown again on every other tab.
+        var proposalAside by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(shownTab) { if (shownTab != Tab.SETTINGS) proposalAside = false }
         LaunchedEffect(openNasTab, target) {
             if (openNasTab && target != null) {
                 if (target != BackupTargetState.NONE) selectTab(Tab.NAS)
@@ -285,6 +290,9 @@ class MainActivity : ComponentActivity() {
         // Kept restore lists continue when the app opens and each time it returns to the foreground (also without notifications).
         LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { restoreVm.resume() } }
         val statusVm = viewModel { container.statusViewModel(scheduler) }
+        val sharedCopyVm = viewModel { container.shareProposalViewModel(startBackup = scheduler::runNow) }
+        val sharedCopyState by sharedCopyVm.state.collectAsStateWithLifecycle()
+        val proposalWaits = proposalAside && shownTab == Tab.SETTINGS && sharedCopyState != null
         val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
         val missingGroupVm = viewModel { container.missingGroupViewModel(startBackup = scheduler::runNow) }
         val missingGroup by missingGroupVm.state.collectAsStateWithLifecycle()
@@ -436,6 +444,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
         val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = emptyList())
         val nasSettings by container.settings.settings.collectAsStateWithLifecycle<NasSettings?>(initialValue = null)
+        val canShare = nasSettings?.canShare() == true
         val updates = container.updates
         val updateStored by updates.stored.collectAsStateWithLifecycle(initialValue = null)
         val updatePhase by updates.phase.collectAsStateWithLifecycle()
@@ -484,6 +493,7 @@ class MainActivity : ComponentActivity() {
             val localOnly = target == BackupTargetState.NONE
             Column(Modifier.padding(padding)) {
                 if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { selectTab(Tab.SETTINGS) })
+                if (proposalWaits) ProposalWaitsBanner(onReturn = { selectTab(Tab.PHONE) })
                 val modifier = Modifier.weight(1f)
                 when (shownTab) {
                     null -> {}
@@ -508,6 +518,8 @@ class MainActivity : ComponentActivity() {
                         modifier = modifier,
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
+                        onCopySelectedToShared = if (canShare) ({ sharedCopyVm.start(phoneVm.state.value.selectedItems.map { it.key }) }) else null,
+                        backEnabled = sharedCopyState == null,
                     )
                     Tab.NAS -> NasGalleryScreen(
                         state = nasVm.state.collectAsStateWithLifecycle().value,
@@ -540,6 +552,7 @@ class MainActivity : ComponentActivity() {
                         onCancelIndex = { nasIndexVm.cancel() },
                         onResumeIndex = { nasIndexVm.resume() },
                         onDiscardIndex = { id, generation -> nasIndexVm.discard(id, generation) },
+                        backEnabled = sharedCopyState == null,
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -553,6 +566,8 @@ class MainActivity : ComponentActivity() {
                         onShowMissing = { showAllMissing = true },
                         onShowDifferences = { showDifferences = true },
                         target = target ?: BackupTargetState.NONE,
+                        onRetrySharedCopies = statusVm::retrySharedCopies,
+                        onDismissSharedCopies = statusVm::dismissSharedCopies,
                     )
                     Tab.SETTINGS -> SettingsScreen(
                         state = settingsVm.state.collectAsStateWithLifecycle().value,
@@ -630,6 +645,31 @@ class MainActivity : ComponentActivity() {
                 snackbar = snackbar,
                 share = share,
                 onClose = { viewer = null },
+                onCopyToShared = if (canShare) ({ key -> sharedCopyVm.start(listOf(key)) }) else null,
+                sharedCopyOf = container.sharedCopies::statusOf,
+                onRetrySharedCopy = { container.sharedCopies.retry(it) },
+            )
+        }
+        sharedCopyState?.takeUnless { proposalWaits }?.let { state ->
+            ShareProposalScreen(
+                state = state,
+                onEdit = sharedCopyVm::edit,
+                onDialog = sharedCopyVm::show,
+                onConfirm = sharedCopyVm::confirm,
+                onRetry = sharedCopyVm::retry,
+                onRestart = sharedCopyVm::restart,
+                onBackup = sharedCopyVm::backUp,
+                onClose = {
+                    // Else the selection stays, to try again.
+                    if (state is ShareScreenState.Done && state.result.queued > 0) phoneVm.clearSelection()
+                    sharedCopyVm.close()
+                },
+                onAcknowledge = sharedCopyVm::acknowledge,
+                onOpenSettings = {
+                    viewer = null
+                    proposalAside = true
+                    selectTab(Tab.SETTINGS)
+                },
             )
         }
         ShareProgressDialog(share)
@@ -772,6 +812,17 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.check_nas_settings), Modifier.weight(1f))
                 TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
+            }
+        }
+    }
+
+    /** On the settings, while the proposal for shared copies waits. */
+    @Composable
+    private fun ProposalWaitsBanner(onReturn: () -> Unit) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("proposalWaits")) {
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.shared_copy_proposal_waits), Modifier.weight(1f))
+                TextButton(onClick = onReturn) { Text(stringResource(R.string.shared_copy_proposal_return)) }
             }
         }
     }

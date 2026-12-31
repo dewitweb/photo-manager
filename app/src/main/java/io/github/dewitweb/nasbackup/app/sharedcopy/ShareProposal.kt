@@ -69,8 +69,8 @@ sealed interface ShareFolder {
     /** Not on the NAS yet; [description] as the user typed it, [name] as the folder will be called. */
     data class New(override val name: String, val description: String) : ShareFolder
 
-    /** [waiting]: earlier approved copies wait for this folder, and the NAS may not have it yet. */
-    data class Existing(override val name: String, val waiting: Boolean = false) : ShareFolder
+    /** [waiting]: earlier approved copies wait for this folder; [failed]: such copies failed. The NAS may not have it yet then. */
+    data class Existing(override val name: String, val waiting: Boolean = false, val failed: Boolean = false) : ShareFolder
 
     /** More than one folder fits; the user picks one of [ShareGroup.options] or describes a new one. */
     data object Choose : ShareFolder {
@@ -106,9 +106,14 @@ data class ShareGroup(
     val waiting: List<String> = emptyList(),
     /** Symbolic links that fit [date]; they cannot be used. */
     val links: List<String> = emptyList(),
+    /** Like [waiting], for copies that failed. */
+    val failed: List<String> = emptyList(),
 ) {
     /** What the user can pick. */
-    val options: List<String> get() = (existing + waiting).sorted()
+    val options: List<String> get() = (existing + waiting + failed).sorted()
+
+    /** The folder [name] of [options] with what is known of it. */
+    fun existingFolder(name: String) = ShareFolder.Existing(name, waiting = name in waiting, failed = name in failed)
 }
 
 /** What the user picked for a folder. */
@@ -216,13 +221,18 @@ data class ShareProposal(
      * the NAS: a new folder has no match that was not shown, and an existing one is still there.
      */
     internal fun stillFits(fresh: ShareProposal, keys: Set<String>): Boolean = groups.zip(fresh.groups).all { (shown, now) ->
-        if (shown.photos.none { it.key in keys }) return@all true
-        when (val folder = shown.folder) {
-            is ShareFolder.New -> (shown.options + shown.links).containsAll(now.options + now.links)
-            is ShareFolder.Existing -> folder.name in now.options
-            is ShareFolder.Month -> true
-            ShareFolder.Choose, ShareFolder.Linked, is ShareFolder.Unknown -> false
-        }
+        shown.photos.none { it.key in keys } || shown.stillFits(now)
+    }
+
+    /** The groups for which [fresh], the same proposal with new answers of the NAS, has another folder or another choice. */
+    internal fun changedFolders(fresh: ShareProposal): Set<LocalDate> =
+        groups.zip(fresh.groups).filter { (shown, now) -> shown.folder.name != now.folder.name || !shown.stillFits(now) }.mapTo(LinkedHashSet()) { it.second.date }
+
+    private fun ShareGroup.stillFits(now: ShareGroup): Boolean = when (val folder = folder) {
+        is ShareFolder.New -> (options + links).containsAll(now.options + now.links)
+        is ShareFolder.Existing -> folder.name in now.options
+        is ShareFolder.Month -> true
+        ShareFolder.Choose, ShareFolder.Linked, is ShareFolder.Unknown -> false
     }
 
     private fun makeGroups(): List<ShareGroup> {
@@ -249,7 +259,9 @@ data class ShareProposal(
         }
         val existing = matching(date, known.names)
         val links = matching(date, known.links)
-        val open = ShareGroup(date, year, ShareFolder.Choose, existing, members, matching(date, known.waiting) - existing - links, links)
+        val waiting = matching(date, known.waiting) - existing - links
+        val failed = matching(date, known.failed) - existing - links - waiting
+        val open = ShareGroup(date, year, ShareFolder.Choose, existing, members, waiting, links, failed)
         return open.copy(folder = folderOf(open, if (oneFolder) onePick else picks[date]))
     }
 
@@ -263,10 +275,10 @@ data class ShareProposal(
         val options = group.options
         return when {
             pick is ShareFolderPick.New -> newFolder(group, pick.description)
-            pick is ShareFolderPick.Existing && pick.name in options -> group.use(pick.name)
+            pick is ShareFolderPick.Existing && pick.name in options -> group.existingFolder(pick.name)
             group.links.isNotEmpty() -> ShareFolder.Linked
             options.isEmpty() -> newFolder(group, "")
-            options.size == 1 -> group.use(options.single())
+            options.size == 1 -> group.existingFolder(options.single())
             else -> ShareFolder.Choose
         }
     }
@@ -276,11 +288,9 @@ data class ShareProposal(
         // Also in other case: for a network share that is the same folder.
         val same = group.options.firstOrNull { it == name } ?: group.options.firstOrNull { it.equals(name, ignoreCase = true) }
         return when {
-            same != null -> group.use(same)
+            same != null -> group.existingFolder(same)
             group.links.any { it.equals(name, ignoreCase = true) } -> ShareFolder.Linked
             else -> ShareFolder.New(name, description)
         }
     }
-
-    private fun ShareGroup.use(name: String) = ShareFolder.Existing(name, waiting = name in waiting)
 }

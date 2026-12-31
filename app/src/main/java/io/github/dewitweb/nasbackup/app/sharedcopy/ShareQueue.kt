@@ -6,20 +6,25 @@ package io.github.dewitweb.nasbackup.app.sharedcopy
 import android.util.Log
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.EnqueueResult
+import io.github.dewitweb.nasbackup.app.data.FailedCopy
 import io.github.dewitweb.nasbackup.app.data.SharedCopyDao
 import io.github.dewitweb.nasbackup.app.data.SharedCopyEntity
 import io.github.dewitweb.nasbackup.app.data.SharedCopyState
+import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.share.ShareTargetStrategy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import java.util.UUID
 
 /** One photo with the folder the user approved for it; [sha256] and [size] are of its backup. */
@@ -55,6 +60,21 @@ enum class ShareEnqueueResult {
 /** How sharing one content stands in the shared folder set up now. DONE: it was copied then; somebody may have removed it since. */
 data class ShareStatus(val state: SharedCopyState, val problem: ShareProblem?, val timeProblem: Boolean)
 
+/** The status of the content [sha256], the last known one of a phone file. */
+data class SharePhotoStatus(val sha256: String, val status: ShareStatus)
+
+/** How many contents wait or failed in the shared folder set up now; [wait] and [problems] tell why. */
+data class ShareSummary(
+    val waiting: Int = 0,
+    val failed: Int = 0,
+    /** Null when the reason is not known, such as after a restart of the app, or when the app copies now. */
+    val wait: ShareWait? = null,
+    val problems: List<ShareProblem> = emptyList(),
+    /** Contents that failed for another NAS account or shared folder, with [problemsElsewhere]; they cannot be retried. */
+    val failedElsewhere: Int = 0,
+    val problemsElsewhere: List<ShareProblem> = emptyList(),
+)
+
 /** The entry point of the screens to the copies for the shared folder; [ShareRunner] makes them. */
 class ShareQueue(
     private val copies: SharedCopyDao,
@@ -63,6 +83,8 @@ class ShareQueue(
     /** Starts the background work; the copies are stored already, so they also go on later without it. */
     private val kick: suspend () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** [io.github.dewitweb.nasbackup.app.settings.SettingsRepository.shareNeedsUserSince]. */
+    needsUserSince: Flow<Long?> = flowOf(null),
 ) {
     /** Why the waiting copies do not go on now; null while nothing waits. Set by [ShareWorker]. */
     val wait = MutableStateFlow<ShareWait?>(null)
@@ -110,6 +132,50 @@ class ShareQueue(
         copies.observeStatus(target.host, target.sharedDir).map { rows ->
             rows.associate { it.sha256 to ShareStatus(it.state, ShareProblem.of(it.error), it.timeProblem != null) }
         }
+    }
+
+    /** The status of the phone file [key], as it was when it was last backed up; null when it was never shared. */
+    fun statusOf(key: String): Flow<SharePhotoStatus?> = combine(files.observe(listOf(key)), statuses) { rows, all ->
+        val sha256 = rows.firstOrNull()?.takeIf { !it.hasOlderCopy }?.sha256?.lowercase()
+        all[sha256]?.let { SharePhotoStatus(sha256!!, it) }
+    }.distinctUntilChanged()
+
+    /** No run starts by itself because the user must solve something first. This is stored, so it is also known after a restart. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val paused: Flow<Boolean> = needsUserSince.distinctUntilChanged().transformLatest { since ->
+        val left = ShareStarter.pauseLeft(since, clock())
+        emit(left > 0)
+        if (left > 0) {
+            delay(left)
+            emit(false)
+        }
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val failedElsewhere: Flow<List<FailedCopy>> = target.flatMapLatest { copies.observeFailedElsewhere(it?.host.orEmpty(), it?.sharedDir.orEmpty()) }
+
+    val summary: Flow<ShareSummary> = combine(statuses, wait, paused, failedElsewhere) { all, reason, paused, elsewhere ->
+        val failed = all.values.filter { it.state == SharedCopyState.FAILED }
+        ShareSummary(
+            waiting = all.values.count { it.state == SharedCopyState.PENDING },
+            failed = failed.size,
+            wait = reason ?: ShareWait.NEEDS_USER.takeIf { paused },
+            problems = failed.mapNotNull { it.problem }.distinct().sorted(),
+            failedElsewhere = elsewhere.distinctBy { it.sha256 }.size,
+            problemsElsewhere = elsewhere.mapNotNull { ShareProblem.of(it.error) }.distinct().sorted(),
+        )
+    }.distinctUntilChanged()
+
+    /** Like [retry], for everything that failed in the shared folder set up now. */
+    suspend fun retryAll(): Int {
+        val target = settings.first().shareTarget() ?: return 0
+        return copies.retryAll(target.host, target.sharedDir, clock()).also { if (it > 0) start() }
+    }
+
+    /** The user has seen what failed for another NAS account or shared folder than the one set up now. Nothing is removed. */
+    suspend fun dismissElsewhere(): Int {
+        val target = settings.first().shareTarget()
+        return copies.retireFailedElsewhere(target?.host.orEmpty(), target?.sharedDir.orEmpty())
     }
 
     private suspend fun start() {

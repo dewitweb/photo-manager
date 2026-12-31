@@ -99,7 +99,10 @@ class SettingsRepository(
      * When a run of the shared copies last stopped for a problem only the user can solve; null when there is none or when
      * the address, account, password or NAS key changed since. See [io.github.dewitweb.nasbackup.app.sharedcopy.ShareStarter].
      */
-    suspend fun shareNeedsUserAt(): Long? = store.data.first()[SHARE_NEEDS_USER_AT]
+    val shareNeedsUserSince: Flow<Long?> = store.data.map { it[SHARE_NEEDS_USER_AT] }
+
+    /** [shareNeedsUserSince] as it is now. */
+    suspend fun shareNeedsUserAt(): Long? = shareNeedsUserSince.first()
 
     /** Records that logging in with [refused] failed, unless the settings log in differently by now. */
     suspend fun recordShareNeedsUser(at: Long, refused: NasSettings) {

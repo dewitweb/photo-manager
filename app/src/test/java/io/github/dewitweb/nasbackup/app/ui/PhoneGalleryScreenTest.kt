@@ -77,6 +77,17 @@ class PhoneGalleryScreenTest {
     }
 
     @Test
+    fun the_selection_can_be_copied_to_the_shared_folder_only_when_that_is_set_up() {
+        var copy by mutableStateOf<(() -> Unit)?>(null)
+        val state = PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, someItems)), selection = Selection(true, setOf("media:1")))
+        compose.setContent { PhoneGalleryScreen(state, true, onRequestPermission = {}, onOpen = {}, onCopySelectedToShared = copy) }
+        compose.onNodeWithTag("selectionCopyToShared").assertDoesNotExist()
+        copy = { opened += "copy" }
+        compose.onNodeWithTag("selectionCopyToShared").performClick()
+        assertEquals(listOf("copy"), opened)
+    }
+
+    @Test
     fun refresh_button_is_hidden_in_select_mode() {
         show(PhoneGalleryState(loading = false, months = listOf(MonthGroup(december, someItems)), selection = Selection().start("media:1")))
         compose.onNodeWithTag("phoneRefresh").assertDoesNotExist()

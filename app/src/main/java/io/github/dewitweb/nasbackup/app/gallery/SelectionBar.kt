@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.gallery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
@@ -21,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,7 +37,8 @@ import io.github.dewitweb.nasbackup.app.R
 
 /**
  * Top bar of a gallery tab in select mode: the count, "Annuleren", "Terugzetten" when [onRestore] is set, a trash can when
- * [onDelete] is set, and "Delen".
+ * [onDelete] is set, and "Delen". When [onCopyToShared] is set, a second row has "Kopiëren naar gedeelde map" in full, so that
+ * nobody takes it for "Delen".
  */
 @Composable
 fun SelectionBar(
@@ -44,7 +48,8 @@ fun SelectionBar(
     onRestore: (() -> Unit)? = null,
     restoreEnabled: Boolean = true,
     onDelete: (() -> Unit)? = null,
-) {
+    onCopyToShared: (() -> Unit)? = null,
+) = Column {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("selectionBar"),
         verticalAlignment = Alignment.CenterVertically,
@@ -65,6 +70,16 @@ fun SelectionBar(
         Button(onClick = onShare, enabled = count > 0, modifier = Modifier.testTag("selectionShare")) {
             Icon(Icons.Default.Share, null, Modifier.padding(end = 6.dp).size(18.dp))
             Text(stringResource(R.string.gallery_share))
+        }
+    }
+    if (onCopyToShared != null) {
+        OutlinedButton(
+            onClick = onCopyToShared,
+            enabled = count > 0,
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp).testTag("selectionCopyToShared"),
+        ) {
+            Icon(Icons.Default.FolderCopy, null, Modifier.padding(end = 6.dp).size(18.dp))
+            Text(stringResource(R.string.shared_copy_title))
         }
     }
 }

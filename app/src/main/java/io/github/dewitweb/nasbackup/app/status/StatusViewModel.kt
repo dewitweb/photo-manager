@@ -15,6 +15,8 @@ import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareSummary
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareWait
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,6 +51,8 @@ data class StatusUiState(
     val verifying: Boolean = false,
     /** Result of the last "check NAS", until the next check. */
     val verifyResult: VerifyResult? = null,
+    /** Copies to the shared folder that wait or failed. */
+    val sharedCopies: ShareSummary = ShareSummary(),
 ) {
     val total: Int get() = done + pending + failed
 }
@@ -63,6 +67,9 @@ class StatusViewModel(
     private val verifyNas: suspend (NasSettings) -> VerifyResult,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
     conditions: Flow<DeviceConditions> = flowOf(DeviceConditions()),
+    sharedCopies: Flow<ShareSummary> = flowOf(ShareSummary()),
+    private val retryShared: suspend () -> Unit = {},
+    private val dismissShared: suspend () -> Unit = {},
 ) : ViewModel() {
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
@@ -116,9 +123,11 @@ class StatusViewModel(
         )
     }
 
-    val state: StateFlow<StatusUiState> = combine(base, inventory, currentSettings, conditions, queuedNow) { state, count, settings, device, queued ->
+    val state: StateFlow<StatusUiState> = combine(
+        base, combine(inventory, sharedCopies, ::Pair), currentSettings, conditions, queuedNow,
+    ) { state, (count, shared), settings, device, queued ->
         val reasons = if (state.waiting && queued != null) missingConditions(queued.constraints, device) else emptyList()
-        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons)
+        state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons, sharedCopies = shared.withNetwork(settings?.settings, device))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
 
     fun backupNow() {
@@ -130,6 +139,24 @@ class StatusViewModel(
             retryFailed()
             backupNow()
         }
+    }
+
+    /** Tries every failed copy to the shared folder again; only for a tap of the user. */
+    fun retrySharedCopies() {
+        viewModelScope.launch { retryShared() }
+    }
+
+    /** Hides the failed copies to a shared folder that was set up before. */
+    fun dismissSharedCopies() {
+        viewModelScope.launch { dismissShared() }
+    }
+
+    /** Android does not start the copying without the network it needs, so the copying itself cannot tell that reason. */
+    private fun ShareSummary.withNetwork(settings: NasSettings?, device: DeviceConditions): ShareSummary = when {
+        waiting == 0 || wait != null -> this
+        device.anyNetwork == false -> copy(wait = ShareWait.OFFLINE)
+        settings?.wifiOnly == true && device.unmeteredNetwork == false -> copy(wait = ShareWait.NEEDS_WIFI)
+        else -> this
     }
 
     /** Checks that backed-up files are still on the NAS; missing ones are only backed up again when the user agrees. */

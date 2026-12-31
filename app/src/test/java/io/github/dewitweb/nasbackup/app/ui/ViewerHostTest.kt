@@ -48,7 +48,11 @@ import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.PhoneDeleteMode
+import io.github.dewitweb.nasbackup.app.data.SharedCopyState
 import io.github.dewitweb.nasbackup.app.share.ShareController
+import io.github.dewitweb.nasbackup.app.sharedcopy.SharePhotoStatus
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProblem
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareStatus
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
@@ -139,7 +143,7 @@ class ViewerHostTest {
 
     private fun protect() = runBlocking { db.nasOriginals().protect("host", "/photo", listOf(path)) }
 
-    private fun showViewer(id: String, lockScope: LockScope, manageMediaDeclined: Boolean = true, delete: Boolean = true) {
+    private fun showViewer(id: String, lockScope: LockScope, manageMediaDeclined: Boolean = true, delete: Boolean = true, copyToShared: ((String) -> Unit)? = null) {
         val deleter = DeleteExecutor(
             db, deleteOnNas = { _, _ -> }, existsOnNas = { true }, trashPhone = { false }, settings = { settings },
             originalContent = { content.takeIf { readable } },
@@ -153,9 +157,38 @@ class ViewerHostTest {
                 ViewerRequest(items, 0, lockScope), phone, nas, NasImageStore(session, ThumbnailCache(tmp.root)), openNasVideo = { error("No video") },
                 deletions, deleter, PhoneTrash(context), ::findBin, manageMediaDeclined, onSetManageMediaDeclined = {}, snackbar,
                 ShareController({ Intent() }, { _, _ -> Intent() }, scope), onClose = {},
+                onCopyToShared = copyToShared,
+                sharedCopyOf = { flowOf(SharePhotoStatus("sha:$it", ShareStatus(SharedCopyState.FAILED, ShareProblem.NAS_ERROR, false))) },
+                onRetrySharedCopy = { retriedCopies += it },
             )
         }
         if (delete) compose.onNodeWithTag("viewerDelete:$id").performClick()
+    }
+
+    private val retriedCopies = CopyOnWriteArrayList<String>()
+
+    @Test
+    fun a_phone_photo_can_be_copied_to_the_shared_folder_and_retried_from_the_viewer() {
+        val copied = mutableListOf<String>()
+        showViewer("media:1", LockScope.PHONE, delete = false, copyToShared = { copied += it })
+        compose.onNodeWithTag("viewerCopyToShared:media:1").performClick()
+        assertEquals(listOf("media:1"), copied)
+        compose.onNodeWithTag("viewerSharedCopyRetry:media:1").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("sha:media:1"), retriedCopies)
+    }
+
+    @Test
+    fun without_sharing_the_viewer_has_no_copy_button() {
+        showViewer("media:1", LockScope.PHONE, delete = false)
+        compose.onNodeWithTag("viewerCopyToShared:media:1").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_NAS_file_has_no_copy_button_or_status() {
+        showViewer(path, LockScope.NAS, delete = false, copyToShared = {})
+        compose.onNodeWithTag("viewerCopyToShared:$path").assertDoesNotExist()
+        compose.onNodeWithTag("viewerSharedCopy:$path").assertDoesNotExist()
     }
 
     /** Two taps before the dialog is gone from the screen. */

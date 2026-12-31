@@ -166,6 +166,7 @@ import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhone
 import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhoneFiles
 import io.github.dewitweb.nasbackup.app.sharedcopy.PhoneEmbeddedDates
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareFolderLister
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposalViewModel
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposer
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareQueue
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareRunner
@@ -820,7 +821,7 @@ class AppContainer(private val context: Context) {
 
     /** The user's queue of copies to the shared folder. */
     val sharedCopies: ShareQueue by lazy {
-        ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { shareStarter.start() })
+        ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { shareStarter.start() }, needsUserSince = settings.shareNeedsUserSince)
     }
 
     /** Makes and queues the proposal for photos selected on the phone. */
@@ -842,6 +843,16 @@ class AppContainer(private val context: Context) {
             folders = ShareFolderLister(nasSessions, { settings.current() }, nasLock),
         )
     }
+
+    fun shareProposalViewModel(startBackup: (NasSettings) -> Unit) = ShareProposalViewModel(
+        prepare = { keys, progress -> settings.current().let { shareProposer.prepare(keys, it, it.shareLayout, progress) } },
+        listFolders = { shareProposer.listFolders(it) },
+        submit = { proposal, beforeStore -> shareProposer.submit(proposal, beforeStore) },
+        startBackup = {
+            val current = settings.current()
+            current.problems().isEmpty().also { if (it) startBackup(current) }
+        },
+    )
 
     fun shareRunner() = ShareRunner(
         copies = database.sharedCopies(),
@@ -1688,6 +1699,9 @@ class AppContainer(private val context: Context) {
             verifyNas = nasVerifier()::verify,
             inventory = inventory,
             conditions = DeviceConditionsMonitor(context).observe(),
+            sharedCopies = sharedCopies.summary,
+            retryShared = { sharedCopies.retryAll() },
+            dismissShared = { sharedCopies.dismissElsewhere() },
         )
     }
 

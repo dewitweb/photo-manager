@@ -349,6 +349,21 @@ class ShareProposerTest {
     }
 
     @Test
+    fun `regression - a photo joins the folder of a failed copy, which is not said to be on the NAS`() = runBlocking<Unit> {
+        photo(1, "2026-12-31T12:00:00Z")
+        photo(2, "2026-12-31T13:00:00Z")
+        proposer.submitted(prepare(1).withNewFolder(eve, "party"))
+        f.copies.markFailed(f.copies.nextPending()!!.id, "NAS_ERROR", 6)
+
+        val again = prepare(1, 2)
+
+        assertEquals(ShareFolder.Existing("20261231 party", failed = true), again.groups.single().folder)
+        assertEquals(emptyList<String>() to listOf("20261231 party"), again.groups.single().existing to again.groups.single().failed)
+        assertEquals(2, proposer.submitted(again).queued)
+        assertEquals(setOf("20261231 party"), f.copies.pendingIds().map { f.copies.get(it)!!.folder }.toSet())
+    }
+
+    @Test
     fun `folders that changed since the proposal queue nothing and are shown first`() = runBlocking<Unit> {
         photo(1, "2026-12-31T12:00:00Z")
         val new = prepare(1).withNewFolder(eve, "party")
@@ -383,6 +398,26 @@ class ShareProposerTest {
         assertEquals(ShareSubmission.NotListed(ShareListProblem.UNREACHABLE), proposer.submit(proposal))
         assertTrue(f.copies.pendingIds().isEmpty())
         assertEquals(1, proposer.submitted(proposal).queued)
+    }
+
+    @Test
+    fun `an approval cancelled just before it is stored queues nothing`() = runBlocking<Unit> {
+        photo(1, "2026-12-31T12:00:00Z")
+        for (layout in ShareLayout.entries) {
+            var asked = 0
+            val job = launch {
+                proposer.submit(prepare(1, layout = layout)) {
+                    asked++
+                    throw kotlin.coroutines.cancellation.CancellationException("cancelled")
+                }
+            }
+            job.join()
+            assertEquals(1, asked)
+        }
+        assertTrue(f.copies.pendingIds().isEmpty())
+        f.nasLock.lock()
+        assertEquals(ShareSubmission.NotListed(ShareListProblem.BUSY), proposer.submit(prepare(1).withYears(mapOf("2026" to YearFolders.Known(emptyList())))) { error("nothing to store") })
+        f.nasLock.unlock()
     }
 
     @Test

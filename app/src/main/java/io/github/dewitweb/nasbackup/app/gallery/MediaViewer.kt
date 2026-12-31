@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QuestionMark
@@ -148,6 +149,10 @@ fun MediaViewer(
     groupBanner: @Composable () -> Unit = {},
     /** The item shown after paging. */
     onShown: (ViewerItem) -> Unit = {},
+    /** Copies the item to the shared folder; not offered when null. */
+    onCopyToShared: ((ViewerItem) -> Unit)? = null,
+    /** How copying the item to the shared folder stands, below its other information. */
+    sharedCopy: @Composable (ViewerItem) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
@@ -225,6 +230,16 @@ fun MediaViewer(
                             searching = search?.takeIf { it.path == item.id },
                             onSearch = { onSearchOnPhone(item) },
                             onCancelSearch = onCancelSearch,
+                            onCopyToShared = if (group || onCopyToShared == null) {
+                                null
+                            } else {
+                                {
+                                    // The proposal covers the viewer, which stays open below it.
+                                    playing = null
+                                    onCopyToShared(item)
+                                }
+                            },
+                            sharedCopy = { if (!group) sharedCopy(item) },
                         )
                     }
                     if (group) {
@@ -320,6 +335,8 @@ private fun InfoHeader(
     searching: PhoneSearchRun? = null,
     onSearch: () -> Unit = {},
     onCancelSearch: () -> Unit = {},
+    onCopyToShared: (() -> Unit)? = null,
+    sharedCopy: @Composable () -> Unit = {},
 ) {
     val takenAt by produceState(item.takenAt, item.id) {
         if (value == null) value = runCatching { lookupTakenAt(item) }.getOrNull()
@@ -339,6 +356,12 @@ private fun InfoHeader(
             date?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
             if (presence != null) PresenceLine(item.id, presence, searching, onSearch, onCancelSearch)
             if (nasPresence != null) NasPresenceLine(item.id, nasPresence)
+            sharedCopy()
+        }
+        if (onCopyToShared != null) {
+            IconButton(onClick = onCopyToShared, modifier = Modifier.testTag("viewerCopyToShared:${item.id}")) {
+                Icon(Icons.Default.FolderCopy, stringResource(R.string.shared_copy_title), tint = Color.White)
+            }
         }
         if (onShare != null) {
             IconButton(onClick = onShare, modifier = Modifier.testTag("viewerShare:${item.id}")) {

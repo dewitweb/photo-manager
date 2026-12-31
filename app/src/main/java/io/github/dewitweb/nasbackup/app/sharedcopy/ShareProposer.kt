@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.sharedcopy
 import android.util.Log
 import io.github.dewitweb.nasbackup.app.data.BackupFileDao
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.OpenFolder
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.data.SharedCopyDao
 import io.github.dewitweb.nasbackup.app.data.SharedCopyState
@@ -86,7 +87,7 @@ class ShareProposer(
 ) {
     /**
      * A proposal for the phone files [keys]; null when [settings] have no shared folder that can be used. Can be cancelled
-     * between two files. [progress] gets the number of files read, on a background thread.
+     * between two files. [progress] gets the number of files read, on a background thread; after the last one the NAS is asked.
      */
     suspend fun prepare(keys: List<String>, settings: NasSettings, layout: ShareLayout, progress: (done: Int) -> Unit = {}): ShareProposal? {
         val target = settings.shareTarget() ?: return null
@@ -110,6 +111,7 @@ class ShareProposer(
                     }
                 }
             }
+            progress(keys.distinct().size)
             ShareProposal(target, layout, zone, shareable, leftOut, waiting, shared)
         }
         return listFolders(proposal)
@@ -126,19 +128,22 @@ class ShareProposer(
     suspend fun listFolders(proposal: ShareProposal): ShareProposal =
         if (proposal.yearsToList.isEmpty()) proposal else proposal.withYears(listYears(proposal.target, proposal.yearsToList))
 
-    /** Also with the folders of waiting copies, read first: one that is finished meanwhile is then on the NAS. */
+    /** Also with the folders of waiting and failed copies, read first: one that is finished meanwhile is then on the NAS. */
     private suspend fun listYears(target: ShareTarget, years: Set<String>): Map<String, YearFolders> {
-        val waiting = copies.pendingFolders(target.host, target.sharedDir).groupBy({ it.yearFolder }, { it.folder })
+        val open = copies.openFolders(target.host, target.sharedDir).groupBy { it.yearFolder }
+        fun List<OpenFolder>.names(state: SharedCopyState) = filter { it.state == state }.map { it.folder }
         return folders.list(target, years).mapValues { (year, listed) ->
-            if (listed is YearFolders.Known) listed.copy(waiting = waiting[year].orEmpty()) else listed
+            val here = open[year].orEmpty()
+            if (listed is YearFolders.Known) listed.copy(waiting = here.names(SharedCopyState.PENDING), failed = here.names(SharedCopyState.FAILED)) else listed
         }
     }
 
     /**
      * Queues the approved [proposal]. Each file is looked at again first, and with a folder per day the folders on the NAS too:
-     * when those do not fit any more or cannot be listed, nothing is queued.
+     * when those do not fit any more or cannot be listed, nothing is queued. [beforeStore] is called just before the copies are
+     * queued, on a background thread; when it throws, or when this is cancelled before it, nothing is queued.
      */
-    suspend fun submit(proposal: ShareProposal): ShareSubmission {
+    suspend fun submit(proposal: ShareProposal, beforeStore: () -> Unit = {}): ShareSubmission {
         val items = proposal.toItems() ?: return ShareSubmission.Incomplete
         return withContext(io) {
             val states = states(proposal.target)
@@ -167,6 +172,8 @@ class ShareProposer(
             }
             var queued = 0
             val same = accepted.values.toList()
+            currentCoroutineContext().ensureActive()
+            beforeStore()
             queue.enqueue(proposal.target, same.map { it.first() }).zip(same).forEach { (result, equal) ->
                 val obstacle = when (result) {
                     ShareEnqueueResult.ADDED, ShareEnqueueResult.APPROVED_AGAIN -> {

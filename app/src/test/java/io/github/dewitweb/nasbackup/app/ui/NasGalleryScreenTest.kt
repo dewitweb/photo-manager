@@ -3,11 +3,16 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
@@ -44,7 +49,7 @@ import java.time.YearMonth
 @Config(qualifiers = "nl")
 class NasGalleryScreenTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val events = mutableListOf<String>()
 
@@ -77,6 +82,26 @@ class NasGalleryScreenTest {
         compose.onNodeWithTag("nasTile:a.jpg").performClick()
         compose.onNodeWithTag("nasUp").performClick()
         assertEquals(listOf("folder:/p/Camera/2026", "open:a.jpg", "up"), events)
+    }
+
+    @Test
+    fun back_is_not_taken_while_a_screen_is_open_over_the_gallery() {
+        var backEnabled by mutableStateOf(false)
+        compose.setContent {
+            BackHandler { events += "over" }
+            NasGalleryScreen(
+                NasGalleryState(root = "/p", path = "/p/Camera", loading = false, selection = Selection(true, setOf("/p/Camera/a.jpg"))),
+                onOpenFolder = {}, onUp = { events += "up" }, onRetry = {}, onOpenSettings = {}, onOpen = {},
+                onCancelSelection = { events += "cancel" }, backEnabled = backEnabled,
+            )
+        }
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        back()
+        assertEquals(listOf("over"), events)
+        backEnabled = true
+        compose.waitForIdle()
+        back()
+        assertEquals(listOf("over", "cancel"), events)
     }
 
     @Test

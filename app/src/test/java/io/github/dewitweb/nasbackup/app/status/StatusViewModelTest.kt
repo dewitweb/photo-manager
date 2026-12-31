@@ -15,6 +15,8 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareSummary
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareWait
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,6 +72,30 @@ class StatusViewModelTest {
         progress: Data = Data.EMPTY,
         constraints: Constraints = BackupScheduler.constraints(complete),
     ) = WorkInfo(UUID.randomUUID(), state, tags, Data.EMPTY, progress, 0, 0, constraints)
+
+    @Test
+    fun `waiting shared copies name the missing network when nothing else is known, and failed ones are retried only when asked`() = runTest {
+        val shared = MutableStateFlow(ShareSummary(waiting = 2, failed = 1))
+        val device = MutableStateFlow(DeviceConditions(anyNetwork = true, unmeteredNetwork = false))
+        var retries = 0
+        val vm = StatusViewModel(
+            settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult },
+            conditions = device, sharedCopies = shared, retryShared = { retries++ },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        fun wait() = vm.state.value.sharedCopies.wait
+        assertEquals(ShareWait.NEEDS_WIFI, wait())
+        settings.value = complete.copy(wifiOnly = false)
+        assertNull(wait())
+        device.value = DeviceConditions(anyNetwork = false, unmeteredNetwork = false)
+        assertEquals(ShareWait.OFFLINE, wait())
+        shared.value = ShareSummary(waiting = 2, wait = ShareWait.NEEDS_USER)
+        assertEquals(ShareWait.NEEDS_USER, wait())
+        assertEquals(0, retries)
+        vm.retrySharedCopies()
+        assertEquals(1, retries)
+        assertTrue(started.isEmpty())
+    }
 
     @Test
     fun `shows counts per status and failed files`() = runTest {

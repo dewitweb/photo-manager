@@ -32,8 +32,12 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneCopiesDialog
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
 import io.github.dewitweb.nasbackup.app.share.ShareController
+import io.github.dewitweb.nasbackup.app.sharedcopy.SharePhotoStatus
+import io.github.dewitweb.nasbackup.app.sharedcopy.SharedCopyLine
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /** What the deletion dialogs in the viewer are waiting for. */
@@ -73,6 +77,10 @@ fun ViewerHost(
     snackbar: SnackbarHostState,
     share: ShareController,
     onClose: () -> Unit,
+    /** Copies the phone file with this key to the shared folder; not offered when null. */
+    onCopyToShared: ((key: String) -> Unit)? = null,
+    sharedCopyOf: (key: String) -> Flow<SharePhotoStatus?> = { flowOf(null) },
+    onRetrySharedCopy: suspend (sha256: String) -> Unit = {},
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
     val nasState by nas.state.collectAsStateWithLifecycle()
@@ -185,6 +193,13 @@ fun ViewerHost(
         search = nasState.search.takeIf { request.lockScope == LockScope.NAS },
         onSearchOnPhone = { item -> if (request.lockScope == LockScope.NAS) nas.searchOnPhone(item.id) },
         onCancelSearch = { if (request.lockScope == LockScope.NAS) nas.cancelSearch() },
+        onCopyToShared = onCopyToShared?.takeIf { request.lockScope == LockScope.PHONE }?.let { copy -> { item -> copy(item.id) } },
+        sharedCopy = { item ->
+            if (request.lockScope == LockScope.PHONE) {
+                val shown by remember(item.id) { sharedCopyOf(item.id) }.collectAsStateWithLifecycle(initialValue = null)
+                shown?.let { SharedCopyLine(item.id, it.status, onRetry = { scope.launch { onRetrySharedCopy(it.sha256) } }) }
+            }
+        },
     )
 
     when (val d = dialog) {

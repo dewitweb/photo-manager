@@ -26,6 +26,8 @@ import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.textRes
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareSummary
+import io.github.dewitweb.nasbackup.app.sharedcopy.text
 
 @Composable
 fun StatusScreen(
@@ -43,6 +45,9 @@ fun StatusScreen(
     onShowDifferences: () -> Unit = {},
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
+    onRetrySharedCopies: () -> Unit = {},
+    /** Hides the failed copies to a shared folder that was set up before. */
+    onDismissSharedCopies: () -> Unit = {},
 ) {
     LazyColumn(modifier.padding(16.dp).testTag("statusList"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
@@ -130,6 +135,9 @@ fun StatusScreen(
                 }
             }
         }
+        if (state.sharedCopies.waiting > 0 || state.sharedCopies.failed > 0 || state.sharedCopies.failedElsewhere > 0) {
+            item { SharedCopies(state.sharedCopies, onRetrySharedCopies, onDismissSharedCopies) }
+        }
         item {
             OutlinedButton(
                 onClick = onVerifyNas,
@@ -170,6 +178,43 @@ internal fun verifyText(result: VerifyResult): String = when (result) {
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)
+}
+
+@Composable
+private fun SharedCopies(copies: ShareSummary, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    Card(Modifier.fillMaxWidth().testTag("sharedCopies")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.shared_copy_title), style = MaterialTheme.typography.titleMedium)
+            if (copies.waiting > 0) {
+                val reason = stringResource(copies.wait?.text ?: R.string.shared_copy_wait_none)
+                Text(
+                    pluralStringResource(R.plurals.shared_copy_status_waiting, copies.waiting, copies.waiting) + " " + reason,
+                    Modifier.testTag("sharedCopiesWaiting"),
+                )
+            }
+            if (copies.failed > 0) {
+                val reasons = copies.problems.map { stringResource(it.text) }
+                Text(
+                    (listOf(pluralStringResource(R.plurals.shared_copy_status_failed, copies.failed, copies.failed)) + reasons).joinToString(" "),
+                    Modifier.testTag("sharedCopiesFailed"),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                OutlinedButton(onClick = onRetry, modifier = Modifier.testTag("sharedCopiesRetry")) {
+                    Text(stringResource(R.string.shared_copy_retry_all))
+                }
+            }
+            if (copies.failedElsewhere > 0) {
+                val reasons = copies.problemsElsewhere.map { stringResource(it.text) }
+                Text(
+                    (listOf(pluralStringResource(R.plurals.shared_copy_status_elsewhere, copies.failedElsewhere, copies.failedElsewhere)) + reasons).joinToString(" "),
+                    Modifier.testTag("sharedCopiesElsewhere"),
+                )
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.testTag("sharedCopiesDismiss")) {
+                    Text(stringResource(R.string.shared_copy_dismiss))
+                }
+            }
+        }
+    }
 }
 
 @Composable

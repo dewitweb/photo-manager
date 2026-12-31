@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.SelectionBar
@@ -62,6 +63,17 @@ class SelectionBarTest {
         count = 2
         compose.onNodeWithContentDescription("Verwijderen").assertIsDisplayed().performClick()
         assertEquals(listOf("delete"), events)
+    }
+
+    @Test
+    fun copy_to_shared_folder_has_its_own_full_label_and_is_there_only_with_a_callback() {
+        var copy by mutableStateOf<(() -> Unit)?>(null)
+        compose.setContent { SelectionBar(count = 1, onShare = { events += "share" }, onCancel = {}, onCopyToShared = copy) }
+        compose.onNodeWithTag("selectionCopyToShared").assertDoesNotExist()
+        copy = { events += "copy" }
+        compose.onNodeWithText("Kopiëren naar gedeelde map").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Delen").performClick()
+        assertEquals(listOf("copy", "share"), events)
     }
 
     @Test

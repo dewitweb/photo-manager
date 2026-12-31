@@ -18,8 +18,11 @@ data class SharedCopyStatus(
     @ColumnInfo(name = "time_problem") val timeProblem: String?,
 )
 
-/** A folder in the shared folder that a waiting copy will use. */
-data class PendingFolder(@ColumnInfo(name = "year_folder") val yearFolder: String, val folder: String)
+/** A copy of the content [sha256] that failed with [error]. */
+data class FailedCopy(val sha256: String, val error: String?)
+
+/** A folder in the shared folder that copies with this [state] were approved for: PENDING or FAILED. */
+data class OpenFolder(@ColumnInfo(name = "year_folder") val yearFolder: String, val folder: String, val state: SharedCopyState)
 
 /** What [SharedCopyDao.enqueue] did with an approved copy. ALREADY_WAITING: the earlier approval stays as it was. */
 enum class EnqueueResult { ADDED, APPROVED_AGAIN, ALREADY_WAITING }
@@ -91,9 +94,9 @@ interface SharedCopyDao {
     @Query("SELECT id FROM shared_copies WHERE state = 'PENDING' ORDER BY created_at, id")
     suspend fun pendingIds(): List<String>
 
-    /** The folders waiting copies will use; the NAS may not have them yet. */
-    @Query("SELECT DISTINCT year_folder, folder FROM shared_copies WHERE host = :host AND shared_dir = :sharedDir AND state = 'PENDING'")
-    suspend fun pendingFolders(host: String, sharedDir: String): List<PendingFolder>
+    /** The folders of waiting and failed copies; the NAS may not have them. One query, so a copy that changes meanwhile is not missed. */
+    @Query("SELECT DISTINCT year_folder, folder, state FROM shared_copies WHERE host = :host AND shared_dir = :sharedDir AND state IN ('PENDING', 'FAILED')")
+    suspend fun openFolders(host: String, sharedDir: String): List<OpenFolder>
 
     @Query(
         "UPDATE shared_copies SET state = 'DONE', final_path = :finalPath, time_problem = :timeProblem, error = NULL, " +
@@ -129,11 +132,30 @@ interface SharedCopyDao {
     )
     suspend fun retryContent(host: String, sharedDir: String, sha256: String, at: Long): Int
 
-    /** One status per content in this shared folder: waiting when any copy of it waits, else the latest result of its latest approval. */
+    /** Like [retryContent], for every content in this shared folder. */
+    @Query(
+        "UPDATE shared_copies SET state = 'PENDING', error = NULL, lost_runs = 0, part_bytes = 0, part_restarts = 0, updated_at = :at " +
+            "WHERE host = :host AND shared_dir = :sharedDir AND state = 'FAILED' AND created_at = " +
+            "(SELECT MAX(o.created_at) FROM shared_copies AS o WHERE o.host = :host AND o.shared_dir = :sharedDir AND o.sha256 = shared_copies.sha256)",
+    )
+    suspend fun retryAll(host: String, sharedDir: String, at: Long): Int
+
+    /**
+     * One status per content in this shared folder: waiting when any copy of it waits, else that of its latest approval. When
+     * that was for more folders and one copy failed, it is FAILED, so that a retry is offered; else it is the latest result.
+     */
     @Query(
         "SELECT sha256, state, error, time_problem FROM shared_copies AS s WHERE host = :host AND shared_dir = :sharedDir " +
             "AND id = (SELECT id FROM shared_copies AS o WHERE o.sha256 = s.sha256 AND o.host = :host AND o.shared_dir = :sharedDir " +
-            "ORDER BY o.state = 'PENDING' DESC, o.created_at DESC, o.updated_at DESC, o.id DESC LIMIT 1)",
+            "ORDER BY o.state = 'PENDING' DESC, o.created_at DESC, o.state = 'FAILED' DESC, o.updated_at DESC, o.id DESC LIMIT 1)",
     )
     fun observeStatus(host: String, sharedDir: String): Flow<List<SharedCopyStatus>>
+
+    /** The copies that failed for any other NAS account or shared folder than this one. */
+    @Query("SELECT sha256, error FROM shared_copies WHERE state = 'FAILED' AND NOT (host = :host AND shared_dir = :sharedDir)")
+    fun observeFailedElsewhere(host: String, sharedDir: String): Flow<List<FailedCopy>>
+
+    /** The user is done with the copies of [observeFailedElsewhere]: like [retireFailed], they stay as a record only. */
+    @Query("UPDATE shared_copies SET state = 'SOURCE_GONE' WHERE state = 'FAILED' AND NOT (host = :host AND shared_dir = :sharedDir)")
+    suspend fun retireFailedElsewhere(host: String, sharedDir: String): Int
 }

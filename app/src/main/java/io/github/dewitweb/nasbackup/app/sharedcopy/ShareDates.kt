@@ -42,7 +42,7 @@ data class EmbeddedDate(val day: LocalDate, val at: Instant)
 /** The rules for the date of a shared photo; pure. */
 internal object ShareDates {
     /** Before this, a date is taken for a camera or a file without a clock (1904, 1970, 1980). */
-    private val EARLIEST = LocalDate.of(1990, 1, 1)
+    val EARLIEST: LocalDate = LocalDate.of(1990, 1, 1)
 
     /** Room for a clock that is ahead or in another zone. */
     private val AHEAD = Duration.ofDays(1)

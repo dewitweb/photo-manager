@@ -100,12 +100,14 @@ fun NasGalleryScreen(
     onCancelIndex: () -> Unit = {},
     onResumeIndex: () -> Unit = {},
     onDiscardIndex: (String, Long) -> Unit = { _, _ -> },
+    /** False while a screen over this one must get the Back key first. */
+    backEnabled: Boolean = true,
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmIndex by remember { mutableStateOf<String?>(null) }
     var discardIndex by remember { mutableStateOf<NasIndexRun?>(null) }
-    BackHandler(enabled = state.canGoUp, onBack = onUp)
-    BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
+    BackHandler(enabled = backEnabled && state.canGoUp, onBack = onUp)
+    BackHandler(enabled = backEnabled && state.selection.active, onBack = onCancelSelection)
     val tiles = NasTileActions(
         selection = state.selection,
         onOpen = { media -> if (state.selection.active) onToggleSelected(media) else onOpen(media) },

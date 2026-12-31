@@ -51,6 +51,8 @@ sealed interface YearFolders {
         val links: List<String> = emptyList(),
         /** Folders of copies that wait; the NAS may not have them yet. */
         val waiting: List<String> = emptyList(),
+        /** Folders of copies that failed; the NAS may not have them. */
+        val failed: List<String> = emptyList(),
     ) : YearFolders
 
     data class Unknown(val problem: ShareListProblem) : YearFolders

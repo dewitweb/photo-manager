@@ -99,9 +99,13 @@ fun PhoneGalleryScreen(
     showStatus: Boolean = true,
     /** Deletes the selected items as one group; no trash can in the selection bar when null. */
     onDeleteSelected: (() -> Unit)? = null,
+    /** Copies the selected items to the shared folder; not offered when null. */
+    onCopySelectedToShared: (() -> Unit)? = null,
+    /** False while another screen covers this one and handles Back itself. */
+    backEnabled: Boolean = true,
 ) {
-    BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
-    BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
+    BackHandler(enabled = backEnabled && state.openFolder != null, onBack = onCloseFolder)
+    BackHandler(enabled = backEnabled && state.selection.active, onBack = onCancelSelection)
     val tiles = TileActions(
         selection = state.selection,
         onOpen = { item -> if (state.selection.active) onToggleSelected(item) else onOpen(item) },
@@ -128,7 +132,7 @@ fun PhoneGalleryScreen(
     }
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
-            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onDelete = onDeleteSelected)
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onDelete = onDeleteSelected, onCopyToShared = onCopySelectedToShared)
         } else {
             ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort) {
                 if (hasMediaPermission && !state.noPermission) {

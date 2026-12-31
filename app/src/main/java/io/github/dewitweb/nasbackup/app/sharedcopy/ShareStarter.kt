@@ -62,13 +62,16 @@ class ShareStarter(
 
     private suspend fun wifiOnly() = settings.current().wifiOnly
 
-    private suspend fun mayTry(): Boolean {
-        val stoppedAt = settings.shareNeedsUserAt() ?: return true
-        // A clock that was set back does not make the pause longer.
-        return clock() - stoppedAt !in 0 until NEEDS_USER_PAUSE_MS
-    }
+    private suspend fun mayTry(): Boolean = pauseLeft(settings.shareNeedsUserAt(), clock()) == 0L
 
     companion object {
         const val NEEDS_USER_PAUSE_MS = 6 * 60 * 60_000L
+
+        /** How long no run starts by itself after one stopped at [stoppedAt] for a problem of the user; 0 without a pause. */
+        fun pauseLeft(stoppedAt: Long?, now: Long): Long {
+            // A clock that was set back does not make the pause longer.
+            val passed = stoppedAt?.let { now - it }?.takeIf { it in 0 until NEEDS_USER_PAUSE_MS } ?: return 0
+            return NEEDS_USER_PAUSE_MS - passed
+        }
     }
 }
