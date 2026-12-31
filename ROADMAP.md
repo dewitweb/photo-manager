@@ -125,6 +125,10 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
 
+## Later: delen met het gezin (optioneel)
+- [x] Ontwerp vastgelegd en gecontroleerd in [Foto's delen met het gezin](docs/family-share-design.md)
+- [ ] Kopie van gekozen foto's in een gedeelde map op de NAS, per dag (`jaar/jaarmaanddag omschrijving`)
+
 ## Later: koppeling met Noodle Gallery (optioneel)
 - [x] Het ontwerp en de veiligheidsgrenzen vastgelegd in [Koppeling met Noodle Gallery](docs/noodle-gallery-integration.md)
 - [ ] API en authenticatie van [Noodle Gallery](https://github.com/open-noodle/gallery) vastleggen
