@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.NasDeleteIntentEntity
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.mayBeShared
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
@@ -150,6 +151,7 @@ class NasDeleteRunner(
                 current.targetState == BackupTargetState.NONE || !current.canConnect || scope == null ->
                     return release(IntentState.BLOCKED, IntentNote.NOT_CONFIGURED)
                 scope != intent.scope -> return release(IntentState.BLOCKED, IntentNote.SCOPE_CHANGED)
+                current.mayBeShared(intent.nasPath) -> return release(IntentState.BLOCKED, IntentNote.IN_SHARED_FOLDER)
             }
             checkRefs(intent)?.let { (to, note) -> return release(to, note) }
             phoneBack(intent)?.let { (to, note) -> return release(to, note) }
@@ -240,6 +242,8 @@ class NasDeleteRunner(
         if (scope != intent.scope) return release(IntentState.BLOCKED, IntentNote.SCOPE_CHANGED, Step.Ended)
         phoneBack(intent)?.let { (to, note) -> return release(to, note, Step.Ended) }
         val keys = queue.members(id).mapTo(HashSet()) { it.phoneKey }
+        // Read again: the shared folder is no part of the scope and may have changed during the checks.
+        if (settings().mayBeShared(path)) return release(IntentState.BLOCKED, IntentNote.IN_SHARED_FOLDER, Step.Ended)
         currentCoroutineContext().ensureActive()
         // From here on nothing stops it: SENT is durable before the one remove goes out, which ends within [opMs].
         return withContext(NonCancellable + Dispatchers.IO) {

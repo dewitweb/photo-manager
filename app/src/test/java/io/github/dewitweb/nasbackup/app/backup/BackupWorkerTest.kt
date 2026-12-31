@@ -55,6 +55,14 @@ class BackupWorkerTest {
     }
 
     @Test
+    fun `a backup stopped by the shared folder names that folder`() {
+        fun text(vararg problems: NasSettings.Problem) = BackupWorker.attentionText(context, BackupOutcome.NotConfigured(problems.toList()))!!
+        assertTrue(text(NasSettings.Problem.SHARED_DIR_OVERLAP).startsWith("De gedeelde map en een back-upmap"))
+        assertTrue(text(NasSettings.Problem.INVALID_SHARED_DIR).startsWith("De gedeelde map is geen geldige map"))
+        assertTrue(text(NasSettings.Problem.NO_PASSWORD, NasSettings.Problem.SHARED_DIR_OVERLAP).startsWith("De backup is nog niet"))
+    }
+
+    @Test
     fun `the user is notified exactly when action is needed`() {
         needsUser.forEach { assertNotNull(it.toString(), BackupWorker.attentionText(context, it)) }
         assertNull(BackupWorker.attentionText(context, BackupOutcome.Finished(1, 0, 1)))

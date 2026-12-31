@@ -153,6 +153,12 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun a_restored_shared_folder_that_overlaps_is_explained() {
+        show(SettingsUiState(loaded = true, form = complete.copy(sharedDir = "/photo")), page = SettingsPage.BACKUP)
+        compose.onNodeWithText("De gedeelde map en een back-upmap zijn gelijk", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun unknown_host_key_shows_fingerprint_and_can_be_confirmed() {
         val result = ConnectionTestResult.UnknownHostKey(NasAddress("192.168.1.10"), "SHA256:abcdef")
         show(SettingsUiState(loaded = true, form = complete, testResult = result))

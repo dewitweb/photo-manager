@@ -17,12 +17,17 @@ fun NasSettings.nasRootOf(source: String): String? =
 
 /**
  * Whether [remotePath], the recorded NAS copy of a file of [source], is strictly below the NAS folder set up for that
- * source now. A copy outside it is of an earlier NAS folder: it never counts as safe on the NAS.
+ * source now. A copy outside it is of an earlier NAS folder: it never counts as safe on the NAS. Nor does a copy at or
+ * below the shared folder, or any copy while that folder is invalid: others can delete shared files.
  */
 fun NasSettings.isInNasRoot(source: String, remotePath: String?): Boolean {
     val root = nasRootOf(source) ?: return false
-    return remotePath != null && normalized(remotePath)?.startsWith("$root/") == true
+    return remotePath != null && normalized(remotePath)?.startsWith("$root/") == true && !mayBeShared(remotePath)
 }
+
+/** Whether [path] is at or below the shared folder, where the app removes nothing; any path may be while that folder is invalid. */
+fun NasSettings.mayBeShared(path: String): Boolean =
+    sharedDir.isNotBlank() && (!NasSettings.isValidSharedDir(sharedDir) || RemotePaths.isAtOrBelow(path, sharedDir))
 
 fun BackupFileEntity.isInNasRoot(settings: NasSettings): Boolean = settings.isInNasRoot(source, remotePath)
 

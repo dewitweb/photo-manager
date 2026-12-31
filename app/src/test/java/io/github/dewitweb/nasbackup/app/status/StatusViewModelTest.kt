@@ -137,6 +137,18 @@ class StatusViewModelTest {
     }
 
     @Test
+    fun `a backup stopped by the shared folder tells that reason`() = runTest {
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertNull(vm.state.value.sharedDirProblem)
+        settings.value = complete.copy(sharedDir = "/photo/Family")
+        assertFalse(vm.state.value.configured)
+        assertEquals(NasSettings.Problem.SHARED_DIR_OVERLAP, vm.state.value.sharedDirProblem)
+        settings.value = NasSettings()
+        assertNull(vm.state.value.sharedDirProblem)
+    }
+
+    @Test
     fun `retry failed resets them and starts a backup`() = runTest {
         val vm = vm()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }

@@ -61,6 +61,18 @@ data class DiffSnapshot(
 ) {
     fun count(side: DiffSide): Int = entries.count { it.side == side }
 
+    /**
+     * This comparison without what was proven about rows for which [inNasRoot] is false now: their copy no longer counts,
+     * e.g. after a change of the shared folder, which is no part of [scope].
+     */
+    fun withoutOutside(inNasRoot: (BackupFileEntity) -> Boolean): DiffSnapshot = copy(
+        entries = entries.map { entry ->
+            val proven = entry.side in PROVEN || entry.reason == DiffReason.BOTH_MISSING
+            if (!proven || entry.row == null || inNasRoot(entry.row)) entry
+            else entry.copy(side = DiffSide.UNKNOWN, reason = DiffReason.NOT_VERIFIED)
+        },
+    )
+
     val intentionalNasOnly: Int get() = entries.count { it.side == DiffSide.NAS_ONLY && it.deletedInApp }
 }
 
@@ -91,6 +103,9 @@ data class NasEvidence(val scope: String, val at: Long, val facts: Map<String, N
 
 /** One applied phone scan of this process ([generation]) with the rows as they were then. */
 data class PhoneEvidence(val generation: Long, val at: Long, val presence: PhonePresenceIndex, val rows: Map<String, RowFingerprint>)
+
+/** The sides that need a NAS fact. */
+private val PROVEN = setOf(DiffSide.BOTH, DiffSide.PHONE_ONLY, DiffSide.NAS_ONLY)
 
 /** The statuses a NAS check moves between; it never changes whether the phone file is there. */
 private val CHECKED = setOf(BackupStatus.DONE, BackupStatus.NAS_GONE, BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE)

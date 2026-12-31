@@ -16,6 +16,7 @@ import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupResult
 import io.github.dewitweb.nasbackup.app.dbbackup.DbBackupService
 import io.github.dewitweb.nasbackup.app.dbbackup.RestoreGate
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.textRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -171,7 +172,8 @@ class BackupWorker(
             is BackupOutcome.NeedsUser.UnknownHostKey -> context.getString(R.string.attention_unknown_host_key)
             is BackupOutcome.NeedsUser.HostKeyChanged -> context.getString(R.string.attention_host_key_changed)
             BackupOutcome.NoMediaPermission -> context.getString(R.string.attention_no_media_permission)
-            is BackupOutcome.NotConfigured -> context.getString(R.string.attention_not_configured)
+            is BackupOutcome.NotConfigured ->
+                context.getString(NasSettings.onlySharedDirProblem(outcome.problems)?.textRes() ?: R.string.attention_not_configured)
             is BackupOutcome.Finished -> listOfNotNull(
                 context.getString(R.string.attention_media_unreadable).takeIf { outcome.mediaUnreadable },
                 outcome.unreadableFolders.takeIf { it.isNotEmpty() }

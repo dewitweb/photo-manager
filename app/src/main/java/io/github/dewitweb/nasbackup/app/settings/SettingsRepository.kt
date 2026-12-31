@@ -69,6 +69,7 @@ class SettingsRepository(
         p[PHOTO_DIR] = settings.photoBaseDir.trim()
         p[PHOTO_FOLDER_PER_APP] = settings.photoFolderPerApp
         p[FOLDER_DIR] = settings.folderBaseDir.trim()
+        p[SHARED_DIR] = settings.sharedDir.trim()
         p[WIFI_ONLY] = settings.wifiOnly
         p[CHARGING_ONLY] = settings.chargingOnly
         p[INCLUDE_VIDEOS] = settings.includeVideos
@@ -263,6 +264,7 @@ class SettingsRepository(
             photoBaseDir = p[PHOTO_DIR] ?: defaults.photoBaseDir,
             photoFolderPerApp = p[PHOTO_FOLDER_PER_APP] ?: defaults.photoFolderPerApp,
             folderBaseDir = p[FOLDER_DIR] ?: defaults.folderBaseDir,
+            sharedDir = p[SHARED_DIR] ?: defaults.sharedDir,
             wifiOnly = p[WIFI_ONLY] ?: defaults.wifiOnly,
             chargingOnly = p[CHARGING_ONLY] ?: defaults.chargingOnly,
             includeVideos = p[INCLUDE_VIDEOS] ?: defaults.includeVideos,
@@ -288,6 +290,7 @@ class SettingsRepository(
         val PHOTO_DIR = stringPreferencesKey("photo_base_dir")
         val PHOTO_FOLDER_PER_APP = booleanPreferencesKey("photo_folder_per_app")
         val FOLDER_DIR = stringPreferencesKey("folder_base_dir")
+        val SHARED_DIR = stringPreferencesKey("shared_dir")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only")
         val INCLUDE_VIDEOS = booleanPreferencesKey("include_videos")

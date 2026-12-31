@@ -333,6 +333,20 @@ class DifferencesIndexTest {
     }
 
     @Test
+    fun `a copy that no longer counts loses its proof, fresh and saved, the rest keeps it`() {
+        val inRoot = { row: BackupFileEntity -> row.key !in setOf("a", "e") }
+        val fresh = build()
+        val saved = DifferencesIndex.saved(rows, emptyList(), SCOPE, emptyList(), SavedComparison.of(fresh))
+        listOf(fresh, saved).forEach { snapshot ->
+            assertEquals(DiffSide.BOTH, snapshot.of("a").side)
+            assertEquals(snapshot, snapshot.withoutOutside { true })
+            val now = snapshot.withoutOutside(inRoot)
+            listOf("a", "e").forEach { assertEquals(DiffSide.UNKNOWN to DiffReason.NOT_VERIFIED, now.of(it).let { e -> e.side to e.reason }) }
+            listOf("b", "c", "d").forEach { assertEquals(snapshot.of(it), now.of(it)) }
+        }
+    }
+
+    @Test
     fun `a changed file from a chosen folder does not hide a photo of its size that is not backed up`() {
         val pending = fresh("n")
         val doc = fresh("d").copy(source = "folder", sha256 = "old", remotePath = "/f/a.pdf")

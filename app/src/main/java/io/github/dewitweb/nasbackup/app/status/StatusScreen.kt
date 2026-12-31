@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.textRes
 
 @Composable
 fun StatusScreen(
@@ -72,7 +73,7 @@ fun StatusScreen(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.status_not_configured))
+                        Text(stringResource(state.sharedDirProblem?.textRes() ?: R.string.status_not_configured))
                         Button(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
                     }
                 }

@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.settings.mayBeShared
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
@@ -331,6 +332,7 @@ class DeleteExecutor(
         fun refused(phoneCopyGone: Boolean) = DeleteOutcome.Failed(phoneTrashed = false, cause = NasDeleteRefused(phoneCopyGone))
         if (!claim.path(path)) return refused(phoneCopyGone = false)
         if (locks.isLocked(LockScope.NAS, path)) return DeleteOutcome.Locked
+        if (settings().mayBeShared(path)) return DeleteOutcome.Failed(phoneTrashed = false, cause = InSharedFolder())
         if (queue?.openOn(path) == true) return DeleteOutcome.Failed(phoneTrashed = false, cause = NasDeleteOpen())
         val keys = files.byRemotePath(path).map { it.key } + plan.keptOnPhone
         if (!keys.all(claim::key)) return refused(phoneCopyGone = false)
@@ -430,6 +432,7 @@ class DeleteExecutor(
         return when {
             current.targetState == BackupTargetState.NONE -> IllegalStateException("No NAS is set up")
             locks.isLocked(LockScope.NAS, path) -> SoleCopyKept(SoleCopyKeep.LOCKED)
+            current.mayBeShared(path) -> InSharedFolder()
             queue?.openOn(path) == true -> NasDeleteOpen()
             row == null || row.key != ref || row.status != BackupStatus.PHONE_GONE || row.sha256 == null ->
                 SoleCopyKept(SoleCopyKeep.CHANGED)
@@ -1158,6 +1161,9 @@ class TrashUnknown(cause: Throwable?) : IllegalStateException("It is not known w
  * copy is under way.
  */
 class NasDeleteRefused(val phoneCopyGone: Boolean) : IllegalStateException("The NAS file is kept (kept phone copy gone: $phoneCopyGone)")
+
+/** The NAS file stays: the app removes nothing in the shared folder. Nothing was sent. */
+class InSharedFolder : IllegalStateException("The NAS file is in the shared folder")
 
 /** Why the last NAS copy of a missing file stays; CHANGED: it changed since it was shown, or something else uses it now. */
 enum class SoleCopyKeep { LOCKED, CHANGED, RESTORING, ORIGINAL }

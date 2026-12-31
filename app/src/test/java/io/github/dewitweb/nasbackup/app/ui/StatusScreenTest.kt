@@ -25,6 +25,7 @@ import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
@@ -65,6 +66,13 @@ class StatusScreenTest {
         compose.onNodeWithTag("countMissing").assertDoesNotExist()
         compose.onNodeWithTag("showDifferences").performClick()
         assertEquals(listOf("differences"), clicks)
+    }
+
+    @Test
+    fun a_shared_folder_that_stops_the_backup_is_named() {
+        show(StatusUiState(sharedDirProblem = NasSettings.Problem.SHARED_DIR_OVERLAP))
+        compose.onNodeWithText("De gedeelde map en een back-upmap zijn gelijk", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Stel eerst de verbinding met je NAS in.").assertDoesNotExist()
     }
 
     @Test

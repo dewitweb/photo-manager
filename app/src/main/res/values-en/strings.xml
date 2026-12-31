@@ -64,6 +64,7 @@
     <string name="delete_nas_still_there">The NAS did not confirm the delete. The photo is still on the NAS now. The NAS may still finish the delete later. Close the request after one hour under Status, Differences between phone and NAS. Then tap Verify NAS under Status.</string>
     <string name="delete_nas_changed">Not deleted from the NAS. The file on the NAS changed or is gone, or something else uses it now. View the file again.</string>
     <string name="delete_nas_restoring">Not deleted from the NAS. This file is in the queue to be restored.</string>
+    <string name="delete_in_shared_folder">Not deleted from the NAS. This file is in the shared folder, or that folder is not set up correctly. The app deletes nothing there.</string>
     <string name="delete_nas_unknown">It is not known whether the photo was deleted from the NAS. Close the request after one hour under Status, Differences between phone and NAS. Then tap Verify NAS under Status.</string>
     <string name="delete_nas_refused">The NAS refused the delete. The file on the NAS is kept. Check whether your NAS account may delete files here.</string>
     <string name="delete_nas_still_open">Not deleted from the NAS. An earlier request to delete this NAS file is still open. Close or cancel it first under Status, Differences between phone and NAS.</string>
@@ -477,6 +478,7 @@
     <string name="settings_photo_dir_help">For example /photo/Phone. Files go into subfolders year/month.</string>
     <string name="settings_photo_folder_per_app">Folder per app (Camera, WhatsApp, etc.) before year/month; already uploaded files will be moved</string>
     <string name="settings_folder_dir">Folder for selected folders</string>
+    <string name="settings_shared_dir">Shared folder</string>
     <string name="settings_folder_dir_help">For example /homes/yourname/Phone. Each selected folder gets its own subfolder here.</string>
     <string name="settings_folders">Extra folders</string>
     <string name="settings_add_folder">Add folder</string>
@@ -507,6 +509,8 @@
     <string name="problem_invalid_photo_dir">Enter a folder on the NAS for \"Folder for photos and videos\" (starts with /). Your photos and videos go there.</string>
     <string name="problem_invalid_folder_dir">Enter a folder on the NAS for \"Folder for selected folders\" (starts with /). Your extra folders go there.</string>
     <string name="problem_duplicate_folder_name">Two extra folders have the same name.</string>
+    <string name="problem_invalid_shared_dir">The shared folder is not a valid folder on the NAS (starts with /). The backup is paused until this is changed.</string>
+    <string name="problem_shared_dir_overlap">The shared folder and a backup folder are the same, or one is inside the other. The backup is paused until they are separate folders.</string>
 
     <string name="test_ok">Connected via %1$s.</string>
     <string name="test_unwritable">Cannot write to: %1$s. Check permissions in DSM.</string>

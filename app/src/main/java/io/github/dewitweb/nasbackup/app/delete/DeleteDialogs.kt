@@ -86,6 +86,7 @@ fun finishedMessage(result: DeleteResult): Int = when (val outcome = result.outc
             SoleCopyKeep.RESTORING -> R.string.delete_nas_restoring
             SoleCopyKeep.ORIGINAL -> R.string.nas_original_changed
         }
+        outcome.cause is InSharedFolder -> R.string.delete_in_shared_folder
         outcome.cause is NasDeleteBusy -> R.string.delete_nas_busy
         outcome.cause is NasDeleteOpen -> R.string.delete_nas_still_open
         outcome.cause is RemoveRefusedException -> R.string.delete_nas_refused

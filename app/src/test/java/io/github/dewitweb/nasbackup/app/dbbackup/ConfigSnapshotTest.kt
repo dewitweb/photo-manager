@@ -200,4 +200,37 @@ class ConfigSnapshotTest {
         assertEquals(snapshot, parsed.snapshot)
         assertEquals(setOf("extra", "backup.newOption", "folders[1].note"), parsed.ignoredFields.toSet())
     }
+
+    @Test
+    fun `the shared folder goes along and a snapshot without it keeps this phone's`() {
+        val shared = ConfigSnapshot.from(settings.copy(sharedDir = " /photos "), AppLanguage.EN, dailyUpdateCheck = false)
+        assertEquals("/photos", parse(shared.toJson()).snapshot.sharedDir)
+        val phone = NasSettings(sharedDir = "/family")
+        assertEquals("/photos", ConfigRestore.apply(phone, shared, setOf(ConfigGroup.TARGETS)).sharedDir)
+        assertEquals("/family", ConfigRestore.apply(phone, shared, setOf(ConfigGroup.BACKUP)).sharedDir)
+        assertEquals("", ConfigRestore.apply(phone, snapshot, setOf(ConfigGroup.TARGETS)).sharedDir)
+        assertEquals(
+            listOf(ConfigChange(ConfigField.SHARED_DIR, "/family", "/photos")),
+            ConfigRestore.changes(phone, AppLanguage.EN, false, shared).filter { it.field == ConfigField.SHARED_DIR },
+        )
+
+        val json = snapshot.toJson()
+        val without = json.replace(Regex(""",\s*"sharedDir": """""), "")
+        assertTrue(json != without)
+        val old = parse(without)
+        assertEquals(snapshot.copy(sharedDir = null), old.snapshot)
+        assertEquals(emptyList<String>(), old.ignoredFields)
+        assertEquals("/family", ConfigRestore.apply(phone, old.snapshot, setOf(ConfigGroup.TARGETS)).sharedDir)
+        assertTrue(ConfigRestore.changes(phone, AppLanguage.EN, false, old.snapshot).none { it.field == ConfigField.SHARED_DIR })
+    }
+
+    @Test
+    fun `an overlapping shared folder is restored and reported, an invalid one is rejected`() {
+        val overlap = parse(replace("\"sharedDir\": \"\"", "\"sharedDir\": \"/photo\"")).snapshot
+        val restored = ConfigRestore.apply(NasSettings(), overlap, setOf(ConfigGroup.TARGETS))
+        assertTrue(NasSettings.Problem.SHARED_DIR_OVERLAP in restored.problems())
+        listOf("\"/\"", "\"photos\"", "\"/photos/../x\"", "\"/a\\\\b\"", "\" /photos\"", "null", "5").forEach {
+            assertInvalid(replace("\"sharedDir\": \"\"", "\"sharedDir\": $it"))
+        }
+    }
 }

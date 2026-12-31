@@ -29,7 +29,7 @@ private fun NasSettings.scopeOrNull(): String? = try {
 
 /**
  * Runs [run] with the current settings while holding [lock]. When the user changes the NAS, account or a NAS folder
- * meanwhile, the run is stopped, [lock] is released (so who waits for it goes first) and [run] starts again with the
+ * (also the shared one) meanwhile, the run is stopped, [lock] is released (so who waits for it goes first) and [run] starts again with the
  * new settings. [onRestart] is called before each new start, without [lock].
  */
 suspend fun <T : Any> runForCurrentTarget(
@@ -59,7 +59,8 @@ private suspend fun <T : Any> whileTargetStays(settings: Flow<NasSettings>, used
         val changed = AtomicBoolean()
         val run = async { block() }
         val watcher = launch {
-            settings.firstOrNull { !it.hasScope(scope) } ?: return@launch
+            // The shared folder is no part of the scope, but this run must not write into a new one.
+            settings.firstOrNull { !it.hasScope(scope) || it.sharedDir != used.sharedDir } ?: return@launch
             changed.set(true)
             run.cancel()
         }

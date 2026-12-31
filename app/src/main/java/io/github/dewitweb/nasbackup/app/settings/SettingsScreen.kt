@@ -516,16 +516,19 @@ private fun Toggle(label: String, checked: Boolean, modifier: Modifier = Modifie
 }
 
 @Composable
-private fun problemText(problem: NasSettings.Problem): String = stringResource(
-    when (problem) {
+private fun problemText(problem: NasSettings.Problem): String = stringResource(problem.textRes())
+
+internal fun NasSettings.Problem.textRes(): Int =
+    when (this) {
         NasSettings.Problem.NO_ADDRESS -> R.string.problem_no_address
         NasSettings.Problem.NO_USERNAME -> R.string.problem_no_username
         NasSettings.Problem.NO_PASSWORD -> R.string.problem_no_password
         NasSettings.Problem.INVALID_PHOTO_DIR -> R.string.problem_invalid_photo_dir
         NasSettings.Problem.INVALID_FOLDER_DIR -> R.string.problem_invalid_folder_dir
         NasSettings.Problem.DUPLICATE_FOLDER_NAME -> R.string.problem_duplicate_folder_name
-    },
-)
+        NasSettings.Problem.INVALID_SHARED_DIR -> R.string.problem_invalid_shared_dir
+        NasSettings.Problem.SHARED_DIR_OVERLAP -> R.string.problem_shared_dir_overlap
+    }
 
 @Composable
 private fun TestResultView(result: ConnectionTestResult?, onConfirmHostKey: (String) -> Unit, onDismiss: () -> Unit) {

@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
 
 data class StatusUiState(
     val configured: Boolean = false,
+    /** Set when only the shared folder keeps the backup from being [configured]. */
+    val sharedDirProblem: NasSettings.Problem? = null,
     val done: Int = 0,
     /** Backed-up files whose NAS copy is not in the NAS folder set up now: neither safe nor waiting. */
     val inOtherFolder: Int = 0,
@@ -99,6 +101,7 @@ class StatusViewModel(
         val running = works.firstOrNull { it.state == WorkInfo.State.RUNNING }
         StatusUiState(
             configured = s?.problems()?.isEmpty() == true,
+            sharedDirProblem = s?.let { NasSettings.onlySharedDirProblem(it.problems()) },
             done = doneInRoot[true] ?: 0,
             inOtherFolder = doneInRoot[false] ?: 0,
             onNasAtVerification = if (snapshot?.scope != null && snapshot.generation == v.generation) v.onNasAtVerification else null,

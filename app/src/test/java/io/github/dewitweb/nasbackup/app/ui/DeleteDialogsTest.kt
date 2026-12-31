@@ -59,6 +59,7 @@ import io.github.dewitweb.nasbackup.app.delete.SoleCopyKept
 import io.github.dewitweb.nasbackup.app.delete.TrashUnknown
 import io.github.dewitweb.nasbackup.app.delete.TrashedWithoutBackup
 import io.github.dewitweb.nasbackup.app.delete.batchFinishedText
+import io.github.dewitweb.nasbackup.app.delete.InSharedFolder
 import io.github.dewitweb.nasbackup.app.delete.finishedMessage
 import io.github.dewitweb.nasbackup.app.delete.showBatchNotices
 import io.github.dewitweb.nasbackup.app.delete.showDeletionNotices
@@ -357,6 +358,7 @@ class DeleteDialogsTest {
         assertTrue(stillThere, "De NAS kan het verwijderen later nog afmaken." in stillThere)
         assertEquals(R.string.delete_nas_refused, message(RemoveRefusedException("permission denied")))
         assertEquals(R.string.delete_nas_still_open, message(NasDeleteOpen()))
+        assertEquals(R.string.delete_in_shared_folder, message(InSharedFolder()))
         assertEquals(R.string.delete_nas_busy, message(NasDeleteBusy("A backup runs")))
         assertEquals(R.string.delete_failed_nas, message(IllegalStateException("offline")))
     }

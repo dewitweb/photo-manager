@@ -455,6 +455,7 @@ private val IntentNote.text: Int
         IntentNote.ACK_UNRECORDED -> R.string.diff_note_ack_unrecorded
         IntentNote.USER_CANCELLED -> R.string.diff_note_user_cancelled
         IntentNote.NOT_DURABLE -> R.string.diff_note_not_durable
+        IntentNote.IN_SHARED_FOLDER -> R.string.delete_in_shared_folder
     }
 
 private val WaitReason.text: Int

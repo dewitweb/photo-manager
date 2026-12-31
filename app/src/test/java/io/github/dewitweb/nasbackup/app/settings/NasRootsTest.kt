@@ -42,4 +42,31 @@ class NasRootsTest {
         }
         assertEquals("/home/F", settings.copy(photoBaseDir = "").nasRootOf("folder:x"))
     }
+
+    @Test
+    fun `a copy at or below a shared folder inside a backup folder never counts, the rest does`() {
+        val inside = settings.copy(sharedDir = "/home/A/Family")
+        listOf("/home/A/Family", "/home/A/Family/2026/a.jpg", "/home/A//family/a.jpg").forEach { assertFalse(it, inside.isInNasRoot("media", it)) }
+        assertTrue(inside.isInNasRoot("media", "/home/A/2026/12/a.jpg"))
+        assertTrue(inside.isInNasRoot("media", "/home/A/Family2/a.jpg"))
+        assertTrue(inside.isInNasRoot("folder:x", "/home/F/Docs/a.pdf"))
+        val accented = settings.copy(sharedDir = "/home/A/caf\u00e9")
+        assertFalse(accented.isInNasRoot("media", "/home/A/cafe\u0301/a.jpg"))
+    }
+
+    @Test
+    fun `no copy counts when the shared folder equals or contains the backup folder`() {
+        listOf("/home/A", "/home/a/", "/home").forEach {
+            assertFalse(it, settings.copy(sharedDir = it).isInNasRoot("media", "/home/A/2026/12/a.jpg"))
+        }
+        assertTrue(settings.copy(sharedDir = "/home/A").isInNasRoot("folder:x", "/home/F/Docs/a.pdf"))
+    }
+
+    @Test
+    fun `a separate shared folder changes nothing and an invalid one makes no copy count`() {
+        assertTrue(settings.copy(sharedDir = "/photos").isInNasRoot("media", "/home/A/a.jpg"))
+        listOf("/", "photos", "/photos/../home", "/a\\b").forEach {
+            assertFalse(it, settings.copy(sharedDir = it).isInNasRoot("media", "/home/A/a.jpg"))
+        }
+    }
 }

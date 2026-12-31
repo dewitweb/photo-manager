@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -256,6 +257,43 @@ class NasDeleteRunnerTest {
         runner().run()
         assertEquals(IntentState.NEEDS_REVIEW to IntentNote.PHONE_NOT_TRASHED, queue.intents.first().single { it.id == fourth }.let { it.state to it.note })
 
+        assertEquals(0, removes)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a queued delete at or below the shared folder sends nothing until that folder is elsewhere`() = runBlocking<Unit> {
+        queued()
+        var connects = 0
+        connect = { connects++; nas.connect() }
+        // The last one is invalid: any file may be in it.
+        listOf("/photo/camera", "/photo", path, "/photo/../x").forEach {
+            settings = settings.copy(sharedDir = it)
+            assertEquals(it, NasDeleteRun(ended = 1, wait = null), runner().run())
+            assertEquals(it, IntentState.BLOCKED to IntentNote.IN_SHARED_FOLDER, intent().let { i -> i.state to i.note })
+        }
+        assertEquals(0, connects)
+        assertEquals(0, removes)
+        assertTrue(path in nas.files)
+
+        settings = settings.copy(sharedDir = "/photos")
+        runner().run()
+        assertEquals(IntentState.DONE, intent().state)
+    }
+
+    @Test
+    fun `a shared folder set while a queued delete is checked still stops its remove`() = runBlocking<Unit> {
+        queued()
+        connect = {
+            // After the claim, before the remove is recorded as sent.
+            settings = settings.copy(sharedDir = "/photo/Camera")
+            nas.connect()
+        }
+
+        assertEquals(NasDeleteRun(ended = 1, wait = null), runner().run())
+
+        assertEquals(IntentState.BLOCKED to IntentNote.IN_SHARED_FOLDER, intent().let { it.state to it.note })
+        assertFalse(intent().sent)
         assertEquals(0, removes)
         assertTrue(path in nas.files)
     }

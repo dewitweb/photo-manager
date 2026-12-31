@@ -27,6 +27,7 @@ enum class ConfigField(val group: ConfigGroup) {
     PHOTO_BASE_DIR(ConfigGroup.TARGETS),
     PHOTO_FOLDER_PER_APP(ConfigGroup.TARGETS),
     FOLDER_BASE_DIR(ConfigGroup.TARGETS),
+    SHARED_DIR(ConfigGroup.TARGETS),
     FOLDERS(ConfigGroup.FOLDERS),
     WIFI_ONLY(ConfigGroup.BACKUP),
     CHARGING_ONLY(ConfigGroup.BACKUP),
@@ -64,6 +65,8 @@ object ConfigRestore {
         ConfigChange(ConfigField.PHOTO_BASE_DIR, settings.photoBaseDir.trim(), saved.photoBaseDir),
         ConfigChange(ConfigField.PHOTO_FOLDER_PER_APP, settings.photoFolderPerApp, saved.photoFolderPerApp),
         ConfigChange(ConfigField.FOLDER_BASE_DIR, settings.folderBaseDir.trim(), saved.folderBaseDir),
+        // Not saved in older snapshots: then no change.
+        ConfigChange(ConfigField.SHARED_DIR, settings.sharedDir.trim(), saved.sharedDir ?: settings.sharedDir.trim()),
         ConfigChange(ConfigField.FOLDERS, folderNames(settings), saved.folderNames),
         ConfigChange(ConfigField.WIFI_ONLY, settings.wifiOnly, saved.wifiOnly),
         ConfigChange(ConfigField.CHARGING_ONLY, settings.chargingOnly, saved.chargingOnly),
@@ -93,7 +96,12 @@ object ConfigRestore {
             if (!sameAccount) s = s.copy(password = "", passwordUnreadable = false, hostKeyFingerprint = null)
         }
         if (ConfigGroup.TARGETS in groups) {
-            s = s.copy(photoBaseDir = saved.photoBaseDir, photoFolderPerApp = saved.photoFolderPerApp, folderBaseDir = saved.folderBaseDir)
+            s = s.copy(
+                photoBaseDir = saved.photoBaseDir,
+                photoFolderPerApp = saved.photoFolderPerApp,
+                folderBaseDir = saved.folderBaseDir,
+                sharedDir = saved.sharedDir ?: s.sharedDir,
+            )
         }
         if (ConfigGroup.FOLDERS in groups && folderNames(s) != saved.folderNames) {
             s = s.copy(folders = emptyList(), pendingFolders = saved.folderNames)

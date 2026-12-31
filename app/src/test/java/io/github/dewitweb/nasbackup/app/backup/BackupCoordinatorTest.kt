@@ -120,6 +120,19 @@ class BackupCoordinatorTest {
     }
 
     @Test
+    fun `a shared folder that overlaps a backup folder stops the backup with that problem and writes nothing`() = runTest {
+        photo(1)
+        listOf("/photo", "/photo/Phone/Camera", "/BACKUP/phone").forEach {
+            assertEquals(
+                it, BackupOutcome.NotConfigured(listOf(NasSettings.Problem.SHARED_DIR_OVERLAP)), coordinator().run(settings.copy(sharedDir = it)),
+            )
+        }
+        assertTrue(nas.files.isEmpty())
+        assertTrue(coordinator().run(settings.copy(sharedDir = "/photos")) is BackupOutcome.Finished)
+        assertEquals(1, nas.files.size)
+    }
+
+    @Test
     fun `backs up photos by date and folders mirrored, then records them as done`() = runTest {
         photo(1)
         doc(1, "Work/report.pdf")

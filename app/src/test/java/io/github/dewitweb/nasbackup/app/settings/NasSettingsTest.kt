@@ -97,4 +97,33 @@ class NasSettingsTest {
     fun `toString never reveals the password`() {
         assertFalse(complete.toString().contains("hunter2"))
     }
+
+    @Test
+    fun `a shared folder that overlaps a backup folder is a problem and is never shared to`() {
+        val s = complete.copy(folderBaseDir = "/homes/user/Docs")
+        assertFalse(s.canShare())
+        listOf("/photos", "/photo/Telefoon2", "/homes/user/Docs2/").forEach {
+            assertEquals(it, emptyList<Problem>(), s.copy(sharedDir = it).problems())
+            assertTrue(it, s.copy(sharedDir = it).canShare())
+        }
+        listOf("/photo/Telefoon", "/photo", "/photo/telefoon/Family", "//photo//Telefoon//", "/homes/user/docs", "/homes", "/homes/user/Docs/x").forEach {
+            assertEquals(it, listOf(Problem.SHARED_DIR_OVERLAP), s.copy(sharedDir = it).problems())
+            assertFalse(it, s.copy(sharedDir = it).canShare())
+        }
+    }
+
+    @Test
+    fun `an invalid shared folder is a problem and is never shared to`() {
+        listOf("/", "photos", "/photos/../family", "/a\\b").forEach {
+            assertEquals(it, listOf(Problem.INVALID_SHARED_DIR), complete.copy(sharedDir = it).problems())
+            assertFalse(it, complete.copy(sharedDir = it).canShare())
+        }
+    }
+
+    @Test
+    fun `nothing is shared while a backup folder is invalid`() {
+        val s = complete.copy(sharedDir = "/photos")
+        assertFalse(s.copy(photoBaseDir = "/photo/../photos").canShare())
+        assertFalse(s.copy(folderBaseDir = "docs").canShare())
+    }
 }

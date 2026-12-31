@@ -803,6 +803,7 @@ private fun ConfigField.label() = when (this) {
     ConfigField.PHOTO_BASE_DIR -> R.string.settings_photo_dir
     ConfigField.PHOTO_FOLDER_PER_APP -> R.string.config_field_folder_per_app
     ConfigField.FOLDER_BASE_DIR -> R.string.settings_folder_dir
+    ConfigField.SHARED_DIR -> R.string.settings_shared_dir
     ConfigField.FOLDERS -> R.string.settings_folders
     ConfigField.WIFI_ONLY -> R.string.settings_wifi_only
     ConfigField.CHARGING_ONLY -> R.string.settings_charging_only

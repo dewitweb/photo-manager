@@ -64,6 +64,7 @@
     <string name="delete_nas_still_there">De NAS heeft het verwijderen niet bevestigd. De foto staat nu nog op de NAS. De NAS kan het verwijderen later nog afmaken. Sluit de opdracht na een uur bij Status, Verschillen telefoon en NAS. Tik daarna bij Status op NAS controleren.</string>
     <string name="delete_nas_changed">Niet van de NAS verwijderd. Het bestand op de NAS is veranderd of weg, of iets anders gebruikt het nu. Bekijk het bestand opnieuw.</string>
     <string name="delete_nas_restoring">Niet van de NAS verwijderd. Dit bestand staat in de wachtrij om te worden teruggezet.</string>
+    <string name="delete_in_shared_folder">Niet van de NAS verwijderd. Dit bestand staat in de gedeelde map, of die map is niet goed ingesteld. De app verwijdert daar niets.</string>
     <string name="delete_nas_unknown">Het is niet bekend of de foto van de NAS is verwijderd. Sluit de opdracht na een uur bij Status, Verschillen telefoon en NAS. Tik daarna bij Status op NAS controleren.</string>
     <string name="delete_nas_refused">De NAS heeft het verwijderen geweigerd. Het bestand op de NAS is bewaard. Controleer of je NAS-account hier bestanden mag verwijderen.</string>
     <string name="delete_nas_still_open">Niet van de NAS verwijderd. Een eerdere opdracht om dit NAS-bestand te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
@@ -479,6 +480,7 @@
     <string name="settings_photo_dir_help">Bijv. /photo/Telefoon. Bestanden komen in submappen jaar/maand.</string>
     <string name="settings_photo_folder_per_app">Map per app (Camera, WhatsApp, …) vóór jaar/maand; al geüploade bestanden worden verplaatst</string>
     <string name="settings_folder_dir">Map voor gekozen mappen</string>
+    <string name="settings_shared_dir">Gedeelde map</string>
     <string name="settings_folder_dir_help">Bijv. /homes/jouwnaam/Telefoon. Elke gekozen map krijgt hier een eigen submap.</string>
     <string name="settings_folders">Extra mappen</string>
     <string name="settings_add_folder">Map toevoegen</string>
@@ -509,6 +511,8 @@
     <string name="problem_invalid_photo_dir">Vul bij \"Map voor foto\'s en video\'s\" een map op de NAS in (begint met /). Daar komen je foto\'s en video\'s.</string>
     <string name="problem_invalid_folder_dir">Vul bij \"Map voor gekozen mappen\" een map op de NAS in (begint met /). Daar komen je extra mappen.</string>
     <string name="problem_duplicate_folder_name">Twee extra mappen hebben dezelfde naam.</string>
+    <string name="problem_invalid_shared_dir">De gedeelde map is geen geldige map op de NAS (begint met /). De back-up staat stil tot dit is aangepast.</string>
+    <string name="problem_shared_dir_overlap">De gedeelde map en een back-upmap zijn gelijk of liggen in elkaar. De back-up staat stil tot het aparte mappen zijn.</string>
 
     <string name="test_ok">Verbonden via %1$s.</string>
     <string name="test_unwritable">Kan niet schrijven in: %1$s. Controleer de rechten in DSM.</string>

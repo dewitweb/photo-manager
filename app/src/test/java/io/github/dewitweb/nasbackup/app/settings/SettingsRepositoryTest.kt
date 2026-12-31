@@ -102,6 +102,28 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `the shared folder is empty for an existing installation and is stored trimmed`() = scope.runTest {
+        store.edit { it[stringPreferencesKey("photo_base_dir")] = "/photo/Telefoon" }
+        assertEquals("", repo().current().sharedDir)
+        repo().save(settings.copy(sharedDir = " /photos "))
+        assertEquals("/photos", repo().current().sharedDir)
+        repo().update { it.copy(nasContinuous = false) }
+        assertEquals("/photos", repo().current().sharedDir)
+    }
+
+    @Test
+    fun `restored settings with overlapping folders are reported as a problem`() = scope.runTest {
+        val repo = repo()
+        repo.save(settings.copy(sharedDir = "/photos"))
+        assertEquals(emptyList<NasSettings.Problem>(), repo.current().problems())
+        val saved = ConfigRestore.snapshotOf(settings.copy(sharedDir = "/photo"), AppLanguage.EN, false)
+        repo.applyConfig(saved, setOf(ConfigGroup.TARGETS), repo.versioned.first().generation)
+        assertEquals("/photo", repo.current().sharedDir)
+        assertEquals(listOf(NasSettings.Problem.SHARED_DIR_OVERLAP), repo.current().problems())
+        assertFalse(repo.current().canShare())
+    }
+
+    @Test
     fun `the ask swipe delete mode survives a restart`() = scope.runTest {
         repo().save(settings.copy(phoneSwipeDelete = PhoneDeleteMode.ASK))
         assertEquals(PhoneDeleteMode.ASK, repo().current().phoneSwipeDelete)

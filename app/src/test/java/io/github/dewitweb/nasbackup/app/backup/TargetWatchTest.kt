@@ -73,6 +73,18 @@ class TargetWatchTest {
     }
 
     @Test
+    fun `a changed shared folder stops the run and starts it again with the new settings`() = runTest(UnconfinedTestDispatcher()) {
+        val shared = old.copy(sharedDir = "/old/Shared")
+        val result = async { runForCurrentTarget(lock, settings) { runs += it; if (it == old) awaitCancellation() else "done" } }
+
+        settings.value = shared
+
+        assertEquals("done", result.await())
+        assertEquals(listOf(old, shared), runs)
+        assertFalse(lock.isLocked)
+    }
+
+    @Test
     fun `a new target that is not valid also stops the run and does not loop`() = runTest(UnconfinedTestDispatcher()) {
         val result = async { runForCurrentTarget(lock, settings) { runs += it; if (it == old) awaitCancellation() else "not configured" } }
 

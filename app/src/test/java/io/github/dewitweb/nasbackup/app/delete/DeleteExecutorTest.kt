@@ -1029,6 +1029,28 @@ class DeleteExecutorTest {
     }
 
     @Test
+    fun `a photo whose only backup lies below the shared folder is not deleted in phone-if-on-NAS mode`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1, "/photo/Family/a.jpg"), row(2, "/photo/b.jpg").copy(sha256 = "sha2"))
+        settings = settings.copy(sharedDir = "/photo/family")
+
+        assertEquals(DeleteDecision.NotOnNas, batchExecutor(single = true).decide(DeleteTarget.Phone(target(1))))
+        val report = runBatch(1, 2)
+
+        assertEquals(mapOf("media:1" to (PhoneFate.SKIPPED to BatchNote.NOT_ON_NAS), "media:2" to (PhoneFate.TRASHED to null)), report.fates())
+        assertEquals(listOf(listOf("content://media/2")), built)
+        assertTrue("/photo/Family/a.jpg" in nas.files)
+    }
+
+    @Test
+    fun `a shared folder set during the undo time keeps the photo and its NAS copy`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        onPhone(row(1))
+        assertKeptUnproven(swipe(1) { settings = settings.copy(sharedDir = "/photo/Camera") }, BatchNote.NOT_BACKED_UP)
+        assertTrue(path in nas.files)
+    }
+
+    @Test
     fun `regression - a question shows a photo in an earlier NAS folder as not on the NAS and never offers its NAS copy`() = runTest {
         mode = PhoneDeleteMode.ASK
         onPhone(row(1))
@@ -1882,6 +1904,26 @@ class DeleteExecutorTest {
 
         assertTrue(path in nas.files)
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a NAS file at or below the shared folder is never deleted, not from the NAS tab and not as last copy`() = runTest {
+        val direct = planFor(DeleteTarget.Nas(path, confirmed = true))
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        val sole = DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))
+        listOf("/photo/camera", "/photo", "/photo/../x").forEach { dir ->
+            settings = settings.copy(sharedDir = dir)
+            listOf(direct, sole).forEach { plan ->
+                val outcome = executor().execute(plan) as DeleteOutcome.Failed
+                assertTrue("$dir ${outcome.cause}", outcome.cause is InSharedFolder)
+            }
+        }
+        assertEquals(0, removes)
+        assertTrue(path in nas.files && intents().isEmpty())
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+
+        settings = settings.copy(sharedDir = "/photos")
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor().execute(sole))
     }
 
     @Test

@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.settings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
+import io.github.dewitweb.nasbackup.core.share.ShareTargetStrategy
 
 /** A NAS address as entered by the user: `host`, `host:port`, `[ipv6]` or `[ipv6]:port`. */
 data class NasAddress(val host: String, val port: Int = DEFAULT_PORT) {
@@ -60,6 +61,8 @@ data class NasSettings(
     /** Group photos/videos as `<photoBaseDir>/<app folder>/yyyy/MM` instead of `<photoBaseDir>/yyyy/MM`. */
     val photoFolderPerApp: Boolean = true,
     val folderBaseDir: String = "",
+    /** NAS folder for shared copies; empty = sharing is off. Never a backup, see [isInNasRoot]. */
+    val sharedDir: String = "",
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeVideos: Boolean = true,
@@ -91,7 +94,7 @@ data class NasSettings(
      */
     val passwordUnreadable: Boolean = false,
 ) {
-    enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME }
+    enum class Problem { NO_ADDRESS, NO_USERNAME, NO_PASSWORD, INVALID_PHOTO_DIR, INVALID_FOLDER_DIR, DUPLICATE_FOLDER_NAME, INVALID_SHARED_DIR, SHARED_DIR_OVERLAP }
 
     /** Problems preventing a connection or backup; empty when the settings are usable. */
     fun problems(): List<Problem> = buildList {
@@ -104,7 +107,18 @@ data class NasSettings(
         if ((folders.map { it.name } + pendingFolders).map { RemotePaths.sanitizeSegmentUnique(it).lowercase() }.let { it.size != it.toSet().size }) {
             add(Problem.DUPLICATE_FOLDER_NAME)
         }
+        // Also blocks backups: they could write into the shared folder, and copies there do not count as a backup.
+        if (sharedDir.isNotBlank()) {
+            if (!isValidSharedDir(sharedDir)) {
+                add(Problem.INVALID_SHARED_DIR)
+            } else if (listOf(photoBaseDir, folderBaseDir).any { isValidDir(it) && RemotePaths.overlap(it, sharedDir) }) {
+                add(Problem.SHARED_DIR_OVERLAP)
+            }
+        }
     }
+
+    /** Whether copies may be shared: the shared folder is set, valid and apart from valid backup folders. */
+    fun canShare(): Boolean = sharedDir.isNotBlank() && problems().none { it in SHARE_BLOCKERS }
 
     val canConnect: Boolean
         get() = addresses.isNotEmpty() && username.isNotBlank() && password.isNotEmpty()
@@ -128,12 +142,22 @@ data class NasSettings(
 
     override fun toString(): String =
         "NasSettings(addresses=$addresses, username=$username, password=***, hostKeyFingerprint=$hostKeyFingerprint, " +
-            "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
+            "photoBaseDir=$photoBaseDir, photoFolderPerApp=$photoFolderPerApp, folderBaseDir=$folderBaseDir, sharedDir=$sharedDir, wifiOnly=$wifiOnly, chargingOnly=$chargingOnly, " +
             "includeVideos=$includeVideos, nasContinuous=$nasContinuous, phoneByFolder=$phoneByFolder, folderSortDescending=$folderSortDescending, phoneSwipeDelete=$phoneSwipeDelete, folders=$folders, " +
             "dbBackupEnabled=$dbBackupEnabled, configBackupEnabled=$configBackupEnabled, pendingFolders=$pendingFolders)"
 
-    private companion object {
-        fun isValidDir(dir: String): Boolean =
+    companion object {
+        private val SHARE_BLOCKERS =
+            setOf(Problem.INVALID_PHOTO_DIR, Problem.INVALID_FOLDER_DIR, Problem.INVALID_SHARED_DIR, Problem.SHARED_DIR_OVERLAP)
+
+        /** By the rules of [ShareTargetStrategy], which writes the shared copies. */
+        fun isValidSharedDir(dir: String): Boolean = runCatching { ShareTargetStrategy(dir) }.isSuccess
+
+        /** The problem with the shared folder when that is the only one in [problems]: it then needs its own explanation. */
+        fun onlySharedDirProblem(problems: List<Problem>): Problem? =
+            problems.singleOrNull()?.takeIf { it == Problem.INVALID_SHARED_DIR || it == Problem.SHARED_DIR_OVERLAP }
+
+        private fun isValidDir(dir: String): Boolean =
             dir.startsWith("/") && runCatching { RemotePaths.normalizeBaseDir(dir) }.isSuccess && dir.trim('/').isNotEmpty()
     }
 }

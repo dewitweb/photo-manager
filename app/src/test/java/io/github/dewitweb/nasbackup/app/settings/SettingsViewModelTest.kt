@@ -337,4 +337,17 @@ class SettingsViewModelTest {
         vm.awaitSaved()
         assertEquals("", repository.current().password)
     }
+
+    @Test
+    fun `the form shows a problem with the stored shared folder and saving keeps that folder`() = scope.runTest {
+        repository.save(NasSettings(sharedDir = "/photo"))
+        val vm = viewModel()
+        vm.state.first { it.loaded }
+        vm.fillComplete()
+        assertEquals(listOf(NasSettings.Problem.SHARED_DIR_OVERLAP), vm.state.value.problems)
+        vm.save()
+        vm.awaitSaved()
+        assertEquals("/photo", repository.current().sharedDir)
+        assertTrue(saved.isEmpty())
+    }
 }

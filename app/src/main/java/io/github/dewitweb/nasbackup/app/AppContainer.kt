@@ -572,7 +572,7 @@ class AppContainer(private val context: Context) {
             if (evidence.nas != null && !valid) mediaScanLock.withLock {
                 diffEvidence.compareAndSet(evidence, DiffEvidence(null, null))
             }
-            if (valid) {
+            val shown = if (valid) {
                 DifferencesIndex.build(files, index, evidence.phone, evidence.nas, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             } else if (saved.saved != null) {
                 DifferencesIndex.saved(files, index, scope, intents, saved.saved, physicalPaths, seenNow, physicalSizes).let {
@@ -581,6 +581,7 @@ class AppContainer(private val context: Context) {
             } else {
                 DifferencesIndex.build(files, index, null, null, scope, intents, physicalPaths, seenNow, physicalSizes).copy(cacheProblem = saved.problem)
             }
+            shown.withoutOutside { it.isInNasRoot(current) }
         }.catch { e ->
             Log.w(MISSING_TAG, "Differences not built: ${e.javaClass.simpleName}")
         }.stateIn(appScope, SharingStarted.Eagerly, DiffSnapshot(null, null, emptyList()))
@@ -673,7 +674,8 @@ class AppContainer(private val context: Context) {
         if (diffRefreshing.get()) return false
         val evidence = diffEvidence.value
         val scan = lastScan
-        if (settings.current().diffScope() != proof.scope) return false
+        val current = settings.current()
+        if (current.diffScope() != proof.scope || !proof.row.isInNasRoot(current)) return false
         val rows = database.imports().allFiles()
         return DifferencesIndex.currentProof(
             proof.scope, proof.checkedAt, proof.scannedAt, proof.side, proof.row,

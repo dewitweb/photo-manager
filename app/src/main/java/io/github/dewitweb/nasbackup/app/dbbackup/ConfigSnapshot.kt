@@ -31,7 +31,7 @@ data class ParsedConfigSnapshot(val snapshot: ConfigSnapshot, val ignoredFields:
 /**
  * The portable app preferences, as a whitelist of explicit values. Holds no secrets, permission grants or runtime data:
  * no password, host key fingerprint, folder tree URIs, risk consent, installation ID, backup results or dismissed messages.
- * Every field but [configBackupEnabled] is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
+ * Every field but [configBackupEnabled] and [sharedDir] is required in the JSON, so a missing value never falls back to a default. An instance is always valid.
  */
 data class ConfigSnapshot(
     val addresses: List<NasAddress>,
@@ -57,10 +57,15 @@ data class ConfigSnapshot(
     /** The user's choice to check once a day for a new app version. */
     val dailyUpdateCheck: Boolean,
     /**
-     * The settings backup itself; the only optional field, as snapshots made before it was added lack it. Null: not
+     * The settings backup itself; optional, as snapshots made before it was added lack it. Null: not
      * saved, so restoring keeps this phone's choice. When present it must be true or false.
      */
     val configBackupEnabled: Boolean? = null,
+    /**
+     * The folder for shared copies; optional like [configBackupEnabled], empty when sharing is off. An overlap with a
+     * backup folder is no reason to refuse the snapshot: [NasSettings.problems] reports it after restoring.
+     */
+    val sharedDir: String? = null,
 ) {
     init {
         problem()?.let { throw IllegalArgumentException(it) }
@@ -84,6 +89,7 @@ data class ConfigSnapshot(
             w.name(PHOTO_BASE_DIR).value(photoBaseDir)
             w.name(PHOTO_FOLDER_PER_APP).value(photoFolderPerApp)
             w.name(FOLDER_BASE_DIR).value(folderBaseDir)
+            sharedDir?.let { w.name(SHARED_DIR).value(it) }
             w.endObject()
             w.name(BACKUP).beginObject()
             w.name(WIFI_ONLY).value(wifiOnly)
@@ -118,6 +124,7 @@ data class ConfigSnapshot(
         !isCleanText(username) -> "Bad username"
         !isValidDirOrEmpty(photoBaseDir) -> "Bad photo folder"
         !isValidDirOrEmpty(folderBaseDir) -> "Bad folder base folder"
+        !sharedDir.isNullOrEmpty() && !(isCleanText(sharedDir) && NasSettings.isValidSharedDir(sharedDir)) -> "Bad shared folder"
         folderNames.size > MAX_FOLDERS -> "Too many folders"
         folderNames.any { !isValidFolderName(it) } -> "Bad folder name"
         // Same rule as NasSettings: two names that end up in the same NAS folder would replace each other's files.
@@ -145,6 +152,7 @@ data class ConfigSnapshot(
         private const val PHOTO_BASE_DIR = "photoBaseDir"
         private const val PHOTO_FOLDER_PER_APP = "photoFolderPerApp"
         private const val FOLDER_BASE_DIR = "folderBaseDir"
+        private const val SHARED_DIR = "sharedDir"
         private const val BACKUP = "backup"
         private const val WIFI_ONLY = "wifiOnly"
         private const val CHARGING_ONLY = "chargingOnly"
@@ -174,6 +182,7 @@ data class ConfigSnapshot(
             photoBaseDir = settings.photoBaseDir.trim(),
             photoFolderPerApp = settings.photoFolderPerApp,
             folderBaseDir = settings.folderBaseDir.trim(),
+            sharedDir = settings.sharedDir.trim(),
             wifiOnly = settings.wifiOnly,
             chargingOnly = settings.chargingOnly,
             includeVideos = settings.includeVideos,
@@ -237,7 +246,8 @@ data class ConfigSnapshot(
                     username = connection.finish(connection.string(USERNAME)),
                     photoBaseDir = targets.string(PHOTO_BASE_DIR),
                     photoFolderPerApp = targets.bool(PHOTO_FOLDER_PER_APP),
-                    folderBaseDir = targets.finish(targets.string(FOLDER_BASE_DIR)),
+                    folderBaseDir = targets.string(FOLDER_BASE_DIR),
+                    sharedDir = targets.finish(targets.optionalString(SHARED_DIR)),
                     wifiOnly = backup.bool(WIFI_ONLY),
                     chargingOnly = backup.bool(CHARGING_ONLY),
                     includeVideos = backup.bool(INCLUDE_VIDEOS),
@@ -309,6 +319,9 @@ data class ConfigSnapshot(
 
         /** Null only when [key] is absent; a present value (also null) must be true or false. */
         fun optionalBool(key: String): Boolean? = if (values.containsKey(key)) bool(key) else null
+
+        /** Null only when [key] is absent; a present value (also null) must be text. */
+        fun optionalString(key: String): String? = if (values.containsKey(key)) string(key) else null
 
         fun int(key: String, range: IntRange): Int {
             val text = (raw(key) as? StrictJson.Number)?.text ?: throw InvalidConfigSnapshotException("${at(key)} is not a number")
