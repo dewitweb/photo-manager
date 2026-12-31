@@ -54,20 +54,29 @@ class ProtectedRemoteFs(
 
     private fun checkPath(path: String, descendants: Boolean) {
         if (!plainAbsolutePath(path) || blocked(path, descendants)) throw ProtectedOriginalException(path)
-        // A lexical ledger cannot protect aliases reached through links. Missing suffixes may be created later.
-        var current = ""
-        val segments = path.removePrefix("/").split('/')
-        for ((i, part) in segments.withIndex()) {
-            current += "/$part"
-            val node = delegate.lstat(current) ?: break
-            val expectedDirectory = i < segments.lastIndex
-            if (node.type == RemoteNodeType.SYMLINK || node.type == RemoteNodeType.OTHER ||
-                node.type == RemoteNodeType.UNKNOWN || expectedDirectory && node.type != RemoteNodeType.DIRECTORY
-            ) throw ProtectedOriginalException(path)
-        }
+        // A lexical ledger cannot protect aliases reached through links.
+        if (obstacle(delegate, path) != null) throw ProtectedOriginalException(path)
     }
 
     companion object {
+        /**
+         * What makes [path] unusable for changes: the type of its first part that is a link, a special file or, above the
+         * last part, no folder. Null when there is none; missing suffixes may be created later. Read only.
+         */
+        fun obstacle(remote: RemoteFs, path: String): RemoteNodeType? {
+            var current = ""
+            val segments = path.removePrefix("/").split('/')
+            for ((i, part) in segments.withIndex()) {
+                current += "/$part"
+                val node = remote.lstat(current) ?: break
+                val expectedDirectory = i < segments.lastIndex
+                if (node.type == RemoteNodeType.SYMLINK || node.type == RemoteNodeType.OTHER ||
+                    node.type == RemoteNodeType.UNKNOWN || expectedDirectory && node.type != RemoteNodeType.DIRECTORY
+                ) return node.type
+            }
+            return null
+        }
+
         fun plainAbsolutePath(path: String): Boolean =
             path == "/" || path.startsWith("/") && path.substring(1).split('/').all {
                 it.isNotEmpty() && it != "." && it != ".." && '\\' !in it && '\u0000' !in it

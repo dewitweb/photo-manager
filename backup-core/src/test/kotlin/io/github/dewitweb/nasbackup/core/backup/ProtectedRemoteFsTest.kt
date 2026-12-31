@@ -106,4 +106,23 @@ class ProtectedRemoteFsTest {
             assertThrows<ProtectedOriginalException> { remote.setModifiedAt("/photo", Instant.EPOCH) }
         }
     }
+
+    @Test
+    fun `an obstacle is a link anywhere in the path or a file above its end, and missing folders are none`() {
+        nas.put("/photos/a.jpg", bytes)
+        nas.put("/photos/link/b.jpg", bytes)
+        val connection = nas.connect()
+        val linked = object : RemoteFs by connection {
+            override fun lstat(path: String): RemoteNode? = connection.stat(path)?.let {
+                val type = if (it.isDirectory) RemoteNodeType.DIRECTORY else RemoteNodeType.FILE
+                RemoteNode(if (path == "/photos/link") RemoteNodeType.SYMLINK else type, it.size, it.modifiedAt)
+            }
+        }
+        assertEquals(RemoteNodeType.SYMLINK, ProtectedRemoteFs.obstacle(linked, "/photos/link"))
+        assertEquals(RemoteNodeType.SYMLINK, ProtectedRemoteFs.obstacle(linked, "/photos/link/2026"))
+        assertEquals(RemoteNodeType.FILE, ProtectedRemoteFs.obstacle(linked, "/photos/a.jpg/2026"))
+        for (plain in listOf("/photos", "/photos/a.jpg", "/photos/2026/12", "/other")) {
+            assertEquals(null, ProtectedRemoteFs.obstacle(linked, plain), plain)
+        }
+    }
 }
