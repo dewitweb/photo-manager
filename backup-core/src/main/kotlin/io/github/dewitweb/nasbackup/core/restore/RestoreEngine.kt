@@ -6,10 +6,11 @@ package io.github.dewitweb.nasbackup.core.restore
 import io.github.dewitweb.nasbackup.core.backup.LocalFileException
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.backup.VerificationFailedException
+import io.github.dewitweb.nasbackup.core.io.readExactly
+import io.github.dewitweb.nasbackup.core.io.skipExactly
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import java.io.IOException
-import java.io.InputStream
 import java.security.MessageDigest
 
 class RemoteFileNotFoundException(path: String) : RemoteFsException("Not found on the NAS: $path")
@@ -74,7 +75,7 @@ class RestoreEngine {
         val window = minOf(partial, RESUME_CHECK_BYTES).toInt()
         val start = partial - window
         val remoteTail = remote.openRead(path, start).use { it.readExactly(window) }
-        val localTail = local { target.openRead().use { it.skipNBytes(start); it.readExactly(window) } }
+        val localTail = local { target.openRead().use { it.skipExactly(start); it.readExactly(window) } }
         return if (remoteTail != null && localTail != null && remoteTail.contentEquals(localTail)) partial else 0
     }
 
@@ -87,8 +88,6 @@ class RestoreEngine {
     } catch (e: IOException) {
         throw LocalFileException("Cannot write restored file: ${e.message}", e)
     }
-
-    private fun InputStream.readExactly(count: Int): ByteArray? = readNBytes(count).takeIf { it.size == count }
 
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 
