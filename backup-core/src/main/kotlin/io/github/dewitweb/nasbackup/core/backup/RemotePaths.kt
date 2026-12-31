@@ -3,6 +3,8 @@
 
 package io.github.dewitweb.nasbackup.core.backup
 
+import java.text.Normalizer
+
 /** Path helpers for the NAS: safe names, normalized base directories and conflict-free names. */
 object RemotePaths {
     private const val MAX_CONFLICT_SUFFIX = 10_000
@@ -42,6 +44,34 @@ object RemotePaths {
         require(segments.none { it == "." || it == ".." }) { "baseDir must not contain '.' or '..' segments" }
         return (if (dir.startsWith("/")) "/" else "") + segments.joinToString("/")
     }
+
+    /**
+     * Whether two NAS folders are the same or one contains the other. Ignores case and Unicode form, as SMB and DSM shares
+     * can. True when either is not an absolute folder below `/`: such a folder is never known to be apart.
+     */
+    fun overlap(a: String, b: String): Boolean = isAtOrBelow(a, b) || isAtOrBelow(b, a)
+
+    /** Whether [path] is [base] or lies below it, by the rules of [overlap]; also true when either is invalid. */
+    fun isAtOrBelow(path: String, base: String): Boolean {
+        val p = comparable(path) ?: return true
+        val b = comparable(base) ?: return true
+        return p == b || p.startsWith("$b/")
+    }
+
+    private fun comparable(path: String): String? {
+        if (!path.startsWith("/") || '\u0000' in path) return null
+        val normalized = try {
+            normalizeBaseDir(path)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (normalized == "/") return null
+        // Per character, both ways: equal for every pair that String.equals(ignoreCase = true) takes as equal.
+        val folded = nfc(normalized).map { it.uppercaseChar().lowercaseChar() }.joinToString("")
+        return nfc(folded)
+    }
+
+    private fun nfc(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC)
 
     fun join(vararg parts: String): String =
         parts.filter { it.isNotEmpty() }.joinToString("/").replace(Regex("/+"), "/")

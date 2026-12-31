@@ -79,4 +79,41 @@ class RemotePathsTest {
         assertTrue(RemotePaths.isConflictVariant("/d/README", "/d/README (3)"))
         assertTrue(RemotePaths.isConflictVariant("/d/report (1).pdf", "/d/report (1) (1).pdf"))
     }
+
+    private fun assertOverlap(expected: Boolean, a: String, b: String) {
+        assertEquals(expected, RemotePaths.overlap(a, b), "$a | $b")
+        assertEquals(expected, RemotePaths.overlap(b, a), "$b | $a")
+    }
+
+    @Test
+    fun `folders overlap when equal or when one contains the other`() {
+        assertOverlap(true, "/photos", "/photos")
+        assertOverlap(true, "/photos", "/photos/2026/family")
+        assertOverlap(true, "/photos/", "//photos//family//")
+        assertOverlap(false, "/photos", "/photos2")
+        assertOverlap(false, "/home/photos", "/home/family")
+        assertOverlap(false, "/photos/family", "/family/photos")
+    }
+
+    @Test
+    fun `folders overlap regardless of case and Unicode form`() {
+        assertOverlap(true, "/Photos", "/photos/Family")
+        assertOverlap(true, "/caf\u00e9", "/cafe\u0301/family")
+        assertOverlap(true, "/CAF\u00c9", "/cafe\u0301")
+        assertOverlap(true, "/\u03bf\u03c2", "/\u039f\u03a3")
+        assertOverlap(false, "/caf\u00e9", "/cafe")
+    }
+
+    @Test
+    fun `an invalid folder is never apart from another`() {
+        listOf("", " ", "/", "//", "photos", "/photos/../family", "/./family", "/fam\u0000ily").forEach { assertOverlap(true, it, "/other") }
+    }
+
+    @Test
+    fun `at or below a folder works in one direction only`() {
+        assertTrue(RemotePaths.isAtOrBelow("/photos/Family/a.jpg", "/photos/family"))
+        assertTrue(RemotePaths.isAtOrBelow("/photos/family", "/photos/family/"))
+        assertTrue(!RemotePaths.isAtOrBelow("/photos/a.jpg", "/photos/family"))
+        assertTrue(!RemotePaths.isAtOrBelow("/photos/family2/a.jpg", "/photos/family"))
+    }
 }
