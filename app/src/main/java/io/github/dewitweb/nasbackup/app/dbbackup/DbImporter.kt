@@ -46,6 +46,8 @@ data class ImportResult(
  * imported rows (key [IMPORTED_PREFIX] + old key, no phone URI) that the usual scan compares by content with this phone's
  * files ([io.github.dewitweb.nasbackup.app.data.settleMoves], [ImportReconciler]). Old MediaStore IDs and URIs mean nothing
  * on another phone, and name or size alone never carries over a backup or an exclusion.
+ * Shared copies are never read from a backup, and those of this phone stay: they are the user's approvals for a fixed NAS
+ * folder and content, and prove no backup.
  */
 class DbImporter(private val database: BackupDatabase) {
     /** Reads the rows from [copy], an imported backup opened (and so migrated) by Room. */

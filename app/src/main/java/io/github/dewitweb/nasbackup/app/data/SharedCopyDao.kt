@@ -1,0 +1,100 @@
+// Copyright (C) 2026 Wouter de Wit
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package io.github.dewitweb.nasbackup.app.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+/** How sharing the content [sha256] stands, for the user; never proof that a copy exists now. */
+data class SharedCopyStatus(
+    val sha256: String,
+    val state: SharedCopyState,
+    val error: String?,
+    @ColumnInfo(name = "time_problem") val timeProblem: String?,
+)
+
+/** What [SharedCopyDao.enqueue] did with an approved copy. ALREADY_WAITING: the earlier approval stays as it was. */
+enum class EnqueueResult { ADDED, APPROVED_AGAIN, ALREADY_WAITING }
+
+/**
+ * Queue and record of the copies in the family folder. Every change is compare-and-set on the state. Of one approved copy
+ * (host, shared folder, year folder, folder, content and name) at most one row is not DONE.
+ */
+@Dao
+interface SharedCopyDao {
+    /**
+     * Queues the copies the user approved, all or nothing. One that waits already is not added again. One that FAILED or
+     * is SOURCE_GONE waits again with its own id and part_id, so its upload can resume, and takes the source and date of
+     * the new approval. A DONE one stays as the record of that copy and a new row is added: somebody may have removed the
+     * copy, and when it is still there the upload finds the same content and adds no file.
+     * Returns what happened to each of [copies], in their order.
+     */
+    @Transaction
+    suspend fun enqueue(copies: List<SharedCopyEntity>): List<EnqueueResult> =
+        copies.map { copy ->
+            require(copy.state == SharedCopyState.PENDING && copy.finalPath == null) { "Only a new copy can be queued" }
+            val open = unfinished(copy.host, copy.sharedDir, copy.yearFolder, copy.folder, copy.sha256, copy.name)
+            when (open?.state) {
+                null -> {
+                    insert(copy)
+                    EnqueueResult.ADDED
+                }
+                SharedCopyState.PENDING -> EnqueueResult.ALREADY_WAITING
+                else -> {
+                    check(approveAgain(open.id, copy.sourceKey, copy.size, copy.capturedAt, copy.updatedAt) == 1)
+                    EnqueueResult.APPROVED_AGAIN
+                }
+            }
+        }
+
+    @Insert
+    suspend fun insert(row: SharedCopyEntity)
+
+    @Query(
+        "SELECT * FROM shared_copies WHERE sha256 = :sha256 AND host = :host AND shared_dir = :sharedDir " +
+            "AND year_folder = :yearFolder AND folder = :folder AND name = :name AND state != 'DONE' LIMIT 1",
+    )
+    suspend fun unfinished(host: String, sharedDir: String, yearFolder: String, folder: String, sha256: String, name: String): SharedCopyEntity?
+
+    @Query(
+        "UPDATE shared_copies SET state = 'PENDING', source_key = :sourceKey, size = :size, captured_at = :capturedAt, " +
+            "error = NULL, updated_at = :at WHERE id = :id AND state IN ('FAILED', 'SOURCE_GONE')",
+    )
+    suspend fun approveAgain(id: String, sourceKey: String?, size: Long, capturedAt: Long?, at: Long): Int
+
+    @Query("SELECT * FROM shared_copies WHERE id = :id")
+    suspend fun get(id: String): SharedCopyEntity?
+
+    /** The copy that waits longest; it stays the next one until it is finished. */
+    @Query("SELECT * FROM shared_copies WHERE state = 'PENDING' ORDER BY created_at, id LIMIT 1")
+    suspend fun nextPending(): SharedCopyEntity?
+
+    @Query(
+        "UPDATE shared_copies SET state = 'DONE', final_path = :finalPath, time_problem = :timeProblem, error = NULL, " +
+            "updated_at = :at WHERE id = :id AND state = 'PENDING'",
+    )
+    suspend fun markDone(id: String, finalPath: String, timeProblem: String?, at: Long): Int
+
+    @Query("UPDATE shared_copies SET state = 'FAILED', error = :error, updated_at = :at WHERE id = :id AND state = 'PENDING'")
+    suspend fun markFailed(id: String, error: String, at: Long): Int
+
+    @Query("UPDATE shared_copies SET state = 'SOURCE_GONE', error = :error, updated_at = :at WHERE id = :id AND state = 'PENDING'")
+    suspend fun markSourceGone(id: String, error: String, at: Long): Int
+
+    /** The user tries a FAILED copy again as it was approved. */
+    @Query("UPDATE shared_copies SET state = 'PENDING', error = NULL, updated_at = :at WHERE id = :id AND state = 'FAILED'")
+    suspend fun retry(id: String, at: Long): Int
+
+    /** One status per content in this shared folder: waiting when any copy of it waits, else its latest result. */
+    @Query(
+        "SELECT sha256, state, error, time_problem FROM shared_copies AS s WHERE host = :host AND shared_dir = :sharedDir " +
+            "AND id = (SELECT id FROM shared_copies AS o WHERE o.sha256 = s.sha256 AND o.host = :host AND o.shared_dir = :sharedDir " +
+            "ORDER BY o.state = 'PENDING' DESC, o.updated_at DESC, o.id DESC LIMIT 1)",
+    )
+    fun observeStatus(host: String, sharedDir: String): Flow<List<SharedCopyStatus>>
+}

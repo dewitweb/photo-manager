@@ -514,6 +514,29 @@ class DbBackupServiceTest {
     }
 
     @Test
+    fun `a backup from version 5 is still valid and imported`() = scope.runTest {
+        val name = "v5-${System.nanoTime()}.db"
+        helper.createDatabase(name, 5).use {
+            it.execSQL(
+                "INSERT INTO backup_files (`key`, source, uri, name, relative_path, size, modified_at, captured_at, status, sha256, remote_path, attempts) " +
+                    "VALUES ('media:1', 'media', '', 'a.jpg', 'DCIM/a.jpg', 10, 1, 1234, 'DONE', '${sha('a')}', '/photo/a.jpg', 0)",
+            )
+            it.execSQL("INSERT INTO content_index (sha256, remote_path, size, captured_at) VALUES ('${sha('a')}', '/photo/a.jpg', 10, 1234)")
+            it.execSQL("INSERT INTO locks (scope, id) VALUES ('NAS', '/photo/a.jpg')")
+        }
+        val copy = tmp.newFile("photomanager-20260101T000000Z-00000005.db")
+        context.getDatabasePath(name).copyTo(copy, overwrite = true)
+
+        assertEquals(SnapshotInfo(5, 1, 1, 1), SnapshotValidator.validate(copy))
+        val importer = DbImporter(live)
+        val rows = BackupDatabase.openCopy(context, copy).let { db -> try { importer.read(db) } finally { db.close() } }
+        val result = importer.merge(rows, "/photo", mapOf("/photo/a.jpg" to true))
+        assertEquals(listOf(1, 1, 1), listOf(result.onNas, result.index, result.locks))
+        assertEquals(BackupStatus.PHONE_GONE, live.files().get("imported:media:1")!!.status)
+        assertNull(live.sharedCopies().nextPending())
+    }
+
+    @Test
     fun `connecting offers found backups once and declining keeps them`() = scope.runTest {
         assertEquals(RestoreGate.Decided, service().gate(settings))
         assertTrue(service().isDecided(settings))

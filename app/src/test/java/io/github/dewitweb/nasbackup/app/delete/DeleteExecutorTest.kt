@@ -19,6 +19,7 @@ import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
+import io.github.dewitweb.nasbackup.app.data.SharedCopyEntity
 import io.github.dewitweb.nasbackup.app.gallery.NasSessionProvider
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresenceIndex
@@ -792,6 +793,29 @@ class DeleteExecutorTest {
 
         assertKeptUnproven(swipe(1))
         assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a finished shared copy never makes a photo safe on the NAS`() = runTest {
+        mode = PhoneDeleteMode.PHONE_IF_ON_NAS
+        val shared = "/photo/family/2026/20261231/a.jpg"
+        nas.put(shared, byteArrayOf(1))
+        db.sharedCopies().enqueue(
+            listOf(SharedCopyEntity("s", "p", "media:1", "host", "/photo/family", "sha1", 1, "a.jpg", 1, "2026", "20261231", createdAt = 1, updatedAt = 1)),
+        )
+        assertEquals(1, db.sharedCopies().markDone("s", shared, null, 2))
+        val rows = listOf(
+            row(1, null, BackupStatus.PENDING).copy(sha256 = null), row(1, null, BackupStatus.PENDING), row(1, status = BackupStatus.NAS_GONE),
+        )
+        for (unproven in rows) {
+            onPhone(unproven)
+            assertEquals(DeleteDecision.NotOnNas, batchExecutor(single = true).decide(DeleteTarget.Phone(target(1))))
+            assertKeptUnproven(batchExecutor(single = true).execute(DeletePlan(phone = listOf(target(1)), requireBackup = true)))
+            assertEquals(unproven, db.files().get("media:1"))
+        }
+        assertFalse(db.files().hasDoneAt("sha1", shared))
+        assertNull(db.contentIndex().find("sha1"))
+        assertTrue(db.files().urisFor(shared).isEmpty())
     }
 
     @Test

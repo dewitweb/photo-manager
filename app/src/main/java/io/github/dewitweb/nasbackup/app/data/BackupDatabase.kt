@@ -25,12 +25,14 @@ import java.util.concurrent.Callable
         BackupFileEntity::class, ContentIndexEntity::class, LockEntity::class, NasDeleteIntentEntity::class,
         NasDeleteMemberEntity::class,
         NasIndexRun::class, NasIndexPending::class, NasIndexPhysicalFile::class, NasOriginal::class, NasManagedUpload::class,
+        SharedCopyEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3, spec = BackupDatabase.Migration2To3::class),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 5, to = 6),
     ],
 )
 abstract class BackupDatabase : RoomDatabase() {
@@ -41,6 +43,7 @@ abstract class BackupDatabase : RoomDatabase() {
     abstract fun nasDeletes(): NasDeleteDao
     abstract fun nasIndex(): NasIndexDao
     abstract fun nasOriginals(): NasOriginalLedger
+    abstract fun sharedCopies(): SharedCopyDao
 
     /** The opened database the per-connection setting was made on; a reopened one gets it again. */
     @Volatile

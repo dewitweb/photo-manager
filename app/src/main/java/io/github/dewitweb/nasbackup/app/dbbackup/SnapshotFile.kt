@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit
 
 /** The database layouts this app can read: per Room version its identity, tables, columns and indexes (see `app/schemas`). */
 object SnapshotSchema {
-    const val VERSION = 5
+    const val VERSION = 6
     const val MAX_DB_BYTES = 256L * 1024 * 1024
 
     val IDENTITY = mapOf(
@@ -24,6 +24,7 @@ object SnapshotSchema {
         3 to "efa660749475ef24b1f0fbfa7df85b3b",
         4 to "dad28d9f3b1c2154955daa106138475a",
         5 to "24cff570a9230155bd36ea0a3bac1b9b",
+        6 to "014c5d2e2ad20867b491bb140a122a13",
     )
 
     private val FILES = setOf(
@@ -36,6 +37,10 @@ object SnapshotSchema {
         "state", "note", "owner", "sent_at", "pin_size", "pin_modified_at", "created_at", "updated_at",
     )
     private val MEMBERS = setOf("intent_id", "phone_key", "request_id", "uri", "phone_size", "phone_modified_at", "proven_at")
+    private val SHARED = setOf(
+        "id", "part_id", "source_key", "host", "shared_dir", "sha256", "size", "name", "captured_at", "year_folder", "folder",
+        "final_path", "state", "error", "time_problem", "created_at", "updated_at",
+    )
 
     fun tables(version: Int): Map<String, Set<String>> = buildMap {
         put("backup_files", FILES)
@@ -52,6 +57,7 @@ object SnapshotSchema {
             put("nas_originals", setOf("host", "root", "path"))
             put("nas_managed_uploads", setOf("scope", "path", "sha256", "size", "modifiedAt"))
         }
+        if (version >= 6) put("shared_copies", SHARED)
         put("room_master_table", setOf("id", "identity_hash"))
     }
 
@@ -72,6 +78,11 @@ object SnapshotSchema {
             add("index_nas_index_pending_runId")
             add("index_nas_index_files_sha256")
             add("index_nas_originals_path")
+        }
+        if (version >= 6) {
+            add("index_shared_copies_state_created_at")
+            add("index_shared_copies_sha256")
+            add("index_shared_copies_part_id")
         }
         tables(version).keys.filter { it != "room_master_table" }.forEach { add("sqlite_autoindex_${it}_1") }
     }
@@ -119,6 +130,8 @@ object SnapshotValidator {
                 }
                 if (bound != 0L) throw InvalidSnapshotException("Database backup holds local NAS identity")
             }
+            // Approvals to share belong to the installation where the user gave them.
+            if (version >= 6 && count(db, "shared_copies") != 0) throw InvalidSnapshotException("Database backup holds shared copies")
             SnapshotInfo(
                 version,
                 count(db, "backup_files"),
@@ -237,6 +250,8 @@ class SnapshotCreator(
             db.execSQL("DELETE FROM nas_managed_uploads")
             db.execSQL("INSERT OR IGNORE INTO nas_originals(host, root, path) SELECT '', root, path FROM nas_originals")
             db.execSQL("DELETE FROM nas_originals WHERE host != ''")
+            // Approvals to share belong to this installation only.
+            db.execSQL("DELETE FROM shared_copies")
             // Rewrites the file so the cleared values are not left in free pages.
             db.execSQL("VACUUM")
         }

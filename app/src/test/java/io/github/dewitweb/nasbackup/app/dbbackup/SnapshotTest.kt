@@ -16,10 +16,14 @@ import io.github.dewitweb.nasbackup.app.data.IntentState
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.NasDeleteIntentEntity
+import io.github.dewitweb.nasbackup.app.data.SharedCopyEntity
 import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 import io.github.dewitweb.nasbackup.core.backup.Sha256
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -194,6 +198,62 @@ class SnapshotTest {
                 "'BACK_UP_AGAIN', 'a.jpg', 1, 'WAITING', 1, 1)",
         )
         assertThrows(InvalidSnapshotException::class.java) { SnapshotValidator.validate(file) }
+    }
+
+    private fun sharedCopy(id: String) = SharedCopyEntity(
+        id, "part-$id", "media:1", "secret-host-pin", "/photos", "a".repeat(64), 3, "a.jpg", 1, "2026", "20260501", createdAt = 1, updatedAt = 1,
+    )
+
+    @Test
+    fun `shared copies stay with this installation and never enter or come back from a snapshot`() = runTest {
+        fill()
+        db.sharedCopies().enqueue(listOf(sharedCopy("live"), sharedCopy("done").copy(name = "b.jpg")))
+        db.sharedCopies().markDone("done", "/photos/2026/20260501/b.jpg", null, 2)
+        val file = creator().create(ORIGIN).file
+        openReadOnly(file).use { copy ->
+            copy.rawQuery("SELECT COUNT(*) FROM shared_copies", null).use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+        }
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("secret-host-pin"))
+        val live = listOf("live", "done").map { db.sharedCopies().get(it)!! }
+
+        change(
+            file,
+            "INSERT INTO shared_copies (id, part_id, host, shared_dir, sha256, size, name, year_folder, folder, state, created_at, updated_at) " +
+                "VALUES ('x', 'p', 'h', '/photos', 's', 1, 'a.jpg', '2026', '20260501', 'PENDING', 0, 0)",
+        )
+        assertEquals(
+            "Database backup holds shared copies",
+            assertThrows(InvalidSnapshotException::class.java) { SnapshotValidator.validate(file) }.message,
+        )
+
+        // Even past the validator an import takes over no shared copy and leaves those of this phone alone.
+        val importer = DbImporter(db)
+        val copy = BackupDatabase.openCopy(ApplicationProvider.getApplicationContext(), file)
+        val rows = withContext(Dispatchers.IO) { try { importer.read(copy) } finally { copy.close() } }
+        importer.merge(rows, "/p", importer.nasChecks(rows, "/p").mapValues { true })
+        assertEquals(null, db.sharedCopies().get("x"))
+        assertEquals(live, listOf("live", "done").map { db.sharedCopies().get(it) })
+    }
+
+    @Test
+    fun `the known layouts are those of the exported schemas`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        for (version in 1..SnapshotSchema.VERSION) {
+            val json = context.assets.open("${BackupDatabase::class.java.name}/$version.json").use { it.readBytes().decodeToString() }
+            val schema = JSONObject(json).getJSONObject("database")
+            assertEquals(schema.getString("identityHash"), SnapshotSchema.IDENTITY[version])
+            fun names(o: JSONObject, list: String, name: String) =
+                o.optJSONArray(list)?.let { a -> List(a.length()) { a.getJSONObject(it).getString(name) } }.orEmpty()
+            val entities = schema.getJSONArray("entities").let { a -> List(a.length()) { a.getJSONObject(it) } }
+            assertEquals(
+                entities.associate { it.getString("tableName") to names(it, "fields", "columnName").toSet() },
+                SnapshotSchema.tables(version) - "room_master_table",
+            )
+            assertEquals(
+                entities.flatMap { names(it, "indices", "name") }.toSet(),
+                SnapshotSchema.indexes(version).filterNot { it.startsWith("sqlite_autoindex_") }.toSet(),
+            )
+        }
     }
 
     @Test

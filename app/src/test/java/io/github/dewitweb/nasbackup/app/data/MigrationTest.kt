@@ -5,12 +5,14 @@ package io.github.dewitweb.nasbackup.app.data
 
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +102,65 @@ class MigrationTest {
         try {
             assertEquals(BackupStatus.DONE, db.files().get("media:1")!!.status)
             assertEquals(emptyList<NasDeleteIntentEntity>(), db.nasDeletes().observeIntents("any").first())
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun strings(db: SupportSQLiteDatabase, sql: String): List<List<String?>> = db.query(sql).use { c ->
+        buildList { while (c.moveToNext()) add(List(c.columnCount) { if (c.isNull(it)) null else c.getString(it) }) }
+    }
+
+    private fun tables(db: SupportSQLiteDatabase) = strings(
+        db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('android_metadata', 'room_master_table') ORDER BY name",
+    ).map { it.single()!! }
+
+    /** One row with a value in every column. */
+    private fun fill(db: SupportSQLiteDatabase, table: String) {
+        // Of table_info: 1 is the name, 2 the type.
+        val columns = strings(db, "PRAGMA table_info(`$table`)")
+        val names = columns.joinToString { "`${it[1]}`" }
+        val values = columns.withIndex().joinToString { (i, c) -> if (c[2] == "INTEGER") "${i + 1}" else "'$table ${c[1]}'" }
+        db.execSQL("INSERT INTO `$table` ($names) VALUES ($values)")
+    }
+
+    @Test
+    fun `upgrading from version 5 keeps every row of every table and adds an empty table of shared copies`() {
+        fun content(db: SupportSQLiteDatabase, tables: List<String>) = tables.associateWith { strings(db, "SELECT * FROM `$it`") }
+        val before = helper.createDatabase(DB, 5).use { db ->
+            tables(db).forEach { fill(db, it) }
+            content(db, tables(db))
+        }
+        assertEquals(10, before.size)
+        assertTrue(before.values.all { it.size == 1 })
+
+        helper.runMigrationsAndValidate(DB, 6, true).use { db ->
+            assertEquals(before.keys + "shared_copies", tables(db).toSet())
+            assertEquals(before, content(db, before.keys.toList()))
+            assertEquals(emptyList<List<String?>>(), strings(db, "SELECT * FROM shared_copies"))
+        }
+    }
+
+    @Test
+    fun `upgrading from version 1 to the newest keeps the backup state`() = runTest {
+        helper.createDatabase(DB, 1).use { db ->
+            db.execSQL(
+                "INSERT INTO backup_files (`key`, source, uri, name, relative_path, size, modified_at, captured_at, status, sha256, remote_path, attempts) " +
+                    "VALUES ('media:1', 'media', 'content://1', 'a.jpg', 'DCIM/a.jpg', 1, 2, 1234, 'DONE', 'abc', '/p/a.jpg', 0)",
+            )
+            db.execSQL("INSERT INTO content_index (sha256, remote_path, size) VALUES ('abc', '/p/a.jpg', 1)")
+        }
+        helper.runMigrationsAndValidate(DB, 6, true).close()
+
+        val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), BackupDatabase::class.java, DB)
+            .allowMainThreadQueries().build()
+        try {
+            assertEquals(
+                BackupFileEntity("media:1", "media", "content://1", "a.jpg", "DCIM/a.jpg", 1, 2, 1234, BackupStatus.DONE, "abc", "/p/a.jpg"),
+                db.files().get("media:1"),
+            )
+            assertEquals(ContentIndexEntity("abc", "/p/a.jpg", 1, 1234), db.contentIndex().find("abc"))
+            assertEquals(null, db.sharedCopies().nextPending())
         } finally {
             db.close()
         }

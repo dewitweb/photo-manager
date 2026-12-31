@@ -159,3 +159,40 @@ data class NasDeleteMemberEntity(
     @ColumnInfo(name = "phone_modified_at") val phoneModifiedAt: Long,
     @ColumnInfo(name = "proven_at") val provenAt: Long? = null,
 )
+
+/**
+ * Where a shared copy is; see [SharedCopyDao]. FAILED can be tried again. SOURCE_GONE: the source is gone or no longer has
+ * the approved content, so only a new approval queues it again.
+ */
+enum class SharedCopyState { PENDING, DONE, FAILED, SOURCE_GONE }
+
+/**
+ * One copy the user approved for the family folder [sharedDir] on [host], in [yearFolder]/[folder]. It is never evidence
+ * of a backup: nothing that decides on uploads, "safe on the NAS" or deletes may read this table. DONE means copied at
+ * that moment; somebody else may have removed the copy since. Database backups never carry it.
+ */
+@Entity(tableName = "shared_copies", indices = [Index("state", "created_at"), Index("sha256"), Index("part_id", unique = true)])
+data class SharedCopyEntity(
+    /** A UUID, never an automatic number: that creates the table sqlite_sequence, which no database backup may hold. */
+    @PrimaryKey val id: String,
+    /** Names the `.part` file on the NAS; stays the same between attempts so that an upload can resume. No two rows share one. */
+    @ColumnInfo(name = "part_id") val partId: String,
+    /** [BackupFileEntity.key] of the phone file to copy from; null when there is none. */
+    @ColumnInfo(name = "source_key") val sourceKey: String?,
+    val host: String,
+    @ColumnInfo(name = "shared_dir") val sharedDir: String,
+    val sha256: String,
+    val size: Long,
+    val name: String,
+    /** Capture date (epoch millis) as approved; becomes the file time of the copy. */
+    @ColumnInfo(name = "captured_at") val capturedAt: Long?,
+    @ColumnInfo(name = "year_folder") val yearFolder: String,
+    val folder: String,
+    @ColumnInfo(name = "final_path") val finalPath: String? = null,
+    val state: SharedCopyState = SharedCopyState.PENDING,
+    val error: String? = null,
+    /** Why the file time of a DONE copy could not be set. */
+    @ColumnInfo(name = "time_problem") val timeProblem: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
