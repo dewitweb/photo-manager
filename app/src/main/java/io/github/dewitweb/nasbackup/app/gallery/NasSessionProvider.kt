@@ -42,7 +42,7 @@ class NasSessionProvider(
      * limits the time of each request on a connection, but not of every step of making one: a connect that takes longer
      * than [connectLimitMillis] fails and is left behind. The connection is closed without waiting for it.
      */
-    suspend fun <T> useOwn(block: (RemoteFs) -> T): T {
+    suspend fun <T> useOwn(block: suspend (RemoteFs) -> T): T {
         val s = settings()
         if (!s.canConnect) throw NasNotConfiguredException()
         val connect = connector(s.sftpConfigs())

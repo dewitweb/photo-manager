@@ -76,8 +76,10 @@ class ShareQueue(
         if (current.shareTarget() != target) return items.map { ShareEnqueueResult.TARGET_CHANGED }
         val results = arrayOfNulls<ShareEnqueueResult>(items.size)
         val accepted = ArrayList<Pair<Int, SharedCopyEntity>>()
+        // One time for all: it marks them as one approval.
+        val now = clock()
         items.forEachIndexed { i, item ->
-            val copy = item.toCopy(target)
+            val copy = item.toCopy(target, now)
             when {
                 !copy.isPlaceable() -> results[i] = ShareEnqueueResult.INVALID
                 !files.isBackedUp(copy.sha256, copy.size, current) -> results[i] = ShareEnqueueResult.NOT_BACKED_UP
@@ -95,7 +97,7 @@ class ShareQueue(
         return results.map { it!! }
     }
 
-    /** Tries the failed copies of the content [sha256] again as they were approved; returns how many wait again. */
+    /** Tries the failed copies of the content [sha256] again as they were last approved; returns how many wait again. */
     suspend fun retry(sha256: String): Int {
         val target = settings.first().shareTarget() ?: return 0
         return copies.retryContent(target.host, target.sharedDir, sha256.lowercase(), clock()).also { if (it > 0) start() }
@@ -120,8 +122,7 @@ class ShareQueue(
         }
     }
 
-    private fun ShareItem.toCopy(target: ShareTarget): SharedCopyEntity {
-        val now = clock()
+    private fun ShareItem.toCopy(target: ShareTarget, now: Long): SharedCopyEntity {
         return SharedCopyEntity(
             id = UUID.randomUUID().toString(), partId = UUID.randomUUID().toString(), sourceKey = sourceKey,
             host = target.host, sharedDir = target.sharedDir, sha256 = sha256.lowercase(), size = size, name = name,

@@ -66,8 +66,8 @@ class SharedCopyDaoTest {
         enqueue(copy("8", at = 3).copy(sourceKey = "media:8", capturedAt = 6), copy("9", at = 3, sha256 = "sha2").copy(sourceKey = null))
 
         assertEquals(2, count())
-        assertEquals(copy("1").copy(sourceKey = "media:8", capturedAt = 6, updatedAt = 3), dao.get("1"))
-        assertEquals(copy("2", sha256 = "sha2").copy(sourceKey = null, updatedAt = 3), dao.get("2"))
+        assertEquals(copy("1", at = 3).copy(sourceKey = "media:8", capturedAt = 6), dao.get("1"))
+        assertEquals(copy("2", at = 3, sha256 = "sha2").copy(sourceKey = null), dao.get("2"))
     }
 
     @Test
@@ -206,5 +206,54 @@ class SharedCopyDaoTest {
         dao.retry("2", 7)
         dao.markDone("2", "/photos/b.jpg", null, 8)
         assertEquals(mapOf("sha" to (SharedCopyState.DONE to null)), status())
+    }
+
+    private suspend fun states(vararg ids: String) = ids.map { dao.get(it)!!.state }
+
+    private suspend fun retryAll(at: Long) = dao.retryContent("SHA256:x", "/photos", "sha", at)
+
+    @Test
+    fun `regression - a failed copy approved for another folder does not come back in the first one`() = runTest {
+        enqueue(copy("1"), copy("d").copy(folder = "20261229"), copy("o", sha256 = "other"))
+        dao.markFailed("1", "offline", 2)
+        dao.markDone("d", "/photos/2026/20261229/a.jpg", null, 2)
+        dao.markFailed("o", "offline", 2)
+        val done = dao.get("d")
+
+        enqueue(copy("2", at = 3).copy(folder = "20261231 party"))
+        assertEquals(listOf(SharedCopyState.SOURCE_GONE, SharedCopyState.PENDING, SharedCopyState.FAILED), states("1", "2", "o"))
+        dao.markFailed("2", "offline", 4)
+        assertEquals(1, retryAll(5))
+        assertEquals(listOf(SharedCopyState.SOURCE_GONE, SharedCopyState.PENDING), states("1", "2"))
+        assertEquals(done, dao.get("d"))
+
+        // Back to the first folder: that approval is the latest then, with its own part.
+        dao.markFailed("2", "offline", 6)
+        enqueue(copy("3", at = 7))
+        dao.markFailed("1", "offline", 8)
+        assertEquals(1, retryAll(9))
+        assertEquals(listOf(SharedCopyState.PENDING, SharedCopyState.SOURCE_GONE), states("1", "2"))
+    }
+
+    @Test
+    fun `regression - a copy that was running at a later approval is left alone and not retried after it`() = runTest {
+        suspend fun status() = dao.observeStatus("SHA256:x", "/photos").first().single().state
+        enqueue(copy("1"))
+        val running = dao.get("1")
+        enqueue(copy("2", at = 3).copy(folder = "20261231 party"))
+        assertEquals(running, dao.get("1"))
+        dao.markDone("2", "/photos/2026/20261231 party/a.jpg", null, 4)
+        dao.markFailed("1", "offline", 5)
+        assertEquals(SharedCopyState.DONE, status())
+        assertEquals(0, retryAll(6))
+    }
+
+    @Test
+    fun `one approval for two folders is retried in both, and only waiting folders are told`() = runTest {
+        enqueue(copy("1"), copy("2").copy(folder = "20261231 party"), copy("3").copy(host = "other", folder = "x"))
+        assertEquals(setOf("20261231", "20261231 party"), dao.pendingFolders("SHA256:x", "/photos").map { it.folder }.toSet())
+        for (id in listOf("1", "2")) dao.markFailed(id, "offline", 2)
+        assertTrue(dao.pendingFolders("SHA256:x", "/photos").isEmpty())
+        assertEquals(2, retryAll(3))
     }
 }

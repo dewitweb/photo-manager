@@ -100,4 +100,14 @@ class ShareQueueTest {
         readable = false
         assertTrue(runCatching { phone.sameSize("a.jpg", 2) }.exceptionOrNull() is SecurityException)
     }
+
+    @Test
+    fun `one approval for two folders is one approval, also while the clock runs on`() = runBlocking<Unit> {
+        backedUp(1)
+        var now = 5L
+        val ticking = ShareQueue(f.copies, f.db.files(), settings, kick = {}, clock = { now++ })
+        ticking.enqueue(target, listOf(item(1), item(1, folder = "20261230")))
+        for (id in f.copies.pendingIds()) f.copies.markFailed(id, "NAS_ERROR", now++)
+        assertEquals(2, ticking.retry(Sha256.of(data(1))))
+    }
 }

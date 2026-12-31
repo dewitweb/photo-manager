@@ -164,7 +164,8 @@ data class NasDeleteMemberEntity(
 
 /**
  * Where a shared copy is; see [SharedCopyDao]. FAILED can be tried again. SOURCE_GONE: the source is gone or no longer has
- * the approved content, so only a new approval queues it again.
+ * the approved content, or a later approval of the same content replaced this one before it was copied. Only a new approval
+ * queues it again.
  */
 enum class SharedCopyState { PENDING, DONE, FAILED, SOURCE_GONE }
 

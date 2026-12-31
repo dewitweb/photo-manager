@@ -163,6 +163,10 @@ import io.github.dewitweb.nasbackup.app.share.ShareCache
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhone
+import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhoneFiles
+import io.github.dewitweb.nasbackup.app.sharedcopy.PhoneEmbeddedDates
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareFolderLister
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposer
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareQueue
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareRunner
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareStarter
@@ -817,6 +821,26 @@ class AppContainer(private val context: Context) {
     /** The user's queue of copies to the shared folder. */
     val sharedCopies: ShareQueue by lazy {
         ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { shareStarter.start() })
+    }
+
+    /** Makes and queues the proposal for photos selected on the phone. */
+    val shareProposer: ShareProposer by lazy {
+        val resolver = context.contentResolver
+        ShareProposer(
+            files = database.files(),
+            copies = database.sharedCopies(),
+            queue = sharedCopies,
+            phone = MediaStoreSharePhoneFiles(
+                scanOne = { MediaStoreScanner(resolver).scanOne(it) },
+                covers = { mediaScope(includeVideos = true) },
+                seesAll = { canReadImages() && canReadVideos() },
+            ),
+            dates = PhoneEmbeddedDates(
+                openPhoto = { f -> openLocal()(BackupFileEntity(f.key, f.source, f.uri, f.name, f.relativePath, f.size, f.modifiedAt, f.capturedAt)).open() },
+                videoText = { f -> PhoneEmbeddedDates.videoDateText(resolver, f.uri, requireOriginal = granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) },
+            ),
+            folders = ShareFolderLister(nasSessions, { settings.current() }, nasLock),
+        )
     }
 
     fun shareRunner() = ShareRunner(

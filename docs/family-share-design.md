@@ -38,7 +38,8 @@ Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de
 /photos/2026/20261231 oudejaarsavond/IMG_1.jpg
 ```
 
-- De dag komt uit de opnamedatum, in de tijdzone van de telefoon. Zie ook **Onzekere datum**.
+- De dag komt uit de opnamedatum. Bij een foto is dat de lokale datum in EXIF, ook als daar een andere tijdzone bij staat: die dag toont een galerij ook. Een video heeft alleen een tijd in UTC, en de dag is dan die in de tijdzone van de telefoon. Zie ook **Onzekere datum**.
+- Kiest de gebruiker zelf een dag, dan gaat die voor elke gevonden datum.
 - De app zoekt in de jaarmap naar mappen die beginnen met de acht cijfers van die dag, gevolgd door het einde, een spatie of een streepje.
 
 | Gevonden | Voorstel |
@@ -46,8 +47,11 @@ Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de
 | Geen | Nieuwe map `jaarmaanddag`, met een optionele omschrijving |
 | Een | Die map, bijvoorbeeld `20250426 koningsdag` |
 | Meer | De gebruiker kiest |
+| Een symbolische link | Melden. De app schrijft niet via een link en maakt niet vanzelf een tweede map. De gebruiker kan een andere map kiezen |
 
-- Foto's van meer dagen: standaard een map per dag. De gebruiker kan ook kiezen voor **een map voor alles**, met de eerste dag als datum. Handig voor een vakantie.
+- Mappen van kopieen die nog wachten tellen mee. Het scherm toont dat zo'n map nog niet op de NAS hoeft te staan.
+- Bij het akkoord kijkt de app nog een keer naar de mappen. Past het voorstel niet meer, of lukt het kijken niet, dan komt er niets in de wachtrij en ziet de gebruiker het nieuwe voorstel of het probleem.
+- Foto's van meer dagen: standaard een map per dag. De gebruiker kan ook kiezen voor **een map voor alles**, met de eerste dag als datum. Elke foto houdt dan zijn eigen opnametijd als bestandstijd. Handig voor een vakantie.
 - De omschrijving wordt alleen bij het delen gevraagd. De app hernoemt later geen mappen, want de galerij ziet de foto's dan als nieuw.
 - De hele mapnaam, dus datum en omschrijving samen, gaat door `RemotePaths.sanitizeSegment`. `/`, `.` en `..` kunnen dus geen andere map aanwijzen en de naam blijft binnen 255 bytes. Een lege omschrijving wordt vooraf weggelaten, anders maakt die functie er `unnamed` van.
 - Bestaat de naam al met andere inhoud, dan krijgt de kopie ` (1)`. Is de inhoud gelijk, dan is de foto al gedeeld en gebeurt er niets.
@@ -61,7 +65,7 @@ Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de
 | Alleen `DATE_TAKEN` van de telefoon of de datum in de index | Tonen als suggestie, de gebruiker bevestigt |
 | Alleen een maandmap (`2026/12`) of niets | De gebruiker kiest een dag |
 
-De datum van de telefoon en de index is geen bewijs. Zonder opnamedatum bewaart de app daar de wijzigingstijd, en na terugzetten kan het de eerste dag van de maandmap zijn. Een WhatsApp-foto uit april kwam dan in een map van juni. De app leest de datum daarom bij het delen uit het bestand. Een galerij doet dat ook, dus map en galerij tonen dezelfde dag. De bestandstijd krijgt dezelfde datum als de map.
+De datum van de telefoon en de index is geen bewijs. Zonder opnamedatum bewaart de app daar de wijzigingstijd, en na terugzetten kan het de eerste dag van de maandmap zijn. Een WhatsApp-foto uit april kwam dan in een map van juni. De app leest de datum daarom bij het delen uit het bestand. Een galerij doet dat ook, dus map en galerij tonen dezelfde dag. De bestandstijd is het moment van de opname, met de tijdzone uit EXIF als die er is. Is alleen de dag bekend, dan is het 12:00 uur op die dag.
 
 Het scherm toont altijd de mappen voordat er iets wordt gekopieerd.
 
@@ -114,7 +118,7 @@ Tabel `shared_copies`: id (tekst, UUID), `partId`, host, gedeelde map, SHA-256, 
 ```text
 PENDING -> DONE
         -> FAILED        (opnieuw proberen kan)
-        -> SOURCE_GONE   (bron weg of gewijzigd)
+        -> SOURCE_GONE   (bron weg of gewijzigd, of vervangen door een later akkoord)
 ```
 
 - Het akkoord van de gebruiker en de gekozen map staan vast in de tabel voordat er iets wordt geschreven.
@@ -122,6 +126,7 @@ PENDING -> DONE
 - Er loopt maar een `ShareRunner` tegelijk, achter een eigen mutex voor het hele proces. Die mutex omvat het lezen van de regel, het kopieren en het opslaan van het resultaat. Hij gaat pas open als het netwerkwerk echt is gestopt, ook na afbreken. Alleen de runner haalt een regel uit `PENDING`. Anders kan een oude poging een nieuwe afronden.
 - De runner leest de regel opnieuw onder de mutex, vlak voor het kopieren.
 - Is de foto op de telefoon verplaatst, dan zoekt de runner het origineel op SHA-256 voordat hij `SOURCE_GONE` meldt.
+- Alleen het laatste akkoord voor een foto telt. Was hij mislukt en kiest de gebruiker een andere map, dan vervalt de oude regel (`SOURCE_GONE`), zodat opnieuw proberen hem niet terughaalt.
 - Deelt de gebruiker een foto opnieuw die al wacht, dan verandert de regel niet en zegt de app dat hij al wacht.
 - Meldt de runner `SOURCE_GONE`, dan verwijdert hij eerst het eigen `.part`-bestand van die regel. Lukt dat niet, dan blijft de uitkomst gelijk.
 - `partId` is uniek in de tabel.
