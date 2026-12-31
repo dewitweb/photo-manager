@@ -111,6 +111,11 @@ PENDING -> DONE
 
 - Het akkoord van de gebruiker en de gekozen map staan vast in de tabel voordat er iets wordt geschreven.
 - De worker draait op wifi en houdt `nasLock` per bestand vast, niet voor de hele lijst.
+- Er loopt maar een `ShareRunner` tegelijk, achter een eigen mutex voor het hele proces. Die mutex omvat het lezen van de regel, het kopieren en het opslaan van het resultaat. Hij gaat pas open als het netwerkwerk echt is gestopt, ook na afbreken. Alleen de runner haalt een regel uit `PENDING`. Anders kan een oude poging een nieuwe afronden.
+- De runner leest de regel opnieuw onder de mutex, vlak voor het kopieren.
+- Is de foto op de telefoon verplaatst, dan zoekt de runner het origineel op SHA-256 voordat hij `SOURCE_GONE` meldt.
+- Deelt de gebruiker een foto opnieuw die al wacht, dan verandert de regel niet en zegt de app dat hij al wacht.
+- `partId` is uniek in de tabel.
 - Een lopende back-up houdt `nasLock` vast tot hij klaar is. Delen wacht dan, en het scherm toont dat. Een verwijderopdracht die tijdens het delen start, stopt met `BUSY` en probeert het later opnieuw. Dat is bestaand gedrag.
 - Stopt de app na het hernoemen maar voor `DONE`, dan vindt de volgende poging gelijke inhoud op het doel en wordt het `DONE`.
 - Delen twee telefoons tegelijk een bestand met dezelfde naam, dan faalt het tweede hernoemen. `UploadEngine` probeert dat niet opnieuw. `ShareRunner` doet dat wel, hooguit drie keer, en zoekt dan een nieuwe vrije naam.
