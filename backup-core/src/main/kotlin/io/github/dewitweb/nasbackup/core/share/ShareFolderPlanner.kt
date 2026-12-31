@@ -55,6 +55,7 @@ class ShareFolderPlanner(private val zone: ZoneId) {
     fun propose(day: LocalDate, existingFolders: List<String>): ShareFolderProposal {
         val prefix = compactDate(day)
         val matches = existingFolders
+            .filter { it.none { c -> c == '\\' || c == '\u0000' } }
             .filter { it.startsWith(prefix) && (it.length == DATE_LENGTH || it[DATE_LENGTH] == ' ' || it[DATE_LENGTH] == '-') }
             .distinct()
             .sorted()

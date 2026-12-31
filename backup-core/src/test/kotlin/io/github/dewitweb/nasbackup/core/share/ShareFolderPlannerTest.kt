@@ -34,6 +34,16 @@ class ShareFolderPlannerTest {
     }
 
     @Test
+    fun `ignores existing folders with a backslash or NUL, which cannot be used on the NAS`() {
+        assertEquals(ShareFolderProposal.New("20250426"), planner.propose(koningsdag, listOf("20250426 a\\b")))
+        assertEquals(ShareFolderProposal.New("20250426"), planner.propose(koningsdag, listOf("20250426 a\u0000b")))
+        assertEquals(
+            ShareFolderProposal.Existing("20250426 normal"),
+            planner.propose(koningsdag, listOf("20250426 a\\b", "20250426 normal")),
+        )
+    }
+
+    @Test
     fun `lets the user choose between several matching folders, sorted`() {
         val proposal = planner.propose(koningsdag, listOf("20250426-feest", "20250426 zon", "20250426"))
         assertEquals(ShareFolderProposal.Choose(listOf("20250426", "20250426 zon", "20250426-feest")), proposal)
