@@ -363,6 +363,7 @@
     <string name="diff_note_ack_unrecorded">De NAS meldt dat het bestand is verwijderd, maar de app kon dit niet opslaan.</string>
     <string name="diff_note_user_cancelled">Door jou geannuleerd.</string>
     <string name="diff_note_not_durable">De app kon de opdracht niet veilig opslaan en heeft niets naar de NAS verzonden. Er is niets verwijderd.</string>
+    <string name="diff_note_in_shared_folder">Dit bestand staat in de gedeelde map, of die map is niet goed ingesteld. Het verwijderen wacht en gaat verder als de gedeelde map verandert. Annuleer om het bestand te houden.</string>
     <string name="diff_wait_offline">Wacht tot de NAS bereikbaar is</string>
     <string name="diff_wait_wifi">Wacht op wifi</string>
     <string name="diff_wait_busy">Wacht tot andere acties klaar zijn</string>
@@ -720,4 +721,22 @@
     <string name="nas_original_delete_confirm">Origineel verwijderen</string>
     <string name="nas_original_changed">Het origineel kon niet worden gecontroleerd en is behouden.</string>
     <string name="nas_original_possible">Dit NAS-bestand kan een geïndexeerd origineel zijn. Na controle van de inhoud en gedeelde verwijzingen wordt het op de NAS verwijderd.</string>
+
+    <!-- Copies to the shared folder -->
+    <string name="shared_copy_title">Kopiëren naar gedeelde map</string>
+    <string name="shared_copy_waiting_backup">Wacht tot ander werk met de NAS klaar is</string>
+    <string name="shared_copy_result">Gekopieerd: %1$d. Niet gekopieerd: %2$d. Wacht nog: %3$d.</string>
+    <string name="shared_copy_problem_not_set_up">De gedeelde map is niet goed ingesteld. Er is niets gekopieerd.</string>
+    <string name="shared_copy_problem_risk">De waarschuwing in de app is niet aanvaard. Er is niets gekopieerd.</string>
+    <string name="shared_copy_problem_nas_changed">De NAS in de instellingen is een andere dan bij je keuze. Kies de foto opnieuw om die naar deze NAS te kopiëren.</string>
+    <string name="shared_copy_problem_folder_changed">De gedeelde map in de instellingen is een andere dan bij je keuze. Kies de foto opnieuw om die naar deze map te kopiëren.</string>
+    <string name="shared_copy_problem_not_backed_up">Er is geen bewezen back-up van dit bestand in de ingestelde back-upmap. Maak eerst een back-up en probeer het opnieuw.</string>
+    <string name="shared_copy_problem_folder_missing">De gedeelde map staat niet op de NAS. Controleer de naam van de map en of de schijf is aangesloten, en probeer het opnieuw.</string>
+    <string name="shared_copy_problem_refused">De app mag op deze plaats in de gedeelde map niet schrijven.</string>
+    <string name="shared_copy_problem_name_taken">De naam werd steeds door een ander bestand gebruikt. Probeer het opnieuw.</string>
+    <string name="shared_copy_problem_source_missing">Het origineel staat niet meer op de telefoon. Er is niets gekopieerd.</string>
+    <string name="shared_copy_problem_source_changed">Het bestand op de telefoon is veranderd na je keuze. Kies het opnieuw.</string>
+    <string name="shared_copy_problem_source_unreadable">Het bestand op de telefoon kan nu niet worden gelezen. Controleer de toegang tot foto\'s en de geheugenkaart, en probeer het opnieuw.</string>
+    <string name="shared_copy_problem_nas_error">De NAS gaf een fout bij dit bestand. Probeer het opnieuw.</string>
+    <string name="shared_copy_problem_unexpected">Kopiëren is mislukt door een onverwachte fout. Probeer het opnieuw.</string>
 </resources>

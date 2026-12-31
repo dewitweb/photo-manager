@@ -166,6 +166,17 @@ class DifferencesScreenTest {
     }
 
     @Test
+    fun a_delete_that_waits_for_the_shared_folder_says_so_and_can_be_cancelled() {
+        val intents = listOf(intent("s", IntentState.BLOCKED, IntentNote.IN_SHARED_FOLDER))
+        show(DifferencesUiState(snapshot = DiffSnapshot(checkedAt = 1, scannedAt = 1, entries = emptyList()), intents = intents))
+        val text = compose.activity.getString(io.github.dewitweb.nasbackup.app.R.string.diff_note_in_shared_folder)
+        compose.onNodeWithTag("differences").performScrollToNode(hasTestTag("diffCancel:s"))
+        compose.onNodeWithText(text, substring = true).assertExists()
+        compose.onNodeWithTag("diffCancel:s").performClick()
+        assertEquals(listOf("cancel:s"), clicks)
+    }
+
+    @Test
     fun only_unsent_requests_can_be_cancelled_and_a_sent_review_only_closes() {
         val intents = listOf(
             intent("w", IntentState.WAITING),

@@ -22,7 +22,7 @@ data class SharedCopyStatus(
 enum class EnqueueResult { ADDED, APPROVED_AGAIN, ALREADY_WAITING }
 
 /**
- * Queue and record of the copies in the family folder. Every change is compare-and-set on the state. Of one approved copy
+ * Queue and record of the copies in the shared folder. Every change is compare-and-set on the state. Of one approved copy
  * (host, shared folder, year folder, folder, content and name) at most one row is not DONE.
  */
 @Dao
@@ -74,6 +74,10 @@ interface SharedCopyDao {
     @Query("SELECT * FROM shared_copies WHERE state = 'PENDING' ORDER BY created_at, id LIMIT 1")
     suspend fun nextPending(): SharedCopyEntity?
 
+    /** Every waiting copy, the one that waits longest first. */
+    @Query("SELECT id FROM shared_copies WHERE state = 'PENDING' ORDER BY created_at, id")
+    suspend fun pendingIds(): List<String>
+
     @Query(
         "UPDATE shared_copies SET state = 'DONE', final_path = :finalPath, time_problem = :timeProblem, error = NULL, " +
             "updated_at = :at WHERE id = :id AND state = 'PENDING'",
@@ -89,6 +93,13 @@ interface SharedCopyDao {
     /** The user tries a FAILED copy again as it was approved. */
     @Query("UPDATE shared_copies SET state = 'PENDING', error = NULL, updated_at = :at WHERE id = :id AND state = 'FAILED'")
     suspend fun retry(id: String, at: Long): Int
+
+    /** Like [retry], for every FAILED copy of the content [sha256] in this shared folder. */
+    @Query(
+        "UPDATE shared_copies SET state = 'PENDING', error = NULL, updated_at = :at " +
+            "WHERE host = :host AND shared_dir = :sharedDir AND sha256 = :sha256 AND state = 'FAILED'",
+    )
+    suspend fun retryContent(host: String, sharedDir: String, sha256: String, at: Long): Int
 
     /** One status per content in this shared folder: waiting when any copy of it waits, else its latest result. */
     @Query(

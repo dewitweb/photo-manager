@@ -363,6 +363,7 @@
     <string name="diff_note_ack_unrecorded">The NAS reports the file as deleted, but the app could not record it.</string>
     <string name="diff_note_user_cancelled">Cancelled by you.</string>
     <string name="diff_note_not_durable">The app could not save the request safely and sent nothing to the NAS. Nothing was deleted.</string>
+    <string name="diff_note_in_shared_folder">This file is in the shared folder, or that folder is not set up correctly. The delete waits and continues when the shared folder changes. Cancel to keep the file.</string>
     <string name="diff_wait_offline">Waiting until the NAS can be reached</string>
     <string name="diff_wait_wifi">Waiting for Wi-Fi</string>
     <string name="diff_wait_busy">Waiting until other actions are done</string>
@@ -718,4 +719,22 @@
     <string name="nas_original_delete_confirm">Delete original</string>
     <string name="nas_original_changed">The original could not be checked. It was kept.</string>
     <string name="nas_original_possible">This NAS file may be an indexed original. Deletion removes it in place after its identity and shared references are checked.</string>
+
+    <!-- Copies to the shared folder -->
+    <string name="shared_copy_title">Copy to shared folder</string>
+    <string name="shared_copy_waiting_backup">Waiting for other work with the NAS to finish</string>
+    <string name="shared_copy_result">Copied: %1$d. Not copied: %2$d. Still waiting: %3$d.</string>
+    <string name="shared_copy_problem_not_set_up">The shared folder is not set up correctly. Nothing was copied.</string>
+    <string name="shared_copy_problem_risk">The warning in the app is not accepted. Nothing was copied.</string>
+    <string name="shared_copy_problem_nas_changed">The NAS in the settings is not the one you chose the photo for. Choose the photo again to copy it to this NAS.</string>
+    <string name="shared_copy_problem_folder_changed">The shared folder in the settings is not the one you chose the photo for. Choose the photo again to copy it to this folder.</string>
+    <string name="shared_copy_problem_not_backed_up">There is no proven backup of this file in the backup folder that is set up. Back it up first and try again.</string>
+    <string name="shared_copy_problem_folder_missing">The shared folder is not on the NAS. Check the folder name and whether the disk is connected, and try again.</string>
+    <string name="shared_copy_problem_refused">The app may not write at this place in the shared folder.</string>
+    <string name="shared_copy_problem_name_taken">Another file took the name each time. Try again.</string>
+    <string name="shared_copy_problem_source_missing">The original is no longer on the phone. Nothing was copied.</string>
+    <string name="shared_copy_problem_source_changed">The file on the phone changed after you chose it. Choose it again.</string>
+    <string name="shared_copy_problem_source_unreadable">The file on the phone cannot be read now. Check the access to photos and the memory card, and try again.</string>
+    <string name="shared_copy_problem_nas_error">The NAS reported an error for this file. Try again.</string>
+    <string name="shared_copy_problem_unexpected">Copying failed because of an unexpected error. Try again.</string>
 </resources>

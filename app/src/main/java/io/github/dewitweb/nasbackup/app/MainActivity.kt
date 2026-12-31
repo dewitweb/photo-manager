@@ -159,7 +159,12 @@ class MainActivity : ComponentActivity() {
         // a cold start): a pending install is shown, and after Android's "install unknown apps" screen the update goes on.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                container.riskAccepted.collect { accepted -> if (accepted == true) container.updates.onResumed() }
+                container.riskAccepted.collect { accepted ->
+                    if (accepted == true) {
+                        container.updates.onResumed()
+                        container.resumeSharedCopies()
+                    }
+                }
             }
         }
         setContent {

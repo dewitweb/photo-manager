@@ -30,6 +30,10 @@ object BackupNotifications {
 
     /** Queued NAS deletes run; see [io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker]. */
     const val ID_NAS_DELETE = 8
+
+    /** Copies to the shared folder; see [io.github.dewitweb.nasbackup.app.sharedcopy.ShareWorker]. 9 is the NAS index. */
+    const val ID_SHARED_COPY_PROGRESS = 10
+    const val ID_SHARED_COPY_RESULT = 11
     const val CHANNEL_UPDATES = "app_updates"
 
     fun createChannels(context: Context) {
@@ -87,6 +91,17 @@ object BackupNotifications {
         NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(context.getString(R.string.restore_finished_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
+
+    /** The one result of copying to the shared folder; a newer one replaces it. */
+    fun sharedCopyResult(context: Context, text: String) =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle(context.getString(R.string.shared_copy_title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)

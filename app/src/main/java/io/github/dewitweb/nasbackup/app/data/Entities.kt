@@ -167,7 +167,7 @@ data class NasDeleteMemberEntity(
 enum class SharedCopyState { PENDING, DONE, FAILED, SOURCE_GONE }
 
 /**
- * One copy the user approved for the family folder [sharedDir] on [host], in [yearFolder]/[folder]. It is never evidence
+ * One copy the user approved for the shared folder [sharedDir] on [host], in [yearFolder]/[folder]. It is never evidence
  * of a backup: nothing that decides on uploads, "safe on the NAS" or deletes may read this table. DONE means copied at
  * that moment; somebody else may have removed the copy since. Database backups never carry it.
  */

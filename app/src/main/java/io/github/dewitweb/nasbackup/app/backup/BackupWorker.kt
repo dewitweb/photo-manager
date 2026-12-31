@@ -66,8 +66,11 @@ class BackupWorker(
                 // The progress of the stopped run says nothing about the new target.
                 onRestart = { showProgress(0, 0, null) },
             ) { settings -> backUp(dbBackup, settings) }
-            // The NAS was reachable: queued NAS deletes may go on now (nothing starts when none is queued).
-            if (result is Result.Success) container.kickNasDeletes()
+            // The NAS was reachable: queued NAS deletes and shared copies may go on now (nothing starts when none is queued).
+            if (result is Result.Success) {
+                container.kickNasDeletes()
+                container.resumeSharedCopies()
+            }
             result
         }
     }

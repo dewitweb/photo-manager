@@ -210,6 +210,13 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE sha256 = :sha256 AND `key` != :key AND status = 'DONE' AND remote_path IS NOT NULL")
     suspend fun otherDone(sha256: String, key: String): List<BackupFileEntity>
 
+    /** Files with this content that were backed up and whose NAS copy is not known to be missing; also ones gone from the phone. */
+    @Query(
+        "SELECT * FROM backup_files WHERE sha256 = :sha256 AND size = :size AND status IN ('DONE', 'PHONE_GONE') " +
+            "AND remote_path IS NOT NULL AND last_error IS NOT '$IMPORT_UNSETTLED' ORDER BY `key`",
+    )
+    suspend fun backedUp(sha256: String, size: Long): List<BackupFileEntity>
+
     /** Files missing on the phone that the user was not told about yet. */
     @Query("SELECT COUNT(*) FROM backup_files WHERE status = 'PHONE_GONE' AND last_error IS NULL")
     suspend fun countNewPhoneGone(): Int

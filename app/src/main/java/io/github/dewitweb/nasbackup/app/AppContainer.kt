@@ -162,6 +162,10 @@ import io.github.dewitweb.nasbackup.app.share.NasShareDownloader
 import io.github.dewitweb.nasbackup.app.share.ShareCache
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
+import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhone
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareQueue
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareRunner
+import io.github.dewitweb.nasbackup.app.sharedcopy.ShareWorker
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -807,6 +811,47 @@ class AppContainer(private val context: Context) {
             NasDeleteWorker.later(WorkManager.getInstance(context), attempt)
         } catch (e: Exception) {
             Log.w(NasDeleteRunner.TAG, "No later run of the queued NAS deletes planned", e)
+        }
+    }
+
+    /** The user's queue of copies to the shared folder. */
+    val sharedCopies: ShareQueue by lazy {
+        ShareQueue(database.sharedCopies(), database.files(), settings.settings, kick = { startSharedCopies() })
+    }
+
+    fun shareRunner() = ShareRunner(
+        copies = database.sharedCopies(),
+        files = database.files(),
+        settings = { settings.current() },
+        riskAccepted = ::awaitRiskAccepted,
+        phone = MediaStoreSharePhone(
+            scan = { MediaStoreScanner(context.contentResolver).scan(includeVideos = true) },
+            readable = { MediaStoreScanner.readable(canReadImages(), canReadVideos(), includeVideos = true) },
+            covers = { mediaScope(includeVideos = true) },
+            originals = { granted(Manifest.permission.ACCESS_MEDIA_LOCATION) },
+            openFile = { openLocal()(it) },
+        ),
+        connect = { configs -> nasConnector(configs)() },
+        nasLock = nasLock,
+        networkAllowed = { BackupScheduler.conditionsMet(context, it.copy(chargingOnly = false)) },
+    )
+
+    /** Queues a run of the waiting shared copies after a running one; [attempt] counts the waits in a row. */
+    suspend fun startSharedCopies(attempt: Int = 0) = withContext(Dispatchers.IO) {
+        ShareWorker.enqueue(WorkManager.getInstance(context), settings.current().wifiOnly, attempt)
+    }
+
+    /** Waiting shared copies go on when no run of them is planned, e.g. after the user solved a problem. Never throws. */
+    fun resumeSharedCopies() {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                if (!awaitRiskAccepted() || database.sharedCopies().nextPending() == null) return@launch
+                ShareWorker.resume(WorkManager.getInstance(context), settings.current().wifiOnly)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(ShareRunner.TAG, "Waiting shared copies not started", e)
+            }
         }
     }
 
