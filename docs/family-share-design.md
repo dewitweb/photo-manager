@@ -30,7 +30,7 @@ De gedeelde map volgt de bestaande indeling `jaar/jaarmaanddag omschrijving`:
 /photos/2026/20261231 oudejaarsavond/IMG_1.jpg
 ```
 
-- De dag komt uit de opnamedatum, in de tijdzone van de telefoon.
+- De dag komt uit de opnamedatum, in de tijdzone van de telefoon. Zie ook **Onzekere datum**.
 - De app zoekt in de jaarmap naar mappen die beginnen met de acht cijfers van die dag, gevolgd door het einde, een spatie of een streepje.
 
 | Gevonden | Voorstel |
@@ -48,9 +48,12 @@ De gedeelde map volgt de bestaande indeling `jaar/jaarmaanddag omschrijving`:
 
 | Bron van de datum | Gebruik |
 |---|---|
-| Opnamedatum van de telefoon of de index | Gebruiken |
+| Opnamedatum in het bestand zelf (EXIF of videogegevens) | Gebruiken |
 | Datum in de bestandsnaam | Gebruiken, zichtbaar in het voorstel |
+| Alleen `DATE_TAKEN` van de telefoon of de datum in de index | Tonen als suggestie, de gebruiker bevestigt |
 | Alleen een maandmap (`2026/12`) of niets | De gebruiker kiest een dag |
+
+De datum van de telefoon en de index is geen bewijs. Zonder opnamedatum bewaart de app daar de wijzigingstijd, en na terugzetten kan het de eerste dag van de maandmap zijn. Een WhatsApp-foto uit april kwam dan in een map van juni. De app leest de datum daarom bij het delen uit het bestand. Een galerij doet dat ook, dus map en galerij tonen dezelfde dag. De bestandstijd krijgt dezelfde datum als de map.
 
 Het scherm toont altijd de mappen voordat er iets wordt gekopieerd.
 
@@ -125,6 +128,7 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 
 ## Tests
 
+- `IMG-20250426-WA0001.jpg` zonder opnamedatum en met een wijzigingstijd in juni komt in `20250426`. Een datum uit alleen de index vraagt om bevestiging.
 - Planner: geen, een en meer mappen, `20250426koningsdag` telt niet mee, jaarwisseling, tijdzone, schrikkeldag, onbekende datum.
 - Omschrijving met `/`, `..`, leeg, spaties en emoji.
 - Een gedeelde kopie maakt een foto niet "veilig op de NAS" en geeft geen verwijderen vrij.
