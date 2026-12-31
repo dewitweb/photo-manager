@@ -67,6 +67,7 @@ class ShareProposerTest {
         folders = ShareFolderLister(
             NasSessionProvider({ f.settings }, scope, { configs -> { f.connect(configs) } }), { f.settings }, f.nasLock, lockWaitMillis = 50,
         ),
+        nas = { _, _, _ -> error("not asked for phone photos") },
         zone = { zone },
         clock = { Instant.parse("2027-01-02T12:00:00Z").toEpochMilli() },
     )

@@ -183,6 +183,7 @@ class ShareRunnerTest {
     fun `a photo that changed after the approval leaves no folder`() = runBlocking<Unit> {
         f.approved(1)
         f.phone.content["content://media/1"] = data(5)
+        nas.put("/photo/2026/12/1.jpg", data(5))
         run()
         assertEquals(SharedCopyState.SOURCE_GONE to ShareProblem.SOURCE_CHANGED, f.state(1) to f.problem(1))
         assertTrue(nas.dirs.none { it.startsWith("/photos/") })
@@ -194,6 +195,7 @@ class ShareRunnerTest {
         f.approved(1)
         f.phone.content["content://media/1"] = data(5)
         f.phone.originals = false
+        f.loseBackup(1)
         run()
         assertEquals(SharedCopyState.FAILED to ShareProblem.SOURCE_UNREADABLE, f.state(1) to f.problem(1))
     }
@@ -220,6 +222,7 @@ class ShareRunnerTest {
         f.approved(1)
         f.approved(2)
         f.phone.content.clear()
+        for (n in 1..2) f.loseBackup(n)
         // From a restored database backup: a record without a phone file.
         f.db.files().upsert(listOf(f.file(2, data(2)).copy(uri = "")))
         run()
@@ -242,6 +245,7 @@ class ShareRunnerTest {
             f.phone.apply { failure = null; scanFailure = null; sees = true; listed.clear() }
             if (i == 0) f.approved(1) else f.copies.retry("1", 5)
             f.phone.content["content://media/1"] = data(1)
+            f.loseBackup(1)
             case()
             run()
             assertEquals("$i", SharedCopyState.FAILED to ShareProblem.SOURCE_UNREADABLE, f.state(1) to f.problem(1))
@@ -508,11 +512,12 @@ class ShareRunnerTest {
     fun `a photo that changes while it is read is tried again by the user, not called gone`() = runBlocking<Unit> {
         f.approved(1)
         f.phone.failure = LocalFileException("grew while uploading")
+        f.loseBackup(1)
         run()
         assertEquals(SharedCopyState.FAILED to ShareProblem.SOURCE_UNREADABLE, f.state(1) to f.problem(1))
     }
 
-    /** Leaves a part of photo 1 on the NAS and takes the photo off the phone. */
+    /** Leaves a part of photo 1 on the NAS and takes the photo off the phone and its backup off the NAS. */
     private suspend fun partWithoutSource() {
         f.approved(1, data(1, 300_000))
         nas.dropAfterBytes = nas.bytesWritten + 200_000
@@ -522,6 +527,7 @@ class ShareRunnerTest {
         nas.failConnects = 0
         assertEquals(setOf("$DAY/.nas-backup-part-1.part"), f.shared().keys)
         f.phone.content.clear()
+        f.loseBackup(1)
     }
 
     @Test
@@ -610,6 +616,7 @@ class ShareRunnerTest {
     @Test
     fun `regression - a backup that is missing on the NAS does not mean that the phone file is gone`() = runBlocking<Unit> {
         val data = f.approved(1)
+        f.loseBackup(1)
         f.phone.content.clear()
         f.phone.sees = false
         // The content is proven by another record that has no phone file.

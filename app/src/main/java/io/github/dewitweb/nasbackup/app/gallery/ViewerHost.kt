@@ -77,9 +77,10 @@ fun ViewerHost(
     snackbar: SnackbarHostState,
     share: ShareController,
     onClose: () -> Unit,
-    /** Copies the phone file with this key to the shared folder; not offered when null. */
-    onCopyToShared: ((key: String) -> Unit)? = null,
-    sharedCopyOf: (key: String) -> Flow<SharePhotoStatus?> = { flowOf(null) },
+    /** Copies the shown file to the shared folder: the phone file with this key, or in a NAS viewer the NAS file with this path. Not offered when null. */
+    onCopyToShared: ((id: String) -> Unit)? = null,
+    /** The status of the file that [onCopyToShared] gets. */
+    sharedCopyOf: (id: String) -> Flow<SharePhotoStatus?> = { flowOf(null) },
     onRetrySharedCopy: suspend (sha256: String) -> Unit = {},
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
@@ -193,12 +194,10 @@ fun ViewerHost(
         search = nasState.search.takeIf { request.lockScope == LockScope.NAS },
         onSearchOnPhone = { item -> if (request.lockScope == LockScope.NAS) nas.searchOnPhone(item.id) },
         onCancelSearch = { if (request.lockScope == LockScope.NAS) nas.cancelSearch() },
-        onCopyToShared = onCopyToShared?.takeIf { request.lockScope == LockScope.PHONE }?.let { copy -> { item -> copy(item.id) } },
+        onCopyToShared = onCopyToShared?.let { copy -> { item -> copy(item.id) } },
         sharedCopy = { item ->
-            if (request.lockScope == LockScope.PHONE) {
-                val shown by remember(item.id) { sharedCopyOf(item.id) }.collectAsStateWithLifecycle(initialValue = null)
-                shown?.let { SharedCopyLine(item.id, it.status, onRetry = { scope.launch { onRetrySharedCopy(it.sha256) } }) }
-            }
+            val shown by remember(item.id) { sharedCopyOf(item.id) }.collectAsStateWithLifecycle(initialValue = null)
+            shown?.let { SharedCopyLine(item.id, it.status, onRetry = { scope.launch { onRetrySharedCopy(it.sha256) } }) }
         },
     )
 

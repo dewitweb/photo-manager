@@ -11,10 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -84,10 +81,10 @@ class ShareDatesTest {
             openPhoto = { ByteArrayInputStream(content[it.name] ?: throw FileNotFoundException(it.name)) },
             videoText = { if (it.name == "a.mp4") "20261231T120000.000Z" else null },
         )
-        content["a.jpg"] = jpeg(0x9003 to "2026:12:31 23:30:00")
-        content["offset.jpg"] = jpeg(0x9003 to "2026:12:31 23:30:00", 0x9011 to "+03:00")
-        content["scan.jpg"] = jpeg(0x9004 to "2026:12:31 23:30:00")
-        content["damaged.jpg"] = jpeg(0x9003 to "2026:12:31 23:30:00").copyOf(30)
+        content["a.jpg"] = exifJpeg(0x9003 to "2026:12:31 23:30:00")
+        content["offset.jpg"] = exifJpeg(0x9003 to "2026:12:31 23:30:00", 0x9011 to "+03:00")
+        content["scan.jpg"] = exifJpeg(0x9004 to "2026:12:31 23:30:00")
+        content["damaged.jpg"] = exifJpeg(0x9003 to "2026:12:31 23:30:00").copyOf(30)
         content["text.jpg"] = "no photo".toByteArray()
 
         assertEquals(embedded("2026-12-31", "2026-12-31T22:30:00Z"), reader.read(file("a.jpg"), zone))
@@ -95,29 +92,5 @@ class ShareDatesTest {
         for (name in listOf("scan.jpg", "damaged.jpg", "text.jpg", "b.mp4")) assertNull(name, reader.read(file(name), zone))
         assertEquals(embedded("2026-12-31", "2026-12-31T12:00:00Z"), reader.read(file("a.mp4"), zone))
         assertTrue(runCatching { reader.read(file("gone.jpg"), zone) }.exceptionOrNull() is FileNotFoundException)
-    }
-
-    /** A JPEG without a picture, with these text tags in its Exif folder. */
-    private fun jpeg(vararg tags: Pair<Int, String>): ByteArray {
-        val texts = tags.map { (it.second + "\u0000").toByteArray() }
-        val dataStart = 8 + 18 + 2 + tags.size * 12 + 4
-        val tiff = ByteBuffer.allocate(dataStart + texts.sumOf { it.size }).order(ByteOrder.LITTLE_ENDIAN)
-        tiff.put("II".toByteArray()).putShort(42).putInt(8)
-        tiff.putShort(1).putShort(0x8769.toShort()).putShort(4).putInt(1).putInt(26).putInt(0)
-        tiff.putShort(tags.size.toShort())
-        var at = dataStart
-        tags.forEachIndexed { i, (tag, _) ->
-            tiff.putShort(tag.toShort()).putShort(2).putInt(texts[i].size).putInt(at)
-            at += texts[i].size
-        }
-        tiff.putInt(0)
-        texts.forEach(tiff::put)
-        val segment = "Exif\u0000\u0000".toByteArray() + tiff.array()
-        return ByteArrayOutputStream().apply {
-            write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE1.toByte()))
-            write(ByteBuffer.allocate(2).putShort((segment.size + 2).toShort()).array())
-            write(segment)
-            write(byteArrayOf(0xFF.toByte(), 0xD9.toByte()))
-        }.toByteArray()
     }
 }

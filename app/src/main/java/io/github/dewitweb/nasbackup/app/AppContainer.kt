@@ -165,6 +165,7 @@ import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhone
 import io.github.dewitweb.nasbackup.app.sharedcopy.MediaStoreSharePhoneFiles
 import io.github.dewitweb.nasbackup.app.sharedcopy.PhoneEmbeddedDates
+import io.github.dewitweb.nasbackup.app.sharedcopy.SftpShareNasFiles
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareFolderLister
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposalViewModel
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposer
@@ -841,6 +842,7 @@ class AppContainer(private val context: Context) {
                 videoText = { f -> PhoneEmbeddedDates.videoDateText(resolver, f.uri, requireOriginal = granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) },
             ),
             folders = ShareFolderLister(nasSessions, { settings.current() }, nasLock),
+            nas = SftpShareNasFiles(nasSessions),
         )
     }
 
@@ -852,6 +854,7 @@ class AppContainer(private val context: Context) {
             val current = settings.current()
             current.problems().isEmpty().also { if (it) startBackup(current) }
         },
+        prepareFromNas = { paths, progress -> settings.current().let { shareProposer.prepareFromNas(paths, it, it.shareLayout, progress) } },
     )
 
     fun shareRunner() = ShareRunner(

@@ -56,8 +56,12 @@ class ShareProposalViewModelTest {
     private var backupStarts = true
     private val done = ShareSubmission.Done(ShareSubmitResult(1, 0, 0, emptyList()))
 
+    private val nasPrepares = mutableListOf<List<String>>()
+    private val dispatcher = UnconfinedTestDispatcher()
+    private var settleMillis = 0L
+
     @Before
-    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    fun setUp() = Dispatchers.setMain(dispatcher)
 
     @After
     fun tearDown() = Dispatchers.resetMain()
@@ -79,6 +83,9 @@ class ShareProposalViewModelTest {
                 submission(p)
             },
             startBackup = { backups++; backupStarts },
+            prepareFromNas = { paths, progress -> nasPrepares += paths; prepared(progress) },
+            clock = { dispatcher.scheduler.currentTime },
+            settleMillis = settleMillis,
         )
     }
 
@@ -352,6 +359,56 @@ class ShareProposalViewModelTest {
         assertFalse(editing().listing)
         vm.edit { it.withNewFolder(LocalDate.of(2025, 5, 1), "x") }
         assertEquals(1, listed.size)
+    }
+
+    @Test
+    fun `regression - a tap just as a listing ends does not approve folders the user has not seen`() {
+        settleMillis = 1_000
+        val gate = CompletableDeferred<Unit>()
+        listing = { gate.await(); YearFolders.Known(listOf("20250501 party")) }
+        vm.start(listOf("a"))
+        assertTrue("nothing was listed on this screen yet", editing().canConfirm)
+        vm.edit { it.withDay(setOf("a"), LocalDate.of(2025, 5, 1)) }
+        gate.complete(Unit)
+
+        assertEquals("20250501 party", editing().proposal.groups.single().folder.name)
+        assertFalse(editing().canConfirm)
+        vm.confirm()
+        dispatcher.scheduler.advanceTimeBy(999)
+        vm.confirm()
+        assertTrue(submitted.isEmpty())
+
+        dispatcher.scheduler.advanceTimeBy(2)
+        assertTrue(editing().canConfirm)
+        assertTrue("no approval by itself", submitted.isEmpty())
+        vm.confirm()
+        assertTrue(vm.state.value is ShareScreenState.Done)
+    }
+
+    @Test
+    fun `a later listing starts the wait again`() {
+        settleMillis = 1_000
+        vm.start(listOf("a"))
+        vm.edit { it.withDay(setOf("a"), LocalDate.of(2025, 5, 1)) }
+        dispatcher.scheduler.advanceTimeBy(600)
+        vm.edit { it.withDay(setOf("a"), LocalDate.of(2024, 5, 1)) }
+        dispatcher.scheduler.advanceTimeBy(600)
+        assertFalse(editing().canConfirm)
+        dispatcher.scheduler.advanceTimeBy(401)
+        assertTrue(editing().canConfirm)
+    }
+
+    @Test
+    fun `photos chosen on the NAS are prepared from there, also when started again`() {
+        prepared = { null }
+        vm.startFromNas(listOf("/photo/a.jpg", "/photo/a.jpg"))
+        vm.start(listOf("b"))
+        vm.restart()
+        assertEquals(List(2) { listOf("/photo/a.jpg") }, nasPrepares)
+        assertTrue(prepares.isEmpty())
+        vm.close()
+        vm.start(listOf("b"))
+        assertEquals(listOf(listOf("b")), prepares)
     }
 
     @Test

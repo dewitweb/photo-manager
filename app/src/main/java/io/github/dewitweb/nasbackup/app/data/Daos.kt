@@ -326,6 +326,10 @@ interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
     suspend fun byRemotePath(remotePath: String): List<BackupFileEntity>
 
+    /** Like [byRemotePath]; emits again after each change. */
+    @Query("SELECT * FROM backup_files WHERE remote_path = :remotePath")
+    fun observeRemotePath(remotePath: String): Flow<List<BackupFileEntity>>
+
     /**
      * Content URIs of local files backed up to [remotePath] (used to see whether a NAS file is still on the phone). Not of a
      * waiting file: its path is of its older copy ([hasOlderCopy]).

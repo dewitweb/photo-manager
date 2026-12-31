@@ -29,7 +29,7 @@ import java.util.UUID
 
 /** One photo with the folder the user approved for it; [sha256] and [size] are of its backup. */
 data class ShareItem(
-    /** [io.github.dewitweb.nasbackup.app.data.BackupFileEntity.key] of the phone file. */
+    /** [io.github.dewitweb.nasbackup.app.data.BackupFileEntity.key] of the phone file; null for a photo chosen on the NAS. */
     val sourceKey: String?,
     val sha256: String,
     val size: Long,
@@ -73,6 +73,11 @@ data class ShareSummary(
     /** Contents that failed for another NAS account or shared folder, with [problemsElsewhere]; they cannot be retried. */
     val failedElsewhere: Int = 0,
     val problemsElsewhere: List<ShareProblem> = emptyList(),
+    /**
+     * False while no shared folder is set up: every failed copy counts as [failedElsewhere] then, also one that can be retried
+     * once sharing is on again.
+     */
+    val canDismissElsewhere: Boolean = false,
 )
 
 /** The entry point of the screens to the copies for the shared folder; [ShareRunner] makes them. */
@@ -140,6 +145,12 @@ class ShareQueue(
         all[sha256]?.let { SharePhotoStatus(sha256!!, it) }
     }.distinctUntilChanged()
 
+    /** Like [statusOf], for the backup at [path] on the NAS; null also when it is not known to be a backup of one content. */
+    fun statusOfBackup(path: String): Flow<SharePhotoStatus?> = combine(files.observeRemotePath(path), statuses) { rows, all ->
+        val sha256 = rows.provenBackup()?.sha256?.lowercase()
+        all[sha256]?.let { SharePhotoStatus(sha256!!, it) }
+    }.distinctUntilChanged()
+
     /** No run starts by itself because the user must solve something first. This is stored, so it is also known after a restart. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val paused: Flow<Boolean> = needsUserSince.distinctUntilChanged().transformLatest { since ->
@@ -154,7 +165,7 @@ class ShareQueue(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val failedElsewhere: Flow<List<FailedCopy>> = target.flatMapLatest { copies.observeFailedElsewhere(it?.host.orEmpty(), it?.sharedDir.orEmpty()) }
 
-    val summary: Flow<ShareSummary> = combine(statuses, wait, paused, failedElsewhere) { all, reason, paused, elsewhere ->
+    val summary: Flow<ShareSummary> = combine(statuses, wait, paused, failedElsewhere, target) { all, reason, paused, elsewhere, target ->
         val failed = all.values.filter { it.state == SharedCopyState.FAILED }
         ShareSummary(
             waiting = all.values.count { it.state == SharedCopyState.PENDING },
@@ -163,6 +174,7 @@ class ShareQueue(
             problems = failed.mapNotNull { it.problem }.distinct().sorted(),
             failedElsewhere = elsewhere.distinctBy { it.sha256 }.size,
             problemsElsewhere = elsewhere.mapNotNull { ShareProblem.of(it.error) }.distinct().sorted(),
+            canDismissElsewhere = elsewhere.isNotEmpty() && target != null,
         )
     }.distinctUntilChanged()
 
@@ -172,10 +184,13 @@ class ShareQueue(
         return copies.retryAll(target.host, target.sharedDir, clock()).also { if (it > 0) start() }
     }
 
-    /** The user has seen what failed for another NAS account or shared folder than the one set up now. Nothing is removed. */
+    /**
+     * The user has seen what failed for another NAS account or shared folder than the one set up now. Nothing is removed. Does
+     * nothing without a shared folder: the copies for the last one could then never be retried; see [ShareSummary.canDismissElsewhere].
+     */
     suspend fun dismissElsewhere(): Int {
-        val target = settings.first().shareTarget()
-        return copies.retireFailedElsewhere(target?.host.orEmpty(), target?.sharedDir.orEmpty())
+        val target = settings.first().shareTarget() ?: return 0
+        return copies.retireFailedElsewhere(target.host, target.sharedDir)
     }
 
     private suspend fun start() {

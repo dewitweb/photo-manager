@@ -63,6 +63,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
+import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.delete.ManageMediaPrompt
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
@@ -79,6 +80,7 @@ import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
 import io.github.dewitweb.nasbackup.app.share.ShareProgressDialog
+import io.github.dewitweb.nasbackup.app.sharedcopy.ProposalWaits
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareProposalScreen
 import io.github.dewitweb.nasbackup.app.sharedcopy.ShareScreenState
 import io.github.dewitweb.nasbackup.app.settings.AppLanguage
@@ -246,6 +248,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(shownTab) { if (shownTab != null) selectTab(shownTab) }
         // The user went from the proposal for shared copies to the settings; it is shown again on every other tab.
         var proposalAside by rememberSaveable { mutableStateOf(false) }
+        // Where the photos of the proposal were chosen.
+        var proposalFromNas by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(shownTab) { if (shownTab != Tab.SETTINGS) proposalAside = false }
         LaunchedEffect(openNasTab, target) {
             if (openNasTab && target != null) {
@@ -293,6 +297,11 @@ class MainActivity : ComponentActivity() {
         val sharedCopyVm = viewModel { container.shareProposalViewModel(startBackup = scheduler::runNow) }
         val sharedCopyState by sharedCopyVm.state.collectAsStateWithLifecycle()
         val proposalWaits = proposalAside && shownTab == Tab.SETTINGS && sharedCopyState != null
+        val returnToProposal = { selectTab(if (proposalFromNas) Tab.NAS else Tab.PHONE) }
+        val startSharedCopies = { ids: List<String>, nas: Boolean ->
+            if (sharedCopyVm.state.value == null) proposalFromNas = nas
+            if (nas) sharedCopyVm.startFromNas(ids) else sharedCopyVm.start(ids)
+        }
         val dbVm = viewModel { container.dbBackupViewModel(onDecided = scheduler::runNow) }
         val missingGroupVm = viewModel { container.missingGroupViewModel(startBackup = scheduler::runNow) }
         val missingGroup by missingGroupVm.state.collectAsStateWithLifecycle()
@@ -493,7 +502,8 @@ class MainActivity : ComponentActivity() {
             val localOnly = target == BackupTargetState.NONE
             Column(Modifier.padding(padding)) {
                 if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { selectTab(Tab.SETTINGS) })
-                if (proposalWaits) ProposalWaitsBanner(onReturn = { selectTab(Tab.PHONE) })
+                // Before the settings, so that Back on one of their pages goes to their menu first.
+                ProposalWaits(proposalWaits, onReturn = returnToProposal)
                 val modifier = Modifier.weight(1f)
                 when (shownTab) {
                     null -> {}
@@ -518,7 +528,7 @@ class MainActivity : ComponentActivity() {
                         modifier = modifier,
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
-                        onCopySelectedToShared = if (canShare) ({ sharedCopyVm.start(phoneVm.state.value.selectedItems.map { it.key }) }) else null,
+                        onCopySelectedToShared = if (canShare) ({ startSharedCopies(phoneVm.state.value.selectedItems.map { it.key }, false) }) else null,
                         backEnabled = sharedCopyState == null,
                     )
                     Tab.NAS -> NasGalleryScreen(
@@ -540,6 +550,7 @@ class MainActivity : ComponentActivity() {
                             nasVm.clearSelection()
                         },
                         onCancelSelection = nasVm::clearSelection,
+                        onCopySelectedToShared = if (canShare) ({ startSharedCopies(nasVm.state.value.selectedMedia.map { it.path }, true) }) else null,
                         onRestore = { nasVm.restore(it.path) },
                         onRestoreSelected = nasVm::restoreSelected,
                         onRestoreFolder = nasVm::restoreFolder,
@@ -645,8 +656,8 @@ class MainActivity : ComponentActivity() {
                 snackbar = snackbar,
                 share = share,
                 onClose = { viewer = null },
-                onCopyToShared = if (canShare) ({ key -> sharedCopyVm.start(listOf(key)) }) else null,
-                sharedCopyOf = container.sharedCopies::statusOf,
+                onCopyToShared = if (canShare) ({ id -> startSharedCopies(listOf(id), request.lockScope == LockScope.NAS) }) else null,
+                sharedCopyOf = if (request.lockScope == LockScope.NAS) container.sharedCopies::statusOfBackup else container.sharedCopies::statusOf,
                 onRetrySharedCopy = { container.sharedCopies.retry(it) },
             )
         }
@@ -661,7 +672,9 @@ class MainActivity : ComponentActivity() {
                 onBackup = sharedCopyVm::backUp,
                 onClose = {
                     // Else the selection stays, to try again.
-                    if (state is ShareScreenState.Done && state.result.queued > 0) phoneVm.clearSelection()
+                    if (state is ShareScreenState.Done && state.result.queued > 0) {
+                        if (proposalFromNas) nasVm.clearSelection() else phoneVm.clearSelection()
+                    }
                     sharedCopyVm.close()
                 },
                 onAcknowledge = sharedCopyVm::acknowledge,
@@ -812,17 +825,6 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.check_nas_settings), Modifier.weight(1f))
                 TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.status_go_to_settings)) }
-            }
-        }
-    }
-
-    /** On the settings, while the proposal for shared copies waits. */
-    @Composable
-    private fun ProposalWaitsBanner(onReturn: () -> Unit) {
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("proposalWaits")) {
-            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.shared_copy_proposal_waits), Modifier.weight(1f))
-                TextButton(onClick = onReturn) { Text(stringResource(R.string.shared_copy_proposal_return)) }
             }
         }
     }

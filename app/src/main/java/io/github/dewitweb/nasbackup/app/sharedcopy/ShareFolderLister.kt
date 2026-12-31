@@ -99,7 +99,7 @@ class ShareFolderLister(
             throw e
         } catch (e: Exception) {
             Log.w(ShareRunner.TAG, "No NAS connection to list shared folders: ${e.javaClass.simpleName}")
-            if (e.needsUser()) ShareListProblem.NEEDS_USER else ShareListProblem.UNREACHABLE
+            if (e.needsNasUser()) ShareListProblem.NEEDS_USER else ShareListProblem.UNREACHABLE
         }
     }
 
@@ -126,14 +126,16 @@ class ShareFolderLister(
             if (locked) nasLock.unlock()
         }
     }
-
-    private fun isAlive(nas: RemoteFs) = try {
-        nas.stat("/")
-        true
-    } catch (_: IOException) {
-        false
-    }
-
-    private fun Exception.needsUser() = this is NasNotConfiguredException || this is RiskNotAcceptedException ||
-        this is AuthenticationFailedException || this is UnknownHostKeyException || this is HostKeyMismatchException
 }
+
+/** Whether the connection [nas] still works. */
+internal fun isAlive(nas: RemoteFs) = try {
+    nas.stat("/")
+    true
+} catch (_: IOException) {
+    false
+}
+
+/** Only the user can solve this: the login, the NAS key or incomplete settings. */
+internal fun Exception.needsNasUser() = this is NasNotConfiguredException || this is RiskNotAcceptedException ||
+    this is AuthenticationFailedException || this is UnknownHostKeyException || this is HostKeyMismatchException

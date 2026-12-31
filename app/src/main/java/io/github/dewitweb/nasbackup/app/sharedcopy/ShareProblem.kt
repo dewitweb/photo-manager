@@ -25,6 +25,9 @@ enum class ShareProblem(@StringRes val text: Int) {
     NAME_TAKEN(R.string.shared_copy_problem_name_taken),
     SOURCE_MISSING(R.string.shared_copy_problem_source_missing),
     SOURCE_CHANGED(R.string.shared_copy_problem_source_changed),
+
+    /** The backup itself has other content than the app stored, so to choose the file again does not help. */
+    BACKUP_CHANGED(R.string.shared_copy_problem_backup_changed),
     SOURCE_UNREADABLE(R.string.shared_copy_problem_source_unreadable),
     NAS_ERROR(R.string.shared_copy_problem_nas_error),
     UNEXPECTED(R.string.shared_copy_problem_unexpected);

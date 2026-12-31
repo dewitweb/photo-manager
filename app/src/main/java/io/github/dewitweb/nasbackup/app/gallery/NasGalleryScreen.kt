@@ -85,6 +85,8 @@ fun NasGalleryScreen(
     onToggleSelected: (NasMedia) -> Unit = {},
     onShareSelected: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
+    /** Copies the selected backups to the shared folder; null hides it. */
+    onCopySelectedToShared: (() -> Unit)? = null,
     /** Restores one file to the phone; null hides "Restore". */
     onRestore: ((NasMedia) -> Unit)? = null,
     onRestoreSelected: (() -> Unit)? = null,
@@ -118,7 +120,7 @@ fun NasGalleryScreen(
     )
     Column(modifier.fillMaxSize()) {
         if (state.selection.active) {
-            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onRestoreSelected, restoreEnabled = !state.restore.queuing)
+            SelectionBar(state.selection.count, onShareSelected, onCancelSelection, onRestoreSelected, restoreEnabled = !state.restore.queuing, onCopyToShared = onCopySelectedToShared)
         } else {
             ViewModeBar(
                 byFolder = !state.continuous,

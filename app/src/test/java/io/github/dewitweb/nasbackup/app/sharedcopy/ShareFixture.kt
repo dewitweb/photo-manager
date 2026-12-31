@@ -47,7 +47,7 @@ internal class ShareFixture {
     val nasLock = Mutex()
     val phone = FakePhone()
     var host = HOST
-    var connect: (List<SftpConfig>) -> RemoteFs = { HookedFs(nas.connect()) }
+    var connect: (List<SftpConfig>) -> RemoteFs = { BackupGuard(HookedFs(nas.connect())) }
 
     /** Called before and after each NAS call that names a path, on the thread of the call; may throw. */
     @Volatile
@@ -88,6 +88,25 @@ internal class ShareFixture {
         override fun setModifiedAt(path: String, instant: Instant) = hooked("setModifiedAt", path) { base.setModifiedAt(path, instant) }
     }
 
+    /** Fails the test when anything changes the backup folder. */
+    class BackupGuard(private val base: RemoteFs) : RemoteFs by base {
+        private fun allowed(path: String) {
+            if (path == "/photo" || path.startsWith("/photo/")) throw AssertionError("The backup is changed: $path")
+        }
+
+        override fun mkdirs(path: String) = allowed(path).let { base.mkdirs(path) }
+
+        override fun openWrite(path: String, offset: Long) = allowed(path).let { base.openWrite(path, offset) }
+
+        override fun rename(from: String, to: String) = allowed(from).let { allowed(to) }.let { base.rename(from, to) }
+
+        override fun delete(path: String) = allowed(path).let { base.delete(path) }
+
+        override fun removeFile(path: String) = allowed(path).let { base.removeFile(path) }
+
+        override fun setModifiedAt(path: String, instant: Instant) = allowed(path).let { base.setModifiedAt(path, instant) }
+    }
+
     class FakePhone : SharePhone {
         /** Content per URI. */
         val content = mutableMapOf<String, ByteArray>()
@@ -113,9 +132,17 @@ internal class ShareFixture {
 
         override fun readsOriginals() = originals
 
-        override fun sameSize(name: String, size: Long): List<BackupFileEntity> {
+        /** How often the phone was listed; [onList] is called just before. */
+        var lists = 0
+        var onList: () -> Unit = {}
+
+        override fun showsAll(name: String) = scanFailure !is SecurityException
+
+        override fun list(): List<BackupFileEntity> {
+            onList()
+            lists++
             scanFailure?.let { throw it }
-            return listed.filter { it.size == size }
+            return listed.toList()
         }
     }
 
@@ -137,6 +164,11 @@ internal class ShareFixture {
         db.contentIndex().put(ContentIndexEntity(Sha256.of(data), "/photo/2026/12/$n.jpg", data.size.toLong(), 1))
         copies.enqueue(listOf(copy(n, data, name)))
         return data
+    }
+
+    /** Photo [n] is gone from the NAS, while its record still says that it is backed up. */
+    fun loseBackup(n: Int) {
+        nas.files.remove("/photo/2026/12/$n.jpg")
     }
 
     suspend fun state(n: Int): SharedCopyState = copies.get("$n")!!.state

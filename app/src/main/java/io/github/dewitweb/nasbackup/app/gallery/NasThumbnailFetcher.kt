@@ -14,6 +14,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
+import io.github.dewitweb.nasbackup.core.io.readUpTo
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.SynologyThumbnails
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -88,20 +89,39 @@ class NasThumbnailFetcher(
     }
 }
 
-/** Random access to a NAS file for [MediaMetadataRetriever], reading in blocks so small reads stay cheap. */
-private class RemoteMediaDataSource(
+/**
+ * Random access to a NAS file for [MediaMetadataRetriever], reading in blocks so small reads stay cheap. Once [maxBytes] were
+ * read the file seems to end. [beforeRead] can throw to stop.
+ */
+internal class RemoteMediaDataSource(
     private val remote: RemoteFs,
     private val path: String,
     private val length: Long,
+    private val maxBytes: Long = Long.MAX_VALUE,
+    private val beforeRead: () -> Unit = {},
 ) : MediaDataSource() {
+    /** The last NAS error; Android does not pass it on. */
+    @Volatile
+    var failure: IOException? = null
+        private set
+    private var bytesRead = 0L
     private var blockStart = -1L
     private var block = ByteArray(0)
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (position >= length) return -1
         if (position < blockStart || position >= blockStart + block.size) {
+            if (bytesRead >= maxBytes) return -1
+            beforeRead()
             blockStart = position
-            block = remote.openRead(path, position).use { it.readNBytes(BLOCK_SIZE) }
+            block = try {
+                remote.openRead(path, position).use { it.readUpTo(BLOCK_SIZE) }
+            } catch (e: IOException) {
+                failure = e
+                block = ByteArray(0)
+                throw e
+            }
+            bytesRead += block.size
             if (block.isEmpty()) return -1
         }
         val start = (position - blockStart).toInt()

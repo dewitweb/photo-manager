@@ -21,11 +21,11 @@ interface SharePhone {
      */
     fun readsOriginals(): Boolean
 
-    /**
-     * The photos and videos on the phone now with [size] bytes; one of them may be a photo that moved and has a new key.
-     * Throws when the phone does not show all files of the kind of [name]: then none can be called missing.
-     */
-    fun sameSize(name: String, size: Long): List<BackupFileEntity>
+    /** Whether the phone shows the app all files of the kind of [name] now; if not, none can be called missing. */
+    fun showsAll(name: String): Boolean
+
+    /** The photos and videos that the phone shows now. Slow with many of them. */
+    fun list(): List<BackupFileEntity>
 }
 
 /** [SharePhone] from MediaStore. It only reads: a photo found here is recorded by the next backup scan, not by sharing. */
@@ -44,13 +44,38 @@ class MediaStoreSharePhone(
 
     override fun readsOriginals() = originals()
 
-    override fun sameSize(name: String, size: Long): List<BackupFileEntity> {
-        val kind = BackupFileEntity(
-            key = "", source = MediaStoreScanner.SOURCE, uri = "", name = name, relativePath = name, size = size, modifiedAt = 0, capturedAt = 0,
-        )
-        if (!readable()(kind)) throw SecurityException("No access to all photos and videos")
-        return scan().filter { it.size == size }.map {
-            BackupFileEntity(it.key, it.source, it.uri, it.name, it.relativePath, it.size, it.modifiedAt, it.capturedAt)
-        }
+    override fun showsAll(name: String) = readable()(
+        BackupFileEntity(
+            key = "", source = MediaStoreScanner.SOURCE, uri = "", name = name, relativePath = name, size = 0, modifiedAt = 0, capturedAt = 0,
+        ),
+    )
+
+    override fun list(): List<BackupFileEntity> = scan().map {
+        BackupFileEntity(it.key, it.source, it.uri, it.name, it.relativePath, it.size, it.modifiedAt, it.capturedAt)
+    }
+}
+
+/**
+ * The files of [phone] by size, listed once and then kept, for one run. A kept list can be old: a file in it is only a place
+ * to look, and nothing is known to be missing before [refresh].
+ */
+internal class SharePhoneList(private val phone: SharePhone) {
+    private var bySize: Map<Long, List<BackupFileEntity>>? = null
+
+    /** Whether [sameSize] answers from a list made earlier. */
+    val isKept: Boolean get() = bySize != null
+
+    /**
+     * The files with [size] bytes; one of them may be a photo that moved and has a new key. Throws when the phone does not
+     * show all files of the kind of [name].
+     */
+    fun sameSize(name: String, size: Long): List<BackupFileEntity> {
+        if (!phone.showsAll(name)) throw SecurityException("No access to all photos and videos")
+        val files = bySize ?: phone.list().groupBy { it.size }.also { bySize = it }
+        return files[size].orEmpty()
+    }
+
+    fun refresh() {
+        bySize = null
     }
 }

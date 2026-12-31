@@ -1,6 +1,6 @@
 # Ontwerp: foto's kopieren naar een gedeelde map
 
-Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Deels gebouwd, nog niet getest op een telefoon: de wachtrij, het kopieren op de achtergrond en de instelling zijn er, net als de knop, het voorstelscherm en de status voor foto's op de telefoon. De NAS als bron is er nog niet. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
+Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Deels gebouwd, nog niet getest op een telefoon: de wachtrij, het kopieren op de achtergrond en de instelling zijn er, net als de knop, het voorstelscherm en de status. Dat geldt voor foto's op de telefoon en voor foto's die alleen in de back-up op de NAS staan. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
 
 ## Doel
 
@@ -63,11 +63,17 @@ Bij **per maand** is er geen omschrijving en geen keuze uit bestaande mappen: de
 | Opnamedatum in het bestand zelf (EXIF of videogegevens) | Gebruiken |
 | Datum in de bestandsnaam | Gebruiken, zichtbaar in het voorstel |
 | Alleen `DATE_TAKEN` van de telefoon of de datum in de index | Tonen als suggestie, de gebruiker bevestigt |
-| Alleen een maandmap (`2026/12`) of niets | De gebruiker kiest een dag |
+| Alleen een maandmap (`2026/12`) of niets | De gebruiker kiest een dag. Het scherm noemt de maand en de kalender opent daar, zonder gekozen dag |
 
 De datum van de telefoon en de index is geen bewijs. Zonder opnamedatum bewaart de app daar de wijzigingstijd, en na terugzetten kan het de eerste dag van de maandmap zijn. Een WhatsApp-foto uit april kwam dan in een map van juni. De app leest de datum daarom bij het delen uit het bestand. Een galerij doet dat ook, dus map en galerij tonen dezelfde dag. De bestandstijd is het moment van de opname, met de tijdzone uit EXIF als die er is. Is alleen de dag bekend, dan is het 12:00 uur op die dag.
 
-Het scherm toont altijd de mappen voordat er iets wordt gekopieerd.
+**Datum van een foto op de NAS.** De app leest de datum via SFTP uit het bestand zelf. Dat gaat over een eigen verbinding die alleen leest.
+
+- Van een foto leest de app hooguit de eerste 4 MiB, van een video hooguit ongeveer 16 MiB, op elke plaats in het bestand. Staat de datum daarbuiten, dan telt de bestandsnaam en anders kiest de gebruiker.
+- Een verbroken verbinding is geen foto zonder datum. De app maakt de verbinding opnieuw, hooguit drie keer. Breekt een bestand de verbinding twee keer, dan valt alleen dat bestand af. Een geweigerde login probeert de app niet opnieuw.
+- `nasLock` is hier niet nodig: er wordt alleen gelezen, en de runner controleert de inhoud later opnieuw. Een lopende back-up houdt het voorstel dus niet op, behalve het bekijken van de mappen.
+
+Het scherm toont altijd de mappen voordat er iets wordt gekopieerd. Nieuwe mappen die net in beeld komen, kan de gebruiker pas na een seconde goedkeuren. Een tik voor wat er eerst stond, geldt dus niet.
 
 ## Bestandstijd
 
@@ -83,7 +89,13 @@ Foto's zonder opnamedatum in het bestand, zoals van WhatsApp, krijgen in de gale
 | Alleen nog op de NAS | De back-up, gelezen via SFTP en weer weggeschreven |
 
 - De bron moet dezelfde SHA-256 hebben als bij het akkoord. `UploadEngine` rekent nu alleen zelf een SHA-256 uit en vergelijkt die nergens mee. `TargetPlan` krijgt daarom `expectedSha256`. Klopt die niet, dan stopt deze foto voordat er een map of bestand wordt gemaakt.
-- Lezen en schrijven tegelijk gebruikt twee SFTP-sessies. Het bestand gaat niet in zijn geheel naar het geheugen of de opslag van de telefoon.
+- Lezen en schrijven tegelijk gebruikt twee SFTP-sessies. Het bestand gaat niet in zijn geheel naar het geheugen of de opslag van de telefoon. De app leest de back-up twee keer: eerst voor de SHA-256, dan voor het kopieren.
+- De volgorde is: het gekozen bestand op de telefoon, een ander bestand op de telefoon met dezelfde inhoud, en dan de back-up. De back-up is dus ook de bron als het bestand op de telefoon is gewijzigd of niet leesbaar is.
+- Alleen een back-up in de ingestelde back-upmap telt, volgens dezelfde administratie die ook "veilig op de NAS" bewijst. Een bestand in de gedeelde map of een eerdere back-upmap is nooit een bron.
+- De back-upmap wordt alleen gelezen. `RemoteLocalFile` gebruikt `ReadOnlyRemoteFs`, die elke wijziging weigert, en de schrijvende sessie mag alleen onder de gedeelde map wijzigen. Delen verandert ook niets aan de administratie van de back-up.
+- Een verbroken bronverbinding is een eigen fout (`SourceLostException`). Zo is die te onderscheiden van een bestand dat weg of onleesbaar is, en van een fout op het doel.
+
+**Kiezen in het NAS-tabblad.** De app moet de SHA-256 van het bestand al kennen en kunnen bewijzen: een back-up van de app zelf op precies dat pad, met een bekende inhoud en dezelfde grootte. Een bestand dat alleen in een index staat of door iets anders is neergezet, valt af met uitleg. De app rekent de SHA-256 dan niet alsnog uit. Dat bewijst niet dat het bestand uit de eigen back-up komt, en het kan bij grote bestanden lang duren.
 - Kopieren op de server zelf (`copy-data`) kan later. De controle op SHA-256 blijft dan gelijk.
 
 ## Onderdelen
@@ -92,10 +104,11 @@ Foto's zonder opnamedatum in het bestand, zoals van WhatsApp, krijgen in de gale
 |---|---|---|
 | `ShareFolderPlanner` | `backup-core` | Puur: datums en bestaande mappen naar een voorstel |
 | `ShareTargetStrategy` | `backup-core` | Puur: gekozen map en bestand naar een `TargetPlan` met `KEEP_BOTH`, zonder zoeken op inhoud |
-| `RemoteLocalFile` | `backup-core` | Een back-up op de NAS als bron |
+| `RemoteLocalFile`, `ReadOnlyRemoteFs` | `backup-core` | Een back-up op de NAS als bron, alleen lezen |
 | `RemoteFs.setModifiedAt` | `backup-core` | Bestandstijd zetten |
 | `SharedCopyDao`, tabel `shared_copies` | `app` | Wachtrij en administratie |
 | `ShareRunner`, `ShareWorker` | `app` | Uitvoeren op de achtergrond |
+| `SftpShareNasFiles`, `NasEmbeddedDates` | `app` | Bestanden op de NAS bekijken en hun datum lezen |
 | Instelling, knop, voorstelscherm, status | `app` | Scherm |
 
 `UploadEngine` wordt hergebruikt: `.part`, hervatten, controle van grootte en SHA-256, en hernoemen dat faalt als het doel bestaat. `TargetPlan` krijgt vier optionele velden. Zonder die velden werkt een back-up precies zoals nu.
@@ -126,6 +139,13 @@ PENDING -> DONE
 - Er loopt maar een `ShareRunner` tegelijk, achter een eigen mutex voor het hele proces. Die mutex omvat het lezen van de regel, het kopieren en het opslaan van het resultaat. Hij gaat pas open als het netwerkwerk echt is gestopt, ook na afbreken. Alleen de runner haalt een regel uit `PENDING`. Anders kan een oude poging een nieuwe afronden.
 - De runner leest de regel opnieuw onder de mutex, vlak voor het kopieren.
 - Is de foto op de telefoon verplaatst, dan zoekt de runner het origineel op SHA-256 voordat hij `SOURCE_GONE` meldt.
+- Voor een foto van het NAS-tabblad staat er geen telefoonbestand in de regel (`source_key` is leeg). De tabel verandert daarvoor niet.
+- De runner maakt de tweede verbinding pas als de back-up nodig is, na de eerste en onder dezelfde `nasLock`. De wifi-regel per bestand geldt voor beide. Er zijn hooguit twee verbindingen en niets wacht op een vrije verbinding, dus ze kunnen elkaar niet blokkeren.
+- Valt een van de twee weg, dan sluit de runner beide en telt dat als een verbroken verbinding. Ook een tweede verbinding die niet lukt, telt zo: een NAS die er maar een toestaat, laat een foto dus niet eindeloos wachten. Een geweigerde login laat alles wachten op de gebruiker.
+- `SOURCE_GONE` komt er alleen als de telefoon alles liet zien en ook de back-up weg of gewijzigd is. Is iets niet leesbaar, of ontbreekt de back-upmap zelf (schijf niet gekoppeld), dan wordt het `FAILED`.
+- Heeft de back-up zelf een andere inhoud dan de app heeft opgeslagen, dan is de uitleg een andere (`BACKUP_CHANGED`) dan bij een gewijzigd bestand op de telefoon. Opnieuw kiezen helpt dan niet: het voorstel ziet alleen een andere grootte. Er wordt niets gekopieerd. **NAS controleren** op het scherm Status vindt alleen ontbrekende bestanden, dus de uitleg zegt dat erbij.
+- De runner vraagt de lijst van foto's op de telefoon een keer per run op. Die lijst is alleen een plek om te zoeken: de SHA-256 beslist. Voordat een foto `SOURCE_GONE` wordt, haalt de runner de lijst opnieuw op als die van een eerdere foto is.
+- Heeft een bron andere inhoud, dan blijft het `.part`-bestand staan zolang er nog een andere bron kan zijn. De volgende bron gaat daar verder.
 - Alleen het laatste akkoord voor een foto telt. Was hij mislukt en kiest de gebruiker een andere map, dan vervalt de oude regel (`SOURCE_GONE`), zodat opnieuw proberen hem niet terughaalt.
 - Deelt de gebruiker een foto opnieuw die al wacht, dan verandert de regel niet en zegt de app dat hij al wacht.
 - Meldt de runner `SOURCE_GONE`, dan verwijdert hij eerst het eigen `.part`-bestand van die regel. Lukt dat niet, dan blijft de uitkomst gelijk.
@@ -150,7 +170,10 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 - **Kopieren naar gedeelde map** in de selectiebalk en bij een geopende foto, op de telefoon en in het NAS-tabblad. Los van het Android-deelmenu.
 - Voorstel: per dag of maand de map, het aantal foto's en of de map nieuw is.
 - Foto's zonder back-up staan apart, met de keuze om ze eerst te back-uppen.
-- Status bij de foto: wacht, gedeeld of mislukt. "Gedeeld" betekent: gekopieerd op dat moment. Een ander kan de kopie later verwijderen.
+- Een voorstel van het NAS-tabblad gebruikt hetzelfde scherm.
+- Gaat de gebruiker vanuit het voorstel naar de instellingen, dan gaat **Terug** daar naar het voorstel. Een open pagina van de instellingen gaat eerst terug naar het menu.
+- Mislukte kopieen voor een eerdere NAS of map kan de gebruiker verbergen, maar alleen als er nu een geldige gedeelde map is. Staat delen uit, dan zijn ze na weer aanzetten nog opnieuw te proberen.
+- Status bij de foto, op de telefoon en in het NAS-tabblad: wacht, gedeeld of mislukt. "Gedeeld" betekent: gekopieerd op dat moment. Een ander kan de kopie later verwijderen.
 
 ## Tests
 
@@ -165,6 +188,7 @@ De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De 
 - Twee telefoons met dezelfde naam, met gelijke en met andere inhoud. Ook: B begint te schrijven tussen de controle en het hernoemen van A. `FakeNas` moet daarvoor een open bestand na hernoemen kunnen nadoen.
 - Een `.nas-backup-old-*` van een andere telefoon blijft staan.
 - Bron gewijzigd tussen kiezen en kopieren: er komt geen map en geen bestand.
+- Bron op de NAS: verbinding weg op elk punt, hervatten, gewijzigd, weg, en een NAS die maar een verbinding toestaat. Elke wijziging in de back-upmap laat de test falen.
 - Bestandstijd gezet, geweigerd en niet ondersteund. Buiten de gedeelde map geweigerd door `ProtectedRemoteFs`.
 - Gedeelde map binnen een back-upmap en andersom wordt geweigerd, ook na het terugzetten van instellingen.
 - Een back-up van de database van de vorige versie blijft leesbaar. Een nieuwe back-up lukt ook met wachtende regels in `shared_copies`.

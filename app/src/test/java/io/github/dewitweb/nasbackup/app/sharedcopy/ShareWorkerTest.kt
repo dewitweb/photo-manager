@@ -120,6 +120,7 @@ class ShareWorkerTest {
         f.approved(1)
         f.approved(2)
         f.phone.content.remove("content://media/2")
+        f.loseBackup(2)
         work()
         assertEquals("Gekopieerd: 1. Niet gekopieerd: 1. Wacht nog: 0. " + context.getString(R.string.shared_copy_problem_source_missing), result())
         assertEquals(emptyList<Int>() to 0, later to open)

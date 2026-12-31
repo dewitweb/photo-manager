@@ -117,14 +117,17 @@ class PhoneEmbeddedDates(
     override fun read(file: ScannedFile, zone: ZoneId): EmbeddedDate? {
         if (MediaTypes.kindOf(file.name) == MediaKind.VIDEO) return ShareDates.video(videoText(file), zone)
         return openPhoto(file).use { input ->
-            damagedAsNull {
-                val exif = ExifInterface(input)
-                ShareDates.exif(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL), zone)
-            }
+            damagedAsNull { exifDate(input, zone) }
         }
     }
 
     companion object {
+        /** The capture date in the EXIF data of the photo [input]. */
+        internal fun exifDate(input: InputStream, zone: ZoneId): EmbeddedDate? {
+            val exif = ExifInterface(input)
+            return ShareDates.exif(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL), zone)
+        }
+
         /** Android's text of the recording date of the video at [uri]; null when there is none. */
         fun videoDateText(resolver: ContentResolver, uri: String, requireOriginal: Boolean): String? {
             val item = uri.toUri()
@@ -141,7 +144,7 @@ class PhoneEmbeddedDates(
         }
 
         /** The Android parsers throw all kinds of exceptions for a damaged or unknown file; such a file can still be shared. */
-        private fun <T> damagedAsNull(parse: () -> T?): T? = try {
+        internal fun <T> damagedAsNull(parse: () -> T?): T? = try {
             parse()
         } catch (e: Exception) {
             Log.w(ShareRunner.TAG, "No capture date read: ${e.javaClass.simpleName}")

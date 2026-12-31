@@ -49,6 +49,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.gallery.LocalThumbnail
+import io.github.dewitweb.nasbackup.app.gallery.NasThumbnail
+import io.github.dewitweb.nasbackup.app.gallery.monthTitle
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import java.time.LocalDate
 
 /** Thumbnails and names shown of a group; the rest is only counted. */
@@ -104,7 +108,7 @@ fun ShareProposalScreen(
         if (editing != null) when (dialog) {
             is ShareDialog.Folder -> editing.proposal.group(dialog.date)?.let { ShareFolderDialog(editing.proposal, it, onEdit, onDismiss = { onDialog(null) }) }
             is ShareDialog.Day -> ShareDayDialog(
-                dialog.initial, editing.proposal.zone,
+                dialog.initial, dialog.month, editing.proposal.zone,
                 onPick = { day -> onEdit { it.withDay(dialog.keys, day) } },
                 onDismiss = { onDialog(dialog.from) },
             )
@@ -258,7 +262,7 @@ private fun LazyListScope.undated(
                     if (photos.any { it.suggestion != null }) {
                         Action(R.string.shared_copy_suggestion_ok_all, "shareSuggestionAll", enabled) { onEdit { it.withSuggestion(all) } }
                     }
-                    Action(R.string.shared_copy_pick_day_all, "shareDayAll", enabled) { onDialog(ShareDialog.Day(all, photos.firstNotNullOfOrNull(::suggested))) }
+                    Action(R.string.shared_copy_pick_day_all, "shareDayAll", enabled) { onDialog(ShareDialog.Day(all, photos.firstNotNullOfOrNull(::suggested), month = photos.firstNotNullOfOrNull { it.month })) }
                     Action(R.string.shared_copy_leave_out_all, "shareWithoutAll", enabled) { onEdit { it.without(all) } }
                 }
             }
@@ -266,10 +270,15 @@ private fun LazyListScope.undated(
     }
     items(photos, key = { "undated:${it.key}" }) { photo ->
         val day = suggested(photo)
-        PhotoRow(photo, day?.let { stringResource(R.string.shared_copy_suggestion, dayTitle(it)) } ?: stringResource(R.string.shared_copy_no_suggestion)) {
+        val about = when {
+            day != null -> stringResource(R.string.shared_copy_suggestion, dayTitle(day))
+            photo.month != null -> stringResource(R.string.shared_copy_month_hint, monthTitle(photo.month))
+            else -> stringResource(R.string.shared_copy_no_suggestion)
+        }
+        PhotoRow(photo, about) {
             FlowRow {
                 if (day != null) Action(R.string.shared_copy_suggestion_ok, "shareSuggestion:${photo.key}", enabled) { onEdit { it.withSuggestion(setOf(photo.key)) } }
-                Action(R.string.shared_copy_pick_day, "shareDay:${photo.key}", enabled) { onDialog(ShareDialog.Day(setOf(photo.key), day)) }
+                Action(R.string.shared_copy_pick_day, "shareDay:${photo.key}", enabled) { onDialog(ShareDialog.Day(setOf(photo.key), day, month = photo.month)) }
                 Action(R.string.shared_copy_leave_out, "shareWithout:${photo.key}", enabled) { onEdit { it.without(setOf(photo.key)) } }
             }
         }
@@ -417,7 +426,7 @@ private fun Thumbnails(photos: List<SharePhoto>) {
 @Composable
 internal fun Thumbnail(photo: SharePhoto) {
     AsyncImage(
-        model = LocalThumbnail(photo.uri),
+        model = photo.nasPath?.let { NasThumbnail(it, photo.size, photo.modifiedAt, MediaTypes.kindOf(photo.name) ?: MediaKind.IMAGE) } ?: LocalThumbnail(photo.uri),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceVariant),

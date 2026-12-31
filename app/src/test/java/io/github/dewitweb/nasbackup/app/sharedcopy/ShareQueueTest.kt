@@ -145,10 +145,11 @@ class ShareQueueTest {
         assertEquals(0, queue.dismissElsewhere())
         val rows = ids.values.map { f.copies.get(it)!! }
 
-        // Sharing off counts as another target too.
-        for (changed in listOf(f.settings.copy(sharedDir = ""), f.settings.copy(username = "other"), f.settings.copy(sharedDir = "/other"))) {
+        for (changed in listOf(f.settings.copy(username = "other"), f.settings.copy(sharedDir = "/other"))) {
             settings.value = changed
-            assertEquals(ShareSummary(failedElsewhere = 1, problemsElsewhere = listOf(ShareProblem.FOLDER_CHANGED)), queue.summary.first())
+            assertEquals(
+                ShareSummary(failedElsewhere = 1, problemsElsewhere = listOf(ShareProblem.FOLDER_CHANGED), canDismissElsewhere = true), queue.summary.first(),
+            )
         }
         assertEquals(1, queue.dismissElsewhere())
         assertEquals(ShareSummary(), queue.summary.first())
@@ -159,15 +160,52 @@ class ShareQueueTest {
     }
 
     @Test
+    fun `regression - with sharing off a failure cannot be hidden, and it can be retried once sharing is on again`() = runBlocking<Unit> {
+        backedUp(1)
+        queue.enqueue(target, listOf(item(1)))
+        f.copies.markFailed(f.copies.pendingIds().single(), "NAS_ERROR", 6)
+
+        settings.value = f.settings.copy(sharedDir = "")
+        assertEquals(ShareSummary(failedElsewhere = 1, problemsElsewhere = listOf(ShareProblem.NAS_ERROR), canDismissElsewhere = false), queue.summary.first())
+        assertEquals(0, queue.dismissElsewhere())
+
+        settings.value = f.settings
+        assertEquals(1, queue.summary.first().failed)
+        assertEquals(1, queue.retryAll())
+    }
+
+    @Test
+    fun `a backup on the NAS has the status of its content, unless its content is not known`() = runBlocking<Unit> {
+        backedUp(1, 2)
+        val path = "/photo/2026/12/1.jpg"
+        assertNull(queue.statusOfBackup(path).first())
+        queue.enqueue(target, listOf(item(1).copy(sourceKey = null)))
+        val status = SharePhotoStatus(Sha256.of(data(1)), ShareStatus(SharedCopyState.PENDING, null, false))
+        assertEquals(status, queue.statusOfBackup(path).first())
+        assertNull(queue.statusOfBackup("/photo/2026/12/2.jpg").first())
+        // A second record at the path says that it is another file.
+        f.db.files().upsert(listOf(f.file(3, data(3)).copy(remotePath = path)))
+        assertNull(queue.statusOfBackup(path).first())
+    }
+
+    @Test
     fun `photos of the same size are looked for only when the phone shows all photos`() {
         var readable = true
+        var scans = 0
         val scanned = listOf(1L, 2L).map { ScannedFile("media:$it", "media", "content://media/$it", "$it.jpg", "$it.jpg", it, 1, 1) }
         val phone = MediaStoreSharePhone(
-            scan = { scanned }, readable = { { _: BackupFileEntity -> readable } }, covers = { { true } }, originals = { true }, openFile = { error("not read") },
+            scan = { scans++; scanned }, readable = { { _: BackupFileEntity -> readable } }, covers = { { true } }, originals = { true }, openFile = { error("not read") },
         )
-        assertEquals(listOf("media:2"), phone.sameSize("a.jpg", 2).map { it.key })
+        val list = SharePhoneList(phone)
+        assertEquals(listOf("media:2"), list.sameSize("a.jpg", 2).map { it.key })
+        assertEquals(listOf("media:1"), list.sameSize("a.jpg", 1).map { it.key })
+        assertEquals(1, scans)
         readable = false
-        assertTrue(runCatching { phone.sameSize("a.jpg", 2) }.exceptionOrNull() is SecurityException)
+        assertTrue(runCatching { list.sameSize("a.jpg", 2) }.exceptionOrNull() is SecurityException)
+        readable = true
+        list.refresh()
+        assertTrue(list.sameSize("a.jpg", 3).isEmpty())
+        assertEquals(2, scans)
     }
 
     @Test

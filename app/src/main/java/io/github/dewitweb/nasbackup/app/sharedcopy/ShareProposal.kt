@@ -11,10 +11,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-/** A phone photo or video with a proven backup of exactly this content. */
+/** A photo or video, on the phone or only on the NAS, with a proven backup of exactly this content. */
 data class SharePhoto(
-    /** [io.github.dewitweb.nasbackup.app.data.BackupFileEntity.key] of the phone file. */
+    /** [io.github.dewitweb.nasbackup.app.data.BackupFileEntity.key] of the phone file, or [nasPath]. */
     val key: String,
+    /** Of the phone file; empty for one chosen on the NAS. */
     val uri: String,
     val name: String,
     val size: Long,
@@ -28,6 +29,10 @@ data class SharePhoto(
     val again: Boolean = false,
     /** The day the user picked or confirmed; it goes before [found]. */
     val picked: ShareDate? = null,
+    /** The path of the backup, for a photo chosen on the NAS; null for one chosen on the phone. */
+    val nasPath: String? = null,
+    /** The month folder a photo from the NAS is in. It can be wrong and has no day, so it only helps the user to pick one. */
+    val month: YearMonth? = null,
 ) {
     /** Null while the user must still tell the day. */
     val date: ShareDate? get() = picked ?: found
@@ -56,6 +61,19 @@ enum class ShareObstacle {
 
     /** The NAS or the shared folder is not the one of the proposal any more. */
     TARGET_CHANGED,
+
+    /** A file on the NAS that the app does not know, or not as it is now, as a backup with one content. */
+    NAS_NOT_PROVEN,
+
+    /** The backup on the NAS does not have the size that the app stored for it. */
+    BACKUP_CHANGED,
+
+    /** Not on the NAS any more. */
+    NAS_GONE,
+    NAS_UNREACHABLE,
+
+    /** The app cannot log in to the NAS. */
+    NAS_LOGIN,
 }
 
 /** A photo that is left out; [name] is null when nothing is known of the file. */
@@ -204,7 +222,7 @@ data class ShareProposal(
         val places = groups.flatMap { group -> group.photos.map { it.key to group } }.toMap()
         return photos.map { photo ->
             val group = places.getValue(photo.key)
-            ShareItem(photo.key, photo.sha256, photo.size, photo.name, photo.date!!.at.toEpochMilli(), group.yearFolder, group.folder.name!!)
+            ShareItem(photo.key.takeIf { photo.nasPath == null }, photo.sha256, photo.size, photo.name, photo.date!!.at.toEpochMilli(), group.yearFolder, group.folder.name!!)
         }
     }
 

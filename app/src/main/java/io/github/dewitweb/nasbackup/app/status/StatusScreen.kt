@@ -209,8 +209,10 @@ private fun SharedCopies(copies: ShareSummary, onRetry: () -> Unit, onDismiss: (
                     (listOf(pluralStringResource(R.plurals.shared_copy_status_elsewhere, copies.failedElsewhere, copies.failedElsewhere)) + reasons).joinToString(" "),
                     Modifier.testTag("sharedCopiesElsewhere"),
                 )
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.testTag("sharedCopiesDismiss")) {
-                    Text(stringResource(R.string.shared_copy_dismiss))
+                if (copies.canDismissElsewhere) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.testTag("sharedCopiesDismiss")) {
+                        Text(stringResource(R.string.shared_copy_dismiss))
+                    }
                 }
             }
         }

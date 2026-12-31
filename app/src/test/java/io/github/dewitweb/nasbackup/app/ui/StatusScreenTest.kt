@@ -84,7 +84,12 @@ class StatusScreenTest {
 
     @Test
     fun failed_copies_for_an_earlier_shared_folder_are_apart_and_can_be_hidden() {
-        show(StatusUiState(configured = true, sharedCopies = ShareSummary(failedElsewhere = 2, problemsElsewhere = listOf(ShareProblem.FOLDER_CHANGED))))
+        show(
+            StatusUiState(
+                configured = true,
+                sharedCopies = ShareSummary(failedElsewhere = 2, problemsElsewhere = listOf(ShareProblem.FOLDER_CHANGED), canDismissElsewhere = true),
+            ),
+        )
         compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("sharedCopies"))
         compose.onNodeWithTag("sharedCopiesElsewhere").assertTextEquals(
             "2 foto's en video's zijn mislukt voor een eerdere NAS of gedeelde map. De gedeelde map in de instellingen is een andere dan bij je keuze. " +
@@ -93,6 +98,14 @@ class StatusScreenTest {
         compose.onNodeWithTag("sharedCopiesRetry").assertDoesNotExist()
         compose.onNodeWithTag("sharedCopiesDismiss").performClick()
         assertEquals(listOf("dismissShared"), clicks)
+    }
+
+    @Test
+    fun regression_without_a_shared_folder_failed_copies_are_told_but_cannot_be_hidden() {
+        show(StatusUiState(configured = true, sharedCopies = ShareSummary(failedElsewhere = 2, problemsElsewhere = listOf(ShareProblem.NAS_ERROR))))
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("sharedCopies"))
+        compose.onNodeWithTag("sharedCopiesElsewhere").assertExists()
+        compose.onNodeWithTag("sharedCopiesDismiss").assertDoesNotExist()
     }
 
     @Test

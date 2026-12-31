@@ -747,9 +747,10 @@
     <string name="shared_copy_problem_folder_missing">De gedeelde map staat niet op de NAS. Controleer de naam van de map en of de schijf is aangesloten, en probeer het opnieuw.</string>
     <string name="shared_copy_problem_refused">De app mag op deze plaats in de gedeelde map niet schrijven.</string>
     <string name="shared_copy_problem_name_taken">De naam werd steeds door een ander bestand gebruikt. Probeer het opnieuw.</string>
-    <string name="shared_copy_problem_source_missing">Het origineel staat niet meer op de telefoon. Er is niets gekopieerd.</string>
-    <string name="shared_copy_problem_source_changed">Het bestand op de telefoon is veranderd na je keuze. Kies het opnieuw.</string>
-    <string name="shared_copy_problem_source_unreadable">Het bestand op de telefoon kan nu niet worden gelezen. Controleer de toegang tot foto\'s en de geheugenkaart, en probeer het opnieuw.</string>
+    <string name="shared_copy_problem_source_missing">Het origineel staat niet meer op de telefoon en ook de back-up is niet gevonden. Er is niets gekopieerd.</string>
+    <string name="shared_copy_problem_source_changed">Het bestand is veranderd na je keuze. Kies het opnieuw.</string>
+    <string name="shared_copy_problem_backup_changed">De back-up op de NAS komt niet meer overeen met wat de app heeft opgeslagen. Er is niets gekopieerd. Bekijk het bestand op de NAS en zet zo nodig een eerdere versie terug. NAS controleren op het scherm Status vindt alleen back-ups die ontbreken.</string>
+    <string name="shared_copy_problem_source_unreadable">Het bestand kan nu niet worden gelezen, niet op de telefoon en niet in de back-up. Controleer de toegang tot foto\'s, de geheugenkaart en de NAS, en probeer het opnieuw.</string>
     <string name="shared_copy_problem_nas_error">De NAS gaf een fout bij dit bestand. Probeer het opnieuw.</string>
     <string name="shared_copy_problem_unexpected">Kopiëren is mislukt door een onverwachte fout. Probeer het opnieuw.</string>
     <string name="shared_copy_loading_photos">Foto\'s en video\'s bekijken: %1$d van %2$d</string>
@@ -784,6 +785,7 @@
     <string name="shared_copy_undated">Dag onbekend</string>
     <string name="shared_copy_undated_help">In deze bestanden staat geen datum. Bevestig het voorstel, kies zelf een dag of laat het bestand weg.</string>
     <string name="shared_copy_suggestion">Voorstel van de telefoon: %1$s. Dit kan fout zijn.</string>
+    <string name="shared_copy_month_hint">Geen voorstel. De map op de NAS is van %1$s. Dat kan fout zijn.</string>
     <string name="shared_copy_no_suggestion">Geen voorstel.</string>
     <string name="shared_copy_suggestion_ok">Voorstel klopt</string>
     <string name="shared_copy_suggestion_ok_all">Alle voorstellen kloppen</string>
@@ -838,6 +840,11 @@
     <string name="shared_copy_obstacle_changed">Is veranderd na het voorstel. Kies het bestand opnieuw.</string>
     <string name="shared_copy_obstacle_invalid">De app kan de naam van het bestand of de map niet gebruiken.</string>
     <string name="shared_copy_obstacle_target_changed">De NAS of de gedeelde map in de instellingen is veranderd. Kies het bestand opnieuw.</string>
+    <string name="shared_copy_obstacle_nas_not_proven">De app kan niet bewijzen dat dit bestand een back-up is die de app zelf heeft gemaakt en die niet is veranderd. Alleen zo\'n back-up kan worden gekopieerd.</string>
+    <string name="shared_copy_obstacle_backup_changed">De back-up op de NAS komt niet overeen met wat de app heeft opgeslagen. Bekijk het bestand op de NAS en zet zo nodig een eerdere versie terug.</string>
+    <string name="shared_copy_obstacle_nas_gone">Staat niet meer op de NAS.</string>
+    <string name="shared_copy_obstacle_nas_unreachable">De NAS is niet bereikbaar. Kies het bestand later opnieuw.</string>
+    <string name="shared_copy_obstacle_nas_login">De app kan niet inloggen op de NAS. Controleer de instellingen en kies het bestand daarna opnieuw.</string>
     <string name="shared_copy_done_none">Er is niets nieuws klaargezet.</string>
     <string name="shared_copy_done_help">De app kopieert op de achtergrond. Bij Status zie je wat nog wacht of is mislukt.</string>
     <string name="shared_copy_done_refused">Niet klaargezet</string>

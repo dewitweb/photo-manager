@@ -12,9 +12,13 @@ import io.github.dewitweb.nasbackup.app.data.SharedCopyEntity
 import io.github.dewitweb.nasbackup.app.data.SharedCopyState
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.settings.nasRootOf
+import io.github.dewitweb.nasbackup.core.backup.LocalFile
 import io.github.dewitweb.nasbackup.core.backup.LocalFileException
 import io.github.dewitweb.nasbackup.core.backup.ProtectedOriginalException
+import io.github.dewitweb.nasbackup.core.backup.RemoteLocalFile
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
+import io.github.dewitweb.nasbackup.core.backup.SourceLostException
 import io.github.dewitweb.nasbackup.core.backup.TargetPlan
 import io.github.dewitweb.nasbackup.core.backup.UnexpectedContentException
 import io.github.dewitweb.nasbackup.core.backup.UploadEngine
@@ -22,6 +26,7 @@ import io.github.dewitweb.nasbackup.core.backup.UploadIndex
 import io.github.dewitweb.nasbackup.core.backup.UploadResult
 import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
+import io.github.dewitweb.nasbackup.core.remote.ReadOnlyRemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
@@ -93,6 +98,10 @@ data class ShareRunProgress(val done: Int, val total: Int, val name: String?, va
  *
  * A row stays PENDING when the NAS cannot be used. A row without a proven backup becomes FAILED, not waiting: the proof
  * may never come (the user can have deleted the backup), and a retry by the user checks it again.
+ *
+ * The source is the phone file, else the backup itself. A backup is read over a second connection of this run, made only when
+ * it is needed, after the first one and under the same NAS lock; nothing waits for a free connection, so two connections cannot
+ * block each other. When either is lost both are closed, and that counts as one lost connection.
  */
 class ShareRunner(
     private val copies: SharedCopyDao,
@@ -145,6 +154,10 @@ class ShareRunner(
 
     private inner class Run(private val progress: (ShareRunProgress) -> Unit) {
         private var connection: Connection? = null
+
+        /** Only for reading backups; see [source]. */
+        private var sourceConnection: Connection? = null
+        private val phoneList = SharePhoneList(phone)
 
         suspend fun all(): ShareRun {
             // Each copy is tried once per run, so a run always ends.
@@ -230,14 +243,19 @@ class ShareRunner(
                     return Step.Stop(ShareWait.LATER, e)
                 }
                 try {
-                    return copy(row, plan, fs, part)
+                    return copy(row, plan, fs, part, current, phoneList) { source(current) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ShareRefused) {
                     return fail(row, e.problem)
                 } catch (e: ProtectedOriginalException) {
                     return fail(row, ShareProblem.REFUSED, e)
+                } catch (e: SourceLostException) {
+                    disconnect()
+                    if (++losses > MAX_RECONNECTS) return lost(row, part, e)
                 } catch (e: RemoteFsException) {
+                    // Of the second connection: this one had its login accepted.
+                    if (e.needsUser()) return Step.Stop(ShareWait.NEEDS_USER, e, current)
                     if (e is NameTakenException) return fail(row, ShareProblem.NAME_TAKEN, e)
                     if (isAlive(fs)) return fail(row, ShareProblem.NAS_ERROR, e)
                     disconnect()
@@ -260,14 +278,32 @@ class ShareRunner(
             return connect(configs).also { connection = Connection(configs, it) }
         }
 
+        /**
+         * The second connection. One that cannot be made, e.g. as the NAS allows no more, is a [SourceLostException]: the copy
+         * is tried again, and after enough runs it fails instead of waiting forever.
+         */
+        private fun source(current: NasSettings): RemoteFs {
+            sourceConnection?.let { return it.fs }
+            val configs = current.sftpConfigs()
+            val fs = try {
+                connect(configs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw if (e.needsUser()) e else SourceLostException("No second NAS connection to read the backup", e)
+            }
+            return fs.also { sourceConnection = Connection(configs, it) }
+        }
+
         fun disconnect() {
-            connection?.let { c ->
+            for (c in listOfNotNull(sourceConnection, connection)) {
                 try {
                     c.fs.close()
                 } catch (e: Exception) {
                     Log.w(TAG, "NAS connection not closed: ${e.javaClass.simpleName}")
                 }
             }
+            sourceConnection = null
             connection = null
         }
     }
@@ -285,50 +321,102 @@ class ShareRunner(
     }
 
     /**
-     * Copies from the phone file of [row], else from another phone file with the same content: the photo may have moved. It is
-     * called gone only when the phone showed everything and no file has the approved content.
+     * Copies from the phone file of [row], else from another phone file with the same content (the photo may have moved), else
+     * from its backup, read over [source]. It is called gone only when the phone showed everything, the backup folder is there
+     * and no file has the approved content.
      */
-    private suspend fun copy(row: SharedCopyEntity, plan: TargetPlan, fs: RemoteFs, part: PartOnNas): Step {
+    private suspend fun copy(
+        row: SharedCopyEntity,
+        plan: TargetPlan,
+        fs: RemoteFs,
+        part: PartOnNas,
+        current: NasSettings,
+        phoneList: SharePhoneList,
+        source: () -> RemoteFs,
+    ): Step {
         if (fs.stat(row.sharedDir)?.isDirectory != true) return fail(row, ShareProblem.FOLDER_MISSING)
         val tried = HashSet<String>()
         val missing = HashSet<String>()
         var changed = false
+        var backupChanged = false
         var unreadable: Exception? = null
 
-        suspend fun attempt(file: BackupFileEntity, approved: Boolean): Step? {
-            // A record from a database backup has no phone file.
-            if (!tried.add(file.key) || !file.uri.startsWith("content://")) return null
+        /** Null when [file] is no usable source; [onChanged] and [onError] tell why. */
+        suspend fun attempt(file: () -> LocalFile, onChanged: (Exception) -> Unit, onError: (e: Exception, notFound: Boolean) -> Unit): Step? {
             try {
                 return done(row, upload(row, plan, fs, file, part))
             } catch (e: UnexpectedContentException) {
-                if (!phone.readsOriginals()) unreadable = e else if (approved) changed = true
+                onChanged(e)
+            } catch (e: SourceLostException) {
+                throw e
             } catch (e: LocalFileException) {
                 val causes = generateSequence<Throwable>(e) { it.cause }
                 if (causes.any { it is ProtectedOriginalException }) return fail(row, ShareProblem.REFUSED, e)
-                if (causes.any { it is FileNotFoundException } && (file.status.isGoneFromPhone || phone.canSee(file))) missing += file.key else unreadable = e
+                onError(e, causes.any { it is FileNotFoundException })
             }
             return null
         }
 
-        row.sourceKey?.let { files.get(it) }?.let { file -> attempt(file, approved = true)?.let { return it } }
-        for (file in files.backedUp(row.sha256, row.size)) attempt(file, approved = false)?.let { return it }
-        val present = try {
-            phone.sameSize(row.name, row.size)
-        } catch (e: IOException) {
-            unreadable = e
-            emptyList()
-        } catch (e: SecurityException) {
-            unreadable = e
-            emptyList()
+        suspend fun fromPhone(file: BackupFileEntity, approved: Boolean): Step? {
+            // A record from a database backup has no phone file.
+            if (!tried.add(file.key) || !file.uri.startsWith("content://")) return null
+            return attempt(
+                { phone.open(file) },
+                onChanged = { if (!phone.readsOriginals()) unreadable = it else if (approved) changed = true },
+                onError = { e, notFound -> if (notFound && (file.status.isGoneFromPhone || phone.canSee(file))) missing += file.key else unreadable = e },
+            )
         }
-        for (file in present) {
-            // The phone still lists it, so a failed read does not mean that it is gone.
-            if (file.key in missing) unreadable = IOException("The phone lists the file but does not open it")
-            attempt(file, approved = false)?.let { return it }
+
+        val backups = files.backedUp(row.sha256, row.size)
+        row.sourceKey?.let { files.get(it) }?.let { file -> fromPhone(file, approved = true)?.let { return it } }
+        for (file in backups) fromPhone(file, approved = false)?.let { return it }
+
+        /** From any other phone file of this size; [fresh]: the list is made now, so what it shows is there. */
+        suspend fun fromList(fresh: Boolean): Step? {
+            val present = try {
+                phoneList.sameSize(row.name, row.size)
+            } catch (e: IOException) {
+                unreadable = e
+                emptyList()
+            } catch (e: SecurityException) {
+                unreadable = e
+                emptyList()
+            }
+            for (file in present) {
+                // The phone still lists it, so a failed read does not mean that it is gone.
+                if (fresh && file.key in missing) unreadable = IOException("The phone lists the file but does not open it")
+                fromPhone(file, approved = false)?.let { return it }
+            }
+            return null
+        }
+
+        val kept = phoneList.isKept
+        fromList(fresh = !kept)?.let { return it }
+        for (backup in backups.filter { it.isInNasRoot(current) }.distinctBy { it.remotePath }) {
+            attempt(
+                { RemoteLocalFile(source(), backup.remotePath!!, row.size, Instant.ofEpochMilli(backup.capturedAt)) },
+                onChanged = { backupChanged = true },
+                // Without its folder, e.g. on a disk that is not mounted, a backup is not known to be gone.
+                onError = { e, notFound -> if (!notFound || !isFolder(source(), current.nasRootOf(backup.source))) unreadable = e },
+            )?.let { return it }
+        }
+        if (kept) {
+            // The photo may have moved since the list was made for an earlier photo.
+            phoneList.refresh()
+            fromList(fresh = true)?.let { return it }
         }
         unreadable?.let { return fail(row, ShareProblem.SOURCE_UNREADABLE, it) }
         removePart(row, plan, fs)
-        return sourceGone(row, if (changed) ShareProblem.SOURCE_CHANGED else ShareProblem.SOURCE_MISSING)
+        // A changed phone file can be chosen again; a changed backup stays as it is.
+        return sourceGone(row, if (changed) ShareProblem.SOURCE_CHANGED else if (backupChanged) ShareProblem.BACKUP_CHANGED else ShareProblem.SOURCE_MISSING)
+    }
+
+    /** [fs] is the connection of the source; it is only read. */
+    private fun isFolder(fs: RemoteFs, path: String?): Boolean = try {
+        path != null && ReadOnlyRemoteFs(fs).stat(path)?.isDirectory == true
+    } catch (e: IOException) {
+        if (!isAlive(fs)) throw SourceLostException("Connection lost while looking for the backup folder", e)
+        false
     }
 
     /**
@@ -353,14 +441,14 @@ class ShareRunner(
         ShareRemoteFs(fs, row.sharedDir, ShareRemoteFs.partName(row.partId), stop) { runBlocking { refusal(row, settings()) } }
 
     /** Blocking. When the final rename finds its name taken, a new free name is looked for, at most [MAX_NEW_NAMES] times. */
-    private suspend fun upload(row: SharedCopyEntity, plan: TargetPlan, fs: RemoteFs, file: BackupFileEntity, part: PartOnNas): UploadResult {
+    private suspend fun upload(row: SharedCopyEntity, plan: TargetPlan, fs: RemoteFs, file: () -> LocalFile, part: PartOnNas): UploadResult {
         val job = currentCoroutineContext().job
         var newNames = 0
         while (true) {
             val stop = StopCheck { job.isActive }
             var resumed = false
             try {
-                return engine.upload(share(row, fs, stop), stop.watch(phone.open(file)), plan) { sent, _ ->
+                return engine.upload(KeepPart(share(row, fs, stop)), stop.watch(file()), plan) { sent, _ ->
                     // The first call tells where the upload starts: what is on the NAS already.
                     if (!resumed) part.bytes = sent
                     resumed = true
@@ -407,14 +495,24 @@ class ShareRunner(
 
     private fun SharedCopyEntity.plan(): TargetPlan = ShareTargetStrategy(sharedDir).plan(approved())
 
-    private fun isAlive(fs: RemoteFs) = try {
-        fs.stat("/")
-        true
-    } catch (_: IOException) {
-        false
-    }
-
     private fun Exception.needsUser() = this is AuthenticationFailedException || this is UnknownHostKeyException || this is HostKeyMismatchException
+
+    /**
+     * The upload removes its part when the source has other content, which is before it makes a folder. Another source of the
+     * same copy can still go on from that part, so it stays here; [removePart] removes it when no source is left.
+     */
+    private class KeepPart(private val share: RemoteFs) : RemoteFs by share {
+        private var started = false
+
+        override fun mkdirs(path: String) {
+            started = true
+            share.mkdirs(path)
+        }
+
+        override fun delete(path: String) {
+            if (started) share.delete(path)
+        }
+    }
 
     /** Sharing never looks up known content and never records any: a shared copy is no backup. */
     private object NoIndex : UploadIndex {

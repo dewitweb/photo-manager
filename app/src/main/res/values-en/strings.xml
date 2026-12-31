@@ -745,9 +745,10 @@
     <string name="shared_copy_problem_folder_missing">The shared folder is not on the NAS. Check the folder name and whether the disk is connected, and try again.</string>
     <string name="shared_copy_problem_refused">The app may not write at this place in the shared folder.</string>
     <string name="shared_copy_problem_name_taken">Another file took the name each time. Try again.</string>
-    <string name="shared_copy_problem_source_missing">The original is no longer on the phone. Nothing was copied.</string>
-    <string name="shared_copy_problem_source_changed">The file on the phone changed after you chose it. Choose it again.</string>
-    <string name="shared_copy_problem_source_unreadable">The file on the phone cannot be read now. Check the access to photos and the memory card, and try again.</string>
+    <string name="shared_copy_problem_source_missing">The original is no longer on the phone and its backup was not found either. Nothing was copied.</string>
+    <string name="shared_copy_problem_source_changed">The file changed after you chose it. Choose it again.</string>
+    <string name="shared_copy_problem_backup_changed">The backup on the NAS no longer matches what the app stored. Nothing was copied. Look at the file on the NAS and put back an earlier version if needed. Verify NAS on the Status screen only finds backups that are missing.</string>
+    <string name="shared_copy_problem_source_unreadable">The file cannot be read now, not on the phone and not in the backup. Check the access to photos, the memory card and the NAS, and try again.</string>
     <string name="shared_copy_problem_nas_error">The NAS reported an error for this file. Try again.</string>
     <string name="shared_copy_problem_unexpected">Copying failed because of an unexpected error. Try again.</string>
     <string name="shared_copy_loading_photos">Checking photos and videos: %1$d of %2$d</string>
@@ -782,6 +783,7 @@
     <string name="shared_copy_undated">Day unknown</string>
     <string name="shared_copy_undated_help">These files have no date in them. Confirm the suggestion, pick a day yourself or leave the file out.</string>
     <string name="shared_copy_suggestion">Suggested by the phone: %1$s. This can be wrong.</string>
+    <string name="shared_copy_month_hint">No suggestion. The folder on the NAS is of %1$s. This can be wrong.</string>
     <string name="shared_copy_no_suggestion">No suggestion.</string>
     <string name="shared_copy_suggestion_ok">Suggestion is right</string>
     <string name="shared_copy_suggestion_ok_all">All suggestions are right</string>
@@ -836,6 +838,11 @@
     <string name="shared_copy_obstacle_changed">Changed after the proposal. Choose the file again.</string>
     <string name="shared_copy_obstacle_invalid">The app cannot use the name of the file or folder.</string>
     <string name="shared_copy_obstacle_target_changed">The NAS or the shared folder in the settings changed. Choose the file again.</string>
+    <string name="shared_copy_obstacle_nas_not_proven">The app cannot prove that this file is a backup that the app made itself and that did not change. Only such a backup can be copied.</string>
+    <string name="shared_copy_obstacle_backup_changed">The backup on the NAS does not match what the app stored. Look at the file on the NAS and put back an earlier version if needed.</string>
+    <string name="shared_copy_obstacle_nas_gone">No longer on the NAS.</string>
+    <string name="shared_copy_obstacle_nas_unreachable">The NAS cannot be reached. Choose the file again later.</string>
+    <string name="shared_copy_obstacle_nas_login">The app cannot log in to the NAS. Check the settings and then choose the file again.</string>
     <string name="shared_copy_done_none">Nothing new is ready to copy.</string>
     <string name="shared_copy_done_help">The app copies in the background. Status shows what still waits or failed.</string>
     <string name="shared_copy_done_refused">Not ready to copy</string>

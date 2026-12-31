@@ -49,6 +49,11 @@ internal val ShareObstacle.text: Int
         ShareObstacle.CHANGED -> R.string.shared_copy_obstacle_changed
         ShareObstacle.INVALID -> R.string.shared_copy_obstacle_invalid
         ShareObstacle.TARGET_CHANGED -> R.string.shared_copy_obstacle_target_changed
+        ShareObstacle.NAS_NOT_PROVEN -> R.string.shared_copy_obstacle_nas_not_proven
+        ShareObstacle.BACKUP_CHANGED -> R.string.shared_copy_obstacle_backup_changed
+        ShareObstacle.NAS_GONE -> R.string.shared_copy_obstacle_nas_gone
+        ShareObstacle.NAS_UNREACHABLE -> R.string.shared_copy_obstacle_nas_unreachable
+        ShareObstacle.NAS_LOGIN -> R.string.shared_copy_obstacle_nas_login
     }
 
 /** E.g. "donderdag 31 december 2026" in the phone's language. */

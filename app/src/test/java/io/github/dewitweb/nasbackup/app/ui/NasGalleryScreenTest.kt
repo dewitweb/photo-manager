@@ -85,6 +85,21 @@ class NasGalleryScreenTest {
     }
 
     @Test
+    fun the_selection_can_be_copied_to_the_shared_folder_only_when_that_is_set_up() {
+        var copy by mutableStateOf<(() -> Unit)?>(null)
+        compose.setContent {
+            NasGalleryScreen(
+                NasGalleryState(root = "/p", path = "/p", loading = false, selection = Selection(true, setOf("/p/a.jpg"))),
+                onOpenFolder = {}, onUp = {}, onRetry = {}, onOpenSettings = {}, onOpen = {}, onCopySelectedToShared = copy,
+            )
+        }
+        compose.onNodeWithTag("selectionCopyToShared").assertDoesNotExist()
+        copy = { events += "copy" }
+        compose.onNodeWithTag("selectionCopyToShared").performClick()
+        assertEquals(listOf("copy"), events)
+    }
+
+    @Test
     fun back_is_not_taken_while_a_screen_is_open_over_the_gallery() {
         var backEnabled by mutableStateOf(false)
         compose.setContent {

@@ -12,7 +12,10 @@ import io.github.dewitweb.nasbackup.app.data.SharedCopyDao
 import io.github.dewitweb.nasbackup.app.data.SharedCopyState
 import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import io.github.dewitweb.nasbackup.app.settings.nasRootOf
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import io.github.dewitweb.nasbackup.core.media.FileNameDates
 import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -71,8 +75,8 @@ class MediaStoreSharePhoneFiles(
 }
 
 /**
- * Makes the proposal for the photos the user selected on the phone and queues it once the user approved it. It only reads
- * the phone and the NAS; [ShareRunner] copies, and checks the content again.
+ * Makes the proposal for the photos the user selected, on the phone or on the NAS, and queues it once the user approved it. It
+ * only reads the phone and the NAS; [ShareRunner] copies, and checks the content again.
  */
 class ShareProposer(
     private val files: BackupFileDao,
@@ -81,6 +85,7 @@ class ShareProposer(
     private val phone: SharePhoneFiles,
     private val dates: EmbeddedDateReader,
     private val folders: ShareFolderLister,
+    private val nas: ShareNasFiles,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val clock: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -118,6 +123,62 @@ class ShareProposer(
     }
 
     /**
+     * Like [prepare], for the files [paths] on the NAS. Only a file that the backup records prove to be a backup of one content
+     * can be shared. The content of another file is not read to find out: that would not prove whose file it is, and it can
+     * take very long. The date of the file comes from the file itself, else from its name; its month folder is only a hint.
+     */
+    suspend fun prepareFromNas(paths: List<String>, settings: NasSettings, layout: ShareLayout, progress: (done: Int) -> Unit = {}): ShareProposal? {
+        val target = settings.shareTarget() ?: return null
+        val proposal = withContext(io) {
+            val zone = zone()
+            val now = Instant.ofEpochMilli(clock())
+            val states = states(target)
+            val shareable = ArrayList<SharePhoto>()
+            val waiting = ArrayList<SharePhoto>()
+            val shared = ArrayList<SharePhoto>()
+            val leftOut = ArrayList<ShareLeftOut>()
+            fun no(path: String, obstacle: ShareObstacle) {
+                leftOut += ShareLeftOut(path, path.substringAfterLast('/'), obstacle)
+            }
+            val selected = paths.distinct()
+            val backups = LinkedHashMap<String, BackupFileEntity>()
+            for (path in selected) {
+                currentCoroutineContext().ensureActive()
+                val backup = files.byRemotePath(path).provenBackup()?.takeIf { it.isInNasRoot(settings) }
+                if (backup == null) no(path, ShareObstacle.NAS_NOT_PROVEN) else backups[path] = backup
+            }
+            val unknown = leftOut.size
+            val found = nas.read(backups.mapValues { settings.nasRootOf(it.value.source) }, zone) { done -> progress(unknown + done) }
+            for ((path, backup) in backups) {
+                when (val file = found[path] ?: NasLookup.Missing(ShareObstacle.UNREADABLE)) {
+                    is NasLookup.Missing -> no(path, file.obstacle)
+                    is NasLookup.Found -> if (file.size != backup.size) {
+                        no(path, ShareObstacle.BACKUP_CHANGED)
+                    } else {
+                        val photo = nasPhoto(path, file, backup.sha256!!.lowercase(), zone, now)
+                        when (states[photo.sha256]) {
+                            SharedCopyState.PENDING -> waiting += photo
+                            SharedCopyState.DONE -> shared += photo
+                            SharedCopyState.FAILED, SharedCopyState.SOURCE_GONE, null -> shareable += photo
+                        }
+                    }
+                }
+            }
+            progress(selected.size)
+            ShareProposal(target, layout, zone, shareable, leftOut, waiting, shared)
+        }
+        // After a refused login the NAS is asked again only when the user wants that.
+        return if (proposal.notShareable.any { it.obstacle == ShareObstacle.NAS_LOGIN }) proposal else listFolders(proposal)
+    }
+
+    private fun nasPhoto(path: String, file: NasLookup.Found, sha256: String, zone: ZoneId, now: Instant): SharePhoto {
+        val name = path.substringAfterLast('/')
+        val date = ShareDates.certain(name, file.embedded, zone, now)
+        val month = if (date != null) null else FileNameDates.parseMonthFolder(path, zone)?.let { YearMonth.from(Instant.ofEpochMilli(it).atZone(zone)) }
+        return SharePhoto(path, uri = "", name, file.size, file.modifiedAt, sha256, found = date, nasPath = path, month = month)
+    }
+
+    /**
      * Asks the NAS for the folders [proposal] still needs: after an edit that brought a new year, or to try again. Read only;
      * a problem is in the result. Apply [ShareProposal.years] of the result with [ShareProposal.withYears] when the user
      * edited meanwhile.
@@ -150,7 +211,7 @@ class ShareProposer(
             var waiting = 0
             var shared = 0
             val refused = ArrayList<ShareLeftOut>()
-            val accepted = LinkedHashMap<Triple<String, String, String>, MutableList<ShareItem>>()
+            val accepted = LinkedHashMap<Triple<String, String, String>, MutableList<Pair<SharePhoto, ShareItem>>>()
             proposal.photos.zip(items).forEach { (photo, item) ->
                 currentCoroutineContext().ensureActive()
                 val state = states[photo.sha256]
@@ -160,21 +221,21 @@ class ShareProposer(
                     state == SharedCopyState.DONE && !photo.again -> shared++
                     obstacle != null -> refused += ShareLeftOut(photo.key, photo.name, obstacle)
                     // The same content once per folder.
-                    else -> accepted.getOrPut(Triple(item.sha256, item.yearFolder, item.folder)) { ArrayList() } += item
+                    else -> accepted.getOrPut(Triple(item.sha256, item.yearFolder, item.folder)) { ArrayList() } += photo to item
                 }
             }
             if (accepted.isNotEmpty() && proposal.layout == ShareLayout.PER_DAY) {
                 val listed = listYears(proposal.target, accepted.keys.mapTo(LinkedHashSet()) { it.second })
                 listed.values.firstNotNullOfOrNull { it as? YearFolders.Unknown }?.let { return@withContext ShareSubmission.NotListed(it.problem) }
                 val fresh = proposal.withYears(listed)
-                val keys = accepted.values.flatten().mapTo(HashSet()) { it.sourceKey!! }
+                val keys = accepted.values.flatten().mapTo(HashSet()) { (photo, _) -> photo.key }
                 if (!proposal.stillFits(fresh, keys)) return@withContext ShareSubmission.FoldersChanged(fresh)
             }
             var queued = 0
             val same = accepted.values.toList()
             currentCoroutineContext().ensureActive()
             beforeStore()
-            queue.enqueue(proposal.target, same.map { it.first() }).zip(same).forEach { (result, equal) ->
+            queue.enqueue(proposal.target, same.map { it.first().second }).zip(same).forEach { (result, equal) ->
                 val obstacle = when (result) {
                     ShareEnqueueResult.ADDED, ShareEnqueueResult.APPROVED_AGAIN -> {
                         queued++
@@ -189,7 +250,7 @@ class ShareProposer(
                     ShareEnqueueResult.INVALID -> ShareObstacle.INVALID
                     ShareEnqueueResult.TARGET_CHANGED -> ShareObstacle.TARGET_CHANGED
                 }
-                if (obstacle != null) equal.mapTo(refused) { ShareLeftOut(it.sourceKey!!, it.name, obstacle) }
+                if (obstacle != null) equal.mapTo(refused) { (photo, _) -> ShareLeftOut(photo.key, photo.name, obstacle) }
             }
             ShareSubmission.Done(ShareSubmitResult(queued, waiting, shared, refused))
         }
@@ -236,6 +297,10 @@ class ShareProposer(
     }
 
     private suspend fun obstacle(photo: SharePhoto): ShareObstacle? {
+        if (photo.nasPath != null) {
+            val backup = files.byRemotePath(photo.nasPath).provenBackup()
+            return ShareObstacle.CHANGED.takeIf { backup?.sha256?.lowercase() != photo.sha256 || backup.size != photo.size }
+        }
         val file = try {
             when (val found = phone.find(photo.key, files.get(photo.key))) {
                 is PhoneLookup.Found -> found.file

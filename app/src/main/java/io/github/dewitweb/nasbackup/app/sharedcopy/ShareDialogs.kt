@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dewitweb.nasbackup.app.R
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -121,15 +122,16 @@ private fun Option(name: String, about: String?, selected: Boolean, tag: String,
     }
 }
 
-/** Picks a day that a photo can have: not before digital photos and not in the future. */
+/** Picks a day that a photo can have: not before digital photos and not in the future. [month] is shown first when there is no [initial] day. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ShareDayDialog(initial: LocalDate?, zone: ZoneId, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+internal fun ShareDayDialog(initial: LocalDate?, month: YearMonth?, zone: ZoneId, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
     val latest = remember { LocalDate.now(zone).plusDays(1) }
     // The picker counts in UTC days.
     fun LocalDate.millis() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     val picker = rememberDatePickerState(
         initialSelectedDateMillis = initial?.takeIf { it in ShareDates.EARLIEST..latest }?.millis(),
+        initialDisplayedMonthMillis = (initial ?: month?.atDay(1))?.takeIf { it in ShareDates.EARLIEST..latest }?.millis(),
         yearRange = ShareDates.EARLIEST.year..latest.year,
         selectableDates = remember {
             object : SelectableDates {

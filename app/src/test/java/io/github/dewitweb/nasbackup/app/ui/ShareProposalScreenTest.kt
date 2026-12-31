@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -50,6 +51,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 /** The proposal screen with its view model, on a small screen. */
@@ -81,6 +83,7 @@ class ShareProposalScreenTest {
             listFolders = { p -> p.withYears(p.yearsToList.associateWith { YearFolders.Known(emptyList()) }) },
             submit = { p, beforeStore -> submitted += p; check?.await(); beforeStore(); submission(p) },
             startBackup = { true },
+            settleMillis = 0,
         )
         compose.setContent {
             val state by vm.state.collectAsState()
@@ -172,6 +175,27 @@ class ShareProposalScreenTest {
         node("shareReason").assertTextEquals("Kies eerst een dag voor 1 foto of video, of laat die weg.")
         press("shareWithout:c")
         node("shareConfirm").assertIsEnabled().assertTextContains("1 foto of video kopiëren")
+    }
+
+    @Test
+    fun the_month_folder_of_a_NAS_photo_is_only_a_hint() {
+        show(proposal(photo("a", null).copy(nasPath = "/photo/2026/06/a.jpg", month = YearMonth.of(2026, 6))))
+        inList("shareDay:a")
+        compose.onNodeWithText("Geen voorstel. De map op de NAS is van juni 2026. Dat kan fout zijn.").assertExists()
+        node("shareSuggestion:a").assertDoesNotExist()
+        press("shareDay:a")
+        node("shareUseDay").assertIsNotEnabled()
+        assertTrue("the picker opens at that month", compose.onAllNodesWithText("juni 2026", ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
+        node("shareDayCancel").performClick()
+        node("shareConfirm").assertIsNotEnabled()
+    }
+
+    @Test
+    fun a_NAS_file_that_is_no_proven_backup_is_explained_without_a_backup_button() {
+        show(proposal(photo("a")).copy(notShareable = listOf(ShareLeftOut("/photo/x.jpg", "x.jpg", ShareObstacle.NAS_NOT_PROVEN))))
+        inList("shareObstacle:NAS_NOT_PROVEN")
+        compose.onNodeWithText("De app kan niet bewijzen", substring = true).assertExists()
+        node("shareBackup").assertDoesNotExist()
     }
 
     @Test
@@ -329,7 +353,7 @@ class ShareProposalScreenTest {
         node("viewerSharedCopy:d").assertTextEquals("Eerder gekopieerd naar de gedeelde map. De datum van de kopie kon niet worden gezet.")
         node("viewerSharedCopy:f").assertTextEquals("Kopiëren naar de gedeelde map is mislukt. De app mag op deze plaats in de gedeelde map niet schrijven.")
         node("viewerSharedCopy:g")
-            .assertTextEquals("Niet gekopieerd naar de gedeelde map. Het bestand op de telefoon is veranderd na je keuze. Kies het opnieuw.")
+            .assertTextEquals("Niet gekopieerd naar de gedeelde map. Het bestand is veranderd na je keuze. Kies het opnieuw.")
         for (id in listOf("w", "d", "g")) node("viewerSharedCopyRetry:$id").assertDoesNotExist()
         node("viewerSharedCopyRetry:f").performClick()
         assertEquals(listOf("f"), retried)

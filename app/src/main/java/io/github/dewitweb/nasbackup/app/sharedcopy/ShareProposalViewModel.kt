@@ -3,18 +3,21 @@
 
 package io.github.dewitweb.nasbackup.app.sharedcopy
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dewitweb.nasbackup.core.share.ShareLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.UUID
 
 /** What the user must still do before the copies can be approved; the first one that applies. */
@@ -55,7 +58,13 @@ sealed interface ShareDialog {
     data class Photos(val date: LocalDate, val selected: Set<String> = emptySet()) : ShareDialog
 
     /** Picks a day for the photos [keys]; cancelling goes back to [from]. */
-    data class Day(val keys: Set<String>, val initial: LocalDate?, val from: ShareDialog? = null) : ShareDialog
+    data class Day(
+        val keys: Set<String>,
+        val initial: LocalDate?,
+        val from: ShareDialog? = null,
+        /** Shown first when there is no [initial] day; no day in it is picked. */
+        val month: YearMonth? = null,
+    ) : ShareDialog
 }
 
 sealed interface ShareScreenState {
@@ -72,6 +81,8 @@ sealed interface ShareScreenState {
         override val id: String,
         val proposal: ShareProposal,
         val listing: Boolean = false,
+        /** The folders were shown just now, so a tap can be meant for what was there before; it ends by itself. */
+        val settling: Boolean = false,
         /** The approval that is checked or stored now. */
         val approval: String? = null,
         /** [approval] is being stored, so it cannot be cancelled any more. */
@@ -98,7 +109,7 @@ sealed interface ShareScreenState {
                 else -> proposal.groups.firstOrNull { it.folder.name == null }?.let { ShareBlocker.NoFolder(it.date) }
             }
 
-        val canConfirm: Boolean get() = !submitting && blocker == null
+        val canConfirm: Boolean get() = !submitting && !settling && blocker == null
 
         /** Why the folders are not known or the approval was not possible; null while the NAS is asked. */
         val listProblem: ShareListProblem?
@@ -131,6 +142,12 @@ class ShareProposalViewModel(
     private val submit: suspend (ShareProposal, beforeStore: () -> Unit) -> ShareSubmission,
     /** Starts the usual backup; false when its settings are not complete. */
     private val startBackup: suspend () -> Boolean,
+    /** [ShareProposer.prepareFromNas] with the settings of now. */
+    private val prepareFromNas: suspend (paths: List<String>, progress: (Int) -> Unit) -> ShareProposal? = { _, _ -> null },
+    /** Time that passes, in milliseconds. */
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+    /** How long new folders are shown before they can be approved. */
+    private val settleMillis: Long = 1_000,
 ) : ViewModel() {
     private val _state = MutableStateFlow<ShareScreenState?>(null)
 
@@ -138,15 +155,25 @@ class ShareProposalViewModel(
     val state: StateFlow<ShareScreenState?> = _state.asStateFlow()
 
     private var keys: List<String> = emptyList()
+    private var fromNas = false
     private var work: Job? = null
 
     /** The last answer of the NAS was good, so a new year may be asked for without a tap. */
     private var nasAnswers = true
 
+    /** The moment by [clock] from which the folders of the last listing can be approved. */
+    private var settledAt = Long.MIN_VALUE
+
     /** Opens the proposal for the phone files [selected]; a second tap while one is open does nothing. */
-    fun start(selected: List<String>) {
+    fun start(selected: List<String>) = open(selected, nas = false)
+
+    /** Like [start], for the files [paths] on the NAS. */
+    fun startFromNas(paths: List<String>) = open(paths, nas = true)
+
+    private fun open(selected: List<String>, nas: Boolean) {
         if (selected.isEmpty() || _state.value != null) return
         keys = selected.distinct()
+        fromNas = nas
         load()
     }
 
@@ -161,9 +188,10 @@ class ShareProposalViewModel(
         work?.cancel()
         val id = UUID.randomUUID().toString()
         _state.value = ShareScreenState.Loading(id, 0, keys.size)
+        val read = if (fromNas) prepareFromNas else prepare
         work = viewModelScope.launch {
             val proposal = try {
-                prepare(keys) { done -> _state.update { if (it is ShareScreenState.Loading && it.id == id) it.copy(done = done) else it } }
+                read(keys) { done -> _state.update { if (it is ShareScreenState.Loading && it.id == id) it.copy(done = done) else it } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -249,16 +277,28 @@ class ShareProposalViewModel(
             _state.value = if (listed == null) {
                 edited.copy(listing = false, notice = ShareNotice.Failed)
             } else {
-                edited.copy(listing = false, proposal = edited.proposal.withYears(listed.years))
+                edited.copy(listing = false, proposal = edited.proposal.withYears(listed.years), settling = settle(now.id))
             }
             // An edit meanwhile can have brought another year.
             if (nasAnswers) list()
         }
     }
 
-    /** The user approves the proposal as shown. A second tap does nothing. */
+    /** Holds approvals for [settleMillis]; returns whether it does. */
+    private fun settle(id: String): Boolean {
+        if (settleMillis <= 0) return false
+        settledAt = clock() + settleMillis
+        viewModelScope.launch {
+            // A later listing can move the moment.
+            while (clock() < settledAt) delay(settledAt - clock())
+            _state.update { if (it is ShareScreenState.Editing && it.id == id && clock() >= settledAt) it.copy(settling = false) else it }
+        }
+        return true
+    }
+
+    /** The user approves the proposal as shown. A second tap does nothing, nor does one just after new folders were shown. */
     fun confirm() {
-        val now = editing()?.takeIf { it.canConfirm } ?: return
+        val now = editing()?.takeIf { it.canConfirm && clock() >= settledAt } ?: return
         val approval = UUID.randomUUID().toString()
         _state.value = now.copy(approval = approval, notice = null, dialog = null)
         work = viewModelScope.launch {

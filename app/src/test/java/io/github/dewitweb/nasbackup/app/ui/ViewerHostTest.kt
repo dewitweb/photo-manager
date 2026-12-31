@@ -185,10 +185,20 @@ class ViewerHostTest {
     }
 
     @Test
-    fun a_NAS_file_has_no_copy_button_or_status() {
-        showViewer(path, LockScope.NAS, delete = false, copyToShared = {})
+    fun a_NAS_file_can_be_copied_to_the_shared_folder_and_shows_its_status() {
+        val copied = mutableListOf<String>()
+        showViewer(path, LockScope.NAS, delete = false, copyToShared = { copied += it })
+        compose.onNodeWithTag("viewerCopyToShared:$path").performClick()
+        assertEquals(listOf(path), copied)
+        compose.onNodeWithTag("viewerSharedCopyRetry:$path").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("sha:$path"), retriedCopies)
+    }
+
+    @Test
+    fun without_sharing_a_NAS_file_has_no_copy_button() {
+        showViewer(path, LockScope.NAS, delete = false)
         compose.onNodeWithTag("viewerCopyToShared:$path").assertDoesNotExist()
-        compose.onNodeWithTag("viewerSharedCopy:$path").assertDoesNotExist()
     }
 
     /** Two taps before the dialog is gone from the screen. */
