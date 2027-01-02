@@ -535,6 +535,7 @@ class AppContainer(private val context: Context) {
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
             excluded = { row -> exclusionsNow()?.excludes(row) },
+            soleCopyEnded = ::kickNasDeletes,
         )
     }
 

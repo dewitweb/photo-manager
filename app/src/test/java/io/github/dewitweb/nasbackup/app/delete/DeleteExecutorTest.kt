@@ -124,6 +124,7 @@ class DeleteExecutorTest {
         originalContent: suspend (String) -> OriginalContent? = { null },
         sessions: NasSessionProvider? = null, nasLock: Mutex = Mutex(),
         excluded: suspend (BackupFileEntity) -> Boolean? = { false },
+        soleCopyEnded: () -> Unit = {},
     ) = DeleteExecutor(
         db,
         deleteOnNas = { p, beforeRemove ->
@@ -150,6 +151,7 @@ class DeleteExecutorTest {
         queue = queue,
         originalContent = originalContent,
         excluded = excluded,
+        soleCopyEnded = soleCopyEnded,
     )
 
     // One content for every row: phone files that share a NAS file have the same backup.
@@ -1969,6 +1971,29 @@ class DeleteExecutorTest {
         assertTrue(path in nas.files)
         nasCheck.unlock()
         assertFalse(nasCheck.isLocked)
+    }
+
+    @Test
+    fun `regression - the delete queue starts again after each delete of a last NAS copy that held the locks, once they are free`() = runTest {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        val locks = List(3) { Mutex() }
+        val lockedAtKick = mutableListOf<Boolean>()
+        val executor = executor(locks[0], locks[1], nasLock = locks[2], soleCopyEnded = { lockedAtKick += locks.any { it.isLocked } })
+
+        // Kept, failed, cancelled and deleted.
+        assertEquals(SoleCopyKeep.CHANGED, keptFor(executor.execute(solePlan.copy(nasPin = NasPin(1, 5)))))
+        beforeNasDelete = { throw RemoteFsException("connection dropped") }
+        assertTrue(executor.execute(solePlan) is DeleteOutcome.Failed)
+        beforeNasDelete = { throw CancellationException("stopped") }
+        assertTrue(runCatching { executor.execute(solePlan) }.exceptionOrNull() is CancellationException)
+        beforeNasDelete = {}
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), executor.execute(solePlan))
+        assertEquals(List(4) { false }, lockedAtKick)
+
+        // It never got the locks: the work that holds them starts the queue itself.
+        locks[2].lock()
+        assertTrue(executor.execute(solePlan) is DeleteOutcome.Failed)
+        assertEquals(4, lockedAtKick.size)
     }
 
     @Test

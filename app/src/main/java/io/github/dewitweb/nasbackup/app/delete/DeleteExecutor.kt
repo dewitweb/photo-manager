@@ -108,6 +108,11 @@ class DeleteExecutor(
     private val claims: DeleteClaims = DeleteClaims(),
     /** Whether an exclusion rule leaves this phone file out of the backup; null when the rules cannot be read. */
     private val excluded: suspend (BackupFileEntity) -> Boolean? = { false },
+    /**
+     * Called after each delete of a last NAS copy that held the NAS lock, also a failed one, once its locks are free: a
+     * run of the [queue] may have found them taken. It must not suspend or throw.
+     */
+    private val soleCopyEnded: () -> Unit = {},
 ) {
     private val files get() = db.files()
     private val locks get() = db.locks()
@@ -444,7 +449,10 @@ class DeleteExecutor(
                 run?.unlock()
             }
         } finally {
-            if (nasLocked) nasLock.unlock()
+            if (nasLocked) {
+                nasLock.unlock()
+                soleCopyEnded()
+            }
         }
     }
 

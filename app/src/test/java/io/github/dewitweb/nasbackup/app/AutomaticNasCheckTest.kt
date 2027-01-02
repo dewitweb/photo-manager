@@ -29,9 +29,11 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 import io.github.dewitweb.nasbackup.app.delete.ArmItem
 import io.github.dewitweb.nasbackup.app.delete.ArmMember
+import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
 import io.github.dewitweb.nasbackup.app.delete.InstallIdentity
 import io.github.dewitweb.nasbackup.app.delete.NasDeleteWorker
+import io.github.dewitweb.nasbackup.app.delete.NasPin
 import io.github.dewitweb.nasbackup.app.delete.PhoneItemState
 import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.delete.PhoneTrash
@@ -251,8 +253,8 @@ class AutomaticNasCheckTest {
         stays(nas.connects)
     }
 
-    @Test
-    fun `a run of the NAS delete queue gives one check, once no run is going on`() = runBlocking {
+    /** The delete of file 2 waits in the queue: its phone file is in the trash. */
+    private suspend fun queueDelete() {
         val uri = backedUp(2).uri
         val before = PhoneItemState(trashed = false, size = 3, modifiedAt = 1_000)
         trashed += uri
@@ -262,6 +264,31 @@ class AutomaticNasCheckTest {
         )
         container.nasDeletes.arm("approval", settings.deleteScope(), listOf(item))
         container.nasDeletes.onTrashResult("r", ok = true, states = mapOf(uri to before.copy(trashed = true)))
+    }
+
+    @Test
+    fun `regression - a failed delete of a last NAS copy starts the NAS delete queue again, but not an empty one`() = runBlocking {
+        val works = WorkManager.getInstance(context)
+        db.files().upsert(listOf(backedUp(3).copy(status = BackupStatus.PHONE_GONE)))
+        // Not the file the user saw: it is kept, so no NAS check follows that could start the queue.
+        val kept = DeletePlan(nasPath = "/photo/3.mp4", soleRef = "media:3", nasPin = NasPin(1, 1))
+        assertTrue(container.deleteExecutor.execute(kept) is DeleteOutcome.Failed)
+        delay(2_000)
+        assertFalse(NasDeleteWorker.active(works).first())
+
+        queueDelete()
+        withTimeout(10_000) { NasDeleteWorker.active(works).first { it } }
+        works.cancelAllWork().result.get()
+        withTimeout(10_000) { NasDeleteWorker.active(works).first { !it } }
+
+        assertTrue(container.deleteExecutor.execute(kept) is DeleteOutcome.Failed)
+        withTimeout(10_000) { NasDeleteWorker.active(works).first { it } }
+        assertTrue("/photo/3.mp4" in nas.files)
+    }
+
+    @Test
+    fun `a run of the NAS delete queue gives one check, once no run is going on`() = runBlocking {
+        queueDelete()
         val works = WorkManager.getInstance(context)
         NasDeleteWorker.enqueue(works, unmetered = false)
         withTimeout(10_000) { NasDeleteWorker.active(works).first { it } }
