@@ -263,4 +263,13 @@ class StatusScreenTest {
         compose.onNodeWithTag("waiting").assertIsDisplayed()
         compose.onNodeWithTag("waitingNeutral").assertTextEquals("De back-up staat klaar en start vanzelf.")
     }
+
+    @Test
+    fun missing_files_are_named_without_saying_who_removed_them_and_unread_counts_are_unknown() {
+        show(StatusUiState(configured = true, missing = 2, pending = null, failed = null))
+        compose.onNodeWithText("Ontbrekende bestanden").assertIsDisplayed()
+        compose.onNodeWithText("Ontbrekende bestanden bekijken").assertIsDisplayed()
+        compose.onNodeWithTag("countPending").assertTextEquals("Onbekend")
+        compose.onNodeWithTag("countFailed").assertTextEquals("Onbekend")
+    }
 }

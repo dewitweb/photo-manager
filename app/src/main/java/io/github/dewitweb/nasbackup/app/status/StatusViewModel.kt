@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,9 +34,11 @@ data class StatusUiState(
     /** Tracked backup records found on the NAS at the last successful verification. */
     val onNasAtVerification: Int? = null,
     val indexedNasPaths: Long? = null,
-    val pending: Int = 0,
-    val failed: Int = 0,
-    /** Files removed by another app from the phone, the NAS or both; see [BackupStatus.isGone]. */
+    /** Waiting files that a backup handles now ([backupSources]); null while the settings are not read. */
+    val pending: Int? = 0,
+    /** Like [pending], for failed files. */
+    val failed: Int? = 0,
+    /** Files missing from the phone, the NAS or both; see [BackupStatus.isGone]. Not those gone from both that the user saw. */
     val missing: Int = 0,
     /** Files on the phone without a backup because the user excluded them; not part of the counts above. */
     val excluded: Int = 0,
@@ -56,7 +59,7 @@ data class StatusUiState(
     /** How many of the missing files of [verifyResult] the user excluded and still has on the phone. */
     val verifyExcluded: Int = 0,
 ) {
-    val total: Int get() = done + pending + failed
+    val total: Int get() = done + (pending ?: 0) + (failed ?: 0)
 }
 
 /**
@@ -113,6 +116,8 @@ class StatusViewModel(
     private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
         val s = snapshot?.settings
         val byStatus = c.groupBy { it.status }.mapValues { (_, counts) -> counts.sumOf { it.count } }
+        val sources = s?.backupSources
+        fun handled(status: BackupStatus) = sources?.let { c.filter { it.status == status && it.source in sources }.sumOf { it.count } }
         // While the settings are not read yet, a file counts as neither.
         val doneInRoot = c.filter { it.status == BackupStatus.DONE }.groupBy { s?.isInNasRoot(it.source, it.remotePath) }
             .mapValues { (_, counts) -> counts.sumOf { it.count } }
@@ -122,12 +127,12 @@ class StatusViewModel(
             done = doneInRoot[true] ?: 0,
             inOtherFolder = doneInRoot[false] ?: 0,
             onNasAtVerification = if (snapshot?.scope != null && snapshot.generation == v.generation) v.onNasAtVerification else null,
-            pending = byStatus[BackupStatus.PENDING] ?: 0,
-            failed = byStatus[BackupStatus.FAILED] ?: 0,
+            pending = handled(BackupStatus.PENDING),
+            failed = handled(BackupStatus.FAILED),
             missing = byStatus.filterKeys { it.isGone }.values.sum(),
             running = running?.let { it.progress.getInt(BackupWorker.KEY_DONE, 0) to it.progress.getInt(BackupWorker.KEY_TOTAL, 0) },
             waiting = running == null && works.any { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags },
-            failedFiles = failed,
+            failedFiles = failed.filter { sources != null && it.source in sources },
             verifying = v.running,
             verifyResult = v.result,
             verifyExcluded = v.excluded,
@@ -138,7 +143,7 @@ class StatusViewModel(
         val reasons = if (state.waiting && queued != null) missingConditions(queued.constraints, device) else emptyList()
         state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons) to settings?.settings
     }.combine(excluded) { (state, settings), rows -> state.without(rows, settings) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState(pending = null, failed = null))
 
     /** Takes the excluded [rows] out of the counts and the list; the counts can be a moment older than the rows. */
     private fun StatusUiState.without(rows: List<BackupFileEntity>, settings: NasSettings?): StatusUiState {
@@ -151,8 +156,8 @@ class StatusViewModel(
         fun left(count: Int, status: BackupStatus) = (count - (byStatus[status] ?: 0)).coerceAtLeast(0)
         return copy(
             inOtherFolder = (inOtherFolder - elsewhere).coerceAtLeast(0),
-            pending = left(pending, BackupStatus.PENDING),
-            failed = left(failed, BackupStatus.FAILED),
+            pending = pending?.let { left(it, BackupStatus.PENDING) },
+            failed = failed?.let { left(it, BackupStatus.FAILED) },
             missing = left(missing, BackupStatus.NAS_GONE),
             excluded = left(noBackup.size, BackupStatus.NAS_GONE),
             excludedNasGone = byStatus[BackupStatus.NAS_GONE] ?: 0,

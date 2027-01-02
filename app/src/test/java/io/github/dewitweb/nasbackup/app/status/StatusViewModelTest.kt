@@ -15,9 +15,11 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -357,5 +359,38 @@ class StatusViewModelTest {
         works.value = listOf(work(WorkInfo.State.ENQUEUED, setOf(BackupScheduler.TAG, BackupScheduler.TAG_NOW), constraints = constraints(NetworkType.CONNECTED)))
 
         assertTrue(vm.state.value.waitingReasons.isEmpty())
+    }
+
+    private val folder = BackupFolder("content://tree/docs", "Docs")
+
+    @Test
+    fun `regression - waiting and failed files of a removed folder do not count until the folder is added again`() = runTest {
+        fun failedRow(source: String) = BackupFileEntity("$source:1", source, "u", "a", "a", 1, 1, 1, BackupStatus.FAILED)
+        val vm = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(
+            count(BackupStatus.PENDING, 3, null), count(BackupStatus.FAILED, 1, null),
+            count(BackupStatus.PENDING, 40, null, folder.source), count(BackupStatus.FAILED, 1, null, folder.source),
+            count(BackupStatus.DONE, 5, "/docs/Docs/a.pdf", folder.source),
+        )
+        failed.value = listOf(failedRow("media"), failedRow(folder.source))
+        fun shown() = vm.state.value.run { listOf(pending, this.failed, failedFiles.size, done) }
+
+        settings.value = complete.copy(folderBaseDir = "/docs")
+        assertEquals(listOf(3, 1, 1, 5), shown())
+        settings.value = complete.copy(folderBaseDir = "/docs", folders = listOf(folder))
+        assertEquals(listOf(43, 2, 2, 5), shown())
+    }
+
+    @Test
+    fun `waiting and failed files are unknown while the settings are not read`() = runTest {
+        val read = MutableSharedFlow<NasSettings>(replay = 1)
+        val vm = StatusViewModel(read, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 })
+        assertNull(vm.state.value.pending)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(count(BackupStatus.PENDING, 3, null), count(BackupStatus.FAILED, 2, null))
+        assertEquals(listOf(null, null), vm.state.value.run { listOf(pending, this.failed) })
+        read.emit(complete)
+        assertEquals(listOf(3, 2), vm.state.value.run { listOf(pending, this.failed) })
     }
 }

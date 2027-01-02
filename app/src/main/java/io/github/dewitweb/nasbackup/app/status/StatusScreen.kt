@@ -131,7 +131,7 @@ fun StatusScreen(
                     enabled = state.configured && hasMediaPermission && state.running == null,
                     modifier = Modifier.testTag("backupNow"),
                 ) { Text(stringResource(R.string.status_backup_now)) }
-                if (state.failed > 0) {
+                if ((state.failed ?: 0) > 0) {
                     OutlinedButton(onClick = onRetryFailed, enabled = state.configured, modifier = Modifier.testTag("retryFailed")) {
                         Text(stringResource(R.string.status_retry_failed))
                     }
