@@ -13,7 +13,7 @@ Verwijdert de gebruiker in de app een foto of video van de NAS, dan verplaatst d
 ## Regels voor gegevensintegriteit
 
 1. **Alleen wat in de administratie staat.** De app verwijdert uit de prullenbak alleen een bestand dat zij daar zelf heeft gezet, en alleen als het nog klopt met de administratie. Geen regel of geen overeenkomst: laten staan.
-2. **Nooit een map leegmaken.** De app werkt per bestand en zoekt nooit in de prullenbak naar iets om te verwijderen. `.recycle`, `#recycle` en bestanden van anderen raakt zij niet aan.
+2. **Nooit een map leegmaken.** Ook **Prullenbak legen** (keuze 7) werkt de eigen regels af, een voor een. De app werkt per bestand en zoekt nooit in de prullenbak naar iets om te verwijderen. `.recycle`, `#recycle` en bestanden van anderen raakt zij niet aan.
 3. **Mislukt verplaatsen is niet verwijderen.** Het bestand blijft staan en de app meldt het. Er is geen terugval naar direct verwijderen.
 4. **Eerst vastleggen, dan doen.** Elke verplaatsing en verwijdering staat duurzaam in de database voordat de opdracht naar de NAS gaat.
 5. **Een bestand in de prullenbak is nooit bewijs van een back-up.** Het pad komt niet in `backup_files`, `content_index`, `nas_managed_uploads` of `nas_index_files`. Anders slaat een back-up een foto over omdat er een kopie in de prullenbak staat.
@@ -212,7 +212,8 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 ## Scherm
 
 - **Instellingen, Prullenbak op de NAS:** schakelaar, aantal dagen en de knop **Prullenbak bekijken** met aantal en grootte. De knop staat ook in het menu van het NAS-tabblad.
-- **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Tikken op een bestand opent de foto of video op volledig scherm (keuze 6), met dezelfde twee knoppen; openen verandert niets op de NAS. Een of meer bestanden selecteren, **Terugzetten** en **Permanent verwijderen**. Er is geen knop om alles te legen.
+- **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Tikken op een bestand opent de foto of video op volledig scherm (keuze 6), met dezelfde twee knoppen; openen verandert niets op de NAS. Een of meer bestanden selecteren, **Terugzetten** en **Permanent verwijderen**. De knop **Prullenbak legen** (keuze 7) verwijdert alle bestanden uit de lijst permanent.
+- **Prullenbak legen:** de bevestiging noemt aantal en grootte. Alleen de regels op `TRASHED` die er op dat moment staan en die de bevestiging noemde, tellen mee; wat er daarna bij komt niet. Elk bestand volgt alle stappen van **Permanent verwijderen**, met de controle van de hele inhoud. Dat kan lang duren: de app toont de voortgang en heeft een knop **Stoppen**, die na het huidige bestand stopt. Een fout bij een bestand stopt de andere niet. Staat **Alleen wifi** aan en is er geen wifi, dan begint het niet. Het resultaat noemt hoeveel bestanden verwijderd zijn en hoeveel zijn blijven staan, met de reden. Stopt de app halverwege, dan gaat zij niet vanzelf verder.
 - Regels die niet kloppen, rusten of wachten, staan apart met uitleg. Is het bestand weg, dan kan de gebruiker de melding sluiten.
 - **Uitleg bij de schakelaar**, altijd zichtbaar (keuze 5): de teksten "Waar staat het bestand" en "Eigen prullenbak van de NAS" uit de tabel, in die volgorde. De app vult de echte back-upmap en het ingestelde aantal dagen in. Zijn er meer back-upmappen, dan heeft elke map een eigen prullenbakmap en noemt de app ze allemaal.
 - Staat de schakelaar aan, dan zoekt de vraag bij verwijderen niet meer naar `#recycle`. Staat die uit, dan blijven de huidige teksten.
@@ -225,6 +226,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 | Later toch verplaatst | Dit bestand is later toch naar de prullenbak op de NAS verplaatst. De app verwijdert het niet vanzelf. Je kunt het terugzetten. |
 | Resultaat onbekend | Het is niet bekend of het bestand is verplaatst. De app kijkt dit later na. |
 | Permanent verwijderen | Permanent verwijderen? De app kan dit bestand daarna niet terugzetten. Heeft de NAS zelf een prullenbak, dan kan het daar nog staan. |
+| Prullenbak legen | 34 bestanden (1,2 GB) permanent verwijderen? De app kan ze daarna niet terugzetten. Alleen bestanden die deze app in de prullenbak heeft gezet, worden verwijderd. Heeft de NAS zelf een prullenbak, dan kunnen ze daar nog staan. |
 | Klopt niet | Dit bestand is op de NAS gewijzigd. De app verwijdert het niet. |
 | Teruggezet met andere naam | Teruggezet als "IMG_1 (1).jpg", want de oude naam was al in gebruik. |
 | Minder dagen | 12 bestanden staan er al langer dan 7 dagen. De app verwijdert ze dan permanent, op zijn vroegst over 24 uur. |
@@ -238,6 +240,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 - Hernoemen mislukt (rechten, andere schijf, doel bestaat, volle schijf): het bestand blijft staan en er gaat nooit een `removeFile` uit. Beide namen bestaan, met gelijke en met andere inhoud. Een late opdracht na een verbroken verbinding, binnen een uur en daarna, ook tussen de link en het weghalen van de oude naam.
 - Tijdens een open verplaatsing zet geen NAS-controle of back-up het pad op veilig, en de telefoonkopie blijft. Een andere foto die intussen op het oude pad staat, houdt slot, index en back-upregel.
 - Back-upmap niet gekoppeld: geen mappen gemaakt, niets als verdwenen of klaar geteld, ook als de mappen op de verkeerde schijf opnieuw zijn gemaakt. Link als bestand, als map in het pad en als prullenbakmap.
+- Prullenbak legen: dezelfde uitzonderingen als opruimen, een bestand dat er na de bevestiging bij kwam, stoppen halverwege, een fout bij een bestand, en een herstart.
 - Opruimen laat staan: geen regel, andere grootte, tijd of inhoud, ontbrekende SHA-256, bestand van een ander in dezelfde map, `.recycle` en `#recycle`, een map `<id>/@eaDir`, en een ander bestand dan een foto of video.
 - Klokken: telefoon vooruit, achteruit en goed; NAS vooruit, achteruit en zonder tijd; beide achter en daarna goed; precies op de grens; nooit merken en verwijderen in dezelfde ronde. Schakelaar om tussen akkoord en uitvoeren, in beide richtingen. Minder dagen vraagt akkoord.
 - Terugzetten: naam bezet, map weg, naam bezet tussen controle en hernoemen, beschermd origineel. Daarna geen tweede upload, en de foto staat in de tijdlijn.
@@ -269,3 +272,4 @@ Vastgelegd op 2027-01-02:
 4. **Oude versies van gewijzigde bestanden uit een extra map:** gaan in de eerste versie niet naar de prullenbak.
 5. **Eigen prullenbak van de NAS:** geen verdere test. Dat een verplaatst of permanent verwijderd bestand ook daar kan staan en extra ruimte inneemt, staat duidelijk in de documentatie en bij de instellingen. Daar staat ook in welke map de app het bestand tijdelijk bewaart, en dat dit niet de prullenbak van de NAS is. Daarmee is de poort van bouwstap 1 gehaald.
 6. **Bestanden in de prullenbak bekijken:** vanuit de instellingen kan de gebruiker de bestanden in `.photo-manager-trash` bekijken, ook op volledig scherm, en verwijderen. Alleen bestanden uit de eigen administratie, zoals hierboven.
+7. **Prullenbak legen:** er komt toch een knop om de hele prullenbak van de app te legen, met een bevestiging. Die verwijdert alleen bestanden uit de eigen administratie die kloppen.
