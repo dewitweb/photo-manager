@@ -128,6 +128,17 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
 
+## Na 0.2.0: prullenbak op de NAS
+Verwijderen van een foto of video van de NAS wordt verplaatsen naar een verborgen prullenbakmap in de eigen back-upmap. Standaard aan, 60 dagen bewaren.
+- [x] Ontwerp vastgelegd en gecontroleerd in [Prullenbak op de NAS](docs/nas-trash-design.md)
+- [x] Akkoord van de gebruiker op het ontwerp
+- [ ] `backup-core`: verplaatsen, nakijken, terugzetten en verwijderen van één bestand, zonder overschrijven en zonder terugval naar direct verwijderen
+- [ ] Hernoemen via SFTP getest op OpenMediaVault en Synology, voordat de stappen in `app` beginnen
+- [ ] `app`: administratie met databasemigratie, aansluiting op het verwijderen en de wachtrij, en automatisch opruimen van alleen de eigen, gecontroleerde bestanden
+- [ ] Schermen: schakelaar en aantal dagen in de instellingen, prullenbak bekijken, terugzetten en permanent verwijderen, aangepaste vragen bij verwijderen
+- [ ] Documentatie: functies, handleiding en changelog (Nederlands en Engels)
+- [ ] Test op een telefoon met een testmap op de NAS
+
 ## Later: koppeling met Noodle Gallery (optioneel)
 - [x] Het ontwerp en de veiligheidsgrenzen vastgelegd in [Koppeling met Noodle Gallery](docs/noodle-gallery-integration.md)
 - [ ] API en authenticatie van [Noodle Gallery](https://github.com/open-noodle/gallery) vastleggen
