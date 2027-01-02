@@ -212,7 +212,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 ## Scherm
 
 - **Instellingen, Prullenbak op de NAS:** schakelaar, aantal dagen en de knop **Prullenbak bekijken** met aantal en grootte. De knop staat ook in het menu van het NAS-tabblad.
-- **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Selecteren, **Terugzetten** en **Permanent verwijderen**. Er is geen knop om alles te legen.
+- **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Tikken op een bestand opent de foto of video op volledig scherm (keuze 6), met dezelfde twee knoppen; openen verandert niets op de NAS. Een of meer bestanden selecteren, **Terugzetten** en **Permanent verwijderen**. Er is geen knop om alles te legen.
 - Regels die niet kloppen, rusten of wachten, staan apart met uitleg. Is het bestand weg, dan kan de gebruiker de melding sluiten.
 - **Uitleg bij de schakelaar**, altijd zichtbaar (keuze 5): de teksten "Waar staat het bestand" en "Eigen prullenbak van de NAS" uit de tabel, in die volgorde. De app vult de echte back-upmap en het ingestelde aantal dagen in. Zijn er meer back-upmappen, dan heeft elke map een eigen prullenbakmap en noemt de app ze allemaal.
 - Staat de schakelaar aan, dan zoekt de vraag bij verwijderen niet meer naar `#recycle`. Staat die uit, dan blijven de huidige teksten.
@@ -268,3 +268,4 @@ Vastgelegd op 2027-01-02:
 3. **Prullenbak uitgezet:** bestanden die er al in staan, verwijdert de app na het aantal dagen, zoals bij het verwijderen was beloofd.
 4. **Oude versies van gewijzigde bestanden uit een extra map:** gaan in de eerste versie niet naar de prullenbak.
 5. **Eigen prullenbak van de NAS:** geen verdere test. Dat een verplaatst of permanent verwijderd bestand ook daar kan staan en extra ruimte inneemt, staat duidelijk in de documentatie en bij de instellingen. Daar staat ook in welke map de app het bestand tijdelijk bewaart, en dat dit niet de prullenbak van de NAS is. Daarmee is de poort van bouwstap 1 gehaald.
+6. **Bestanden in de prullenbak bekijken:** vanuit de instellingen kan de gebruiker de bestanden in `.photo-manager-trash` bekijken, ook op volledig scherm, en verwijderen. Alleen bestanden uit de eigen administratie, zoals hierboven.
