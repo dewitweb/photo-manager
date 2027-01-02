@@ -17,14 +17,18 @@ import io.github.dewitweb.nasbackup.core.remote.AuthenticationFailedException
 import io.github.dewitweb.nasbackup.core.remote.HostKeyMismatchException
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -95,6 +99,14 @@ data class NasGalleryState(
     val searched: Map<String, PhoneSearchResult> = emptyMap(),
     /** The search that runs now, if any. */
     val search: PhoneSearchRun? = null,
+    /** A refresh asked for by the user runs; what is shown stays until its first part is there. */
+    val refreshing: Boolean = false,
+    /** Why the last refresh failed; the list from before it is still shown. */
+    val refreshError: NasError? = null,
+    /** How many refreshes asked for by the user have ended; the screen scrolls to the top once per new value. */
+    val refreshCount: Int = 0,
+    /** How many times the list was renewed by itself after a backup, only while its top was shown. */
+    val autoRefreshCount: Int = 0,
 ) {
     fun presenceOf(path: String): PhonePresence = searched[path]?.presence ?: presence?.of(path) ?: PhonePresence.UNKNOWN
 
@@ -187,6 +199,8 @@ class NasGalleryViewModel(
     private val collectFolder: suspend (String) -> List<String> = { emptyList() },
     /** "Search on phone" for one file of unknown presence; null when this view cannot search. */
     private val searchPhone: (suspend (NasMedia, (SearchProgress) -> Unit) -> PhoneSearchResult)? = null,
+    /** Changes each time a backup that put files in the photo folder ended. */
+    private val backupRuns: StateFlow<Long> = MutableStateFlow(0L),
 ) : ViewModel() {
     private val _state = MutableStateFlow(NasGalleryState())
     private val selection = MutableStateFlow(Selection())
@@ -219,10 +233,27 @@ class NasGalleryViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, NasGalleryState())
     private var loadJob: Job? = null
     private var walker: NasMonthWalker? = null
+    private var refreshJob: Job? = null
+
+    /** [backupRuns] when the shown list was read, and at the last refresh that failed. */
+    private var shownRuns = backupRuns.value
+    private var failedRuns: Long? = null
+
+    /** Deleted since the running refresh began: its list may still have them. */
+    private val deletedSinceRefresh = mutableSetOf<String>()
+
+    /** Whether the list is at its top; null while the NAS tab is not shown. */
+    private val atTop = MutableStateFlow<Boolean?>(null)
+    private val covered = MutableStateFlow(false)
 
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
-        viewModelScope.launch { deleted.collect { path -> _state.update { it.without(setOf(path)) } } }
+        viewModelScope.launch {
+            deleted.collect { path ->
+                deletedSinceRefresh += path
+                _state.update { it.without(setOf(path)) }
+            }
+        }
         // A new phone scan (MediaStore changed, app started again, access may have changed) makes search results old.
         viewModelScope.launch {
             presence.collect {
@@ -231,6 +262,10 @@ class NasGalleryViewModel(
             }
         }
         reload()
+        viewModelScope.launch {
+            combine(backupRuns, atTop, inUseFlow(), _state.map { it.loading }.distinctUntilChanged()) { _, _, _, _ -> }
+                .collect { refreshAfterBackup() }
+        }
     }
 
     /**
@@ -403,23 +438,114 @@ class NasGalleryViewModel(
     /** Starts again at the photo folder, e.g. after the settings changed. */
     fun reload() {
         clearSelection()
+        cancelRefresh()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
+            shownRuns = backupRuns.value
             val root = rootDir()?.takeIf { it.isNotBlank() }?.let(RemotePaths::normalizeBaseDir)
             if (root == null) {
-                _state.value = NasGalleryState(loading = false, error = NasError.NOT_CONFIGURED, locked = _state.value.locked)
+                _state.value = _state.value.emptied().copy(loading = false, error = NasError.NOT_CONFIGURED)
                 return@launch
             }
             if (continuous()) {
                 walker = NasMonthWalker(root)
-                _state.value = NasGalleryState(root = root, path = root, loading = true, continuous = true, locked = _state.value.locked)
+                _state.value = _state.value.emptied().copy(root = root, path = root, continuous = true)
                 loadNextSections()
             } else {
                 walker = null
-                _state.value = NasGalleryState(root = root, locked = _state.value.locked)
+                _state.value = _state.value.emptied().copy(root = root)
                 load(root, root)
             }
         }
+    }
+
+    /** A new list; the locks are still known, and the counts go on so the screen sees no refresh in it. */
+    private fun NasGalleryState.emptied() = NasGalleryState(locked = locked, refreshCount = refreshCount, autoRefreshCount = autoRefreshCount)
+
+    /** The refresh button: reads the timeline again from its newest month, or the open folder. */
+    fun refresh() {
+        val s = _state.value
+        clearSelection()
+        when {
+            s.root == null || s.path == null -> reload()
+            // Nothing is shown that could stay.
+            s.continuous && (s.loading || s.sections.isEmpty()) -> reload()
+            !s.continuous && (s.loading || s.folder == null) -> navigate(s.path)
+            else -> startRefresh(s.root, s.path, asked = true)
+        }
+    }
+
+    /** The NAS tab is shown with its list at the top or not; null when it is no longer shown, e.g. in the background. */
+    fun onPlace(top: Boolean?) {
+        // Shown again later, the NAS may be reachable.
+        if (top == null) failedRuns = null
+        atTop.value = top
+    }
+
+    /** Whether a full-screen viewer covers the NAS tab. */
+    fun onCovered(covers: Boolean) {
+        covered.value = covers
+    }
+
+    /** The user looks at a photo, picks files or answers a question about the shown list: it is not replaced now. */
+    private fun inUse() = covered.value || selection.value.active || restore.value.confirm != null
+
+    private fun inUseFlow() = combine(covered, selection, restore) { _, _, _ -> inUse() }.distinctUntilChanged()
+
+    /** Shows the files of a backup that ended after the list was read, once that does not disturb the user. */
+    private fun refreshAfterBackup() {
+        val s = _state.value
+        val runs = backupRuns.value
+        if (runs == shownRuns || runs == failedRuns || s.root == null || s.path == null || s.loading) return
+        if (refreshJob == null && atTop.value == true && !inUse()) startRefresh(s.root, s.path, asked = false)
+    }
+
+    /**
+     * Reads the first part of a new list next to the shown one and then replaces that. When it fails the shown list stays
+     * and can still load more. Not [asked] for by the user: it tells no error, and is given up when it would disturb them.
+     */
+    private fun startRefresh(root: String, path: String, asked: Boolean) {
+        cancelRefresh()
+        deletedSinceRefresh.clear()
+        if (asked) _state.update { it.copy(refreshing = true, refreshError = null) }
+        val runs = backupRuns.value
+        val newWalker = if (_state.value.continuous) NasMonthWalker(root) else null
+        // Lazy, so the job is known before it can end.
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val sections = newWalker?.let { nextSections(it) }.orEmpty()
+                val folder = if (newWalker == null) browse(path) else null
+                while (asked && inUse()) inUseFlow().first { !it }
+                if (asked || (atTop.value == true && !inUse())) {
+                    // A part of the old list that still loads must not be added to the new one.
+                    loadJob?.cancel()
+                    walker = newWalker
+                    shownRuns = runs
+                    _state.update {
+                        it.copy(
+                            folder = folder, sections = sections, endReached = newWalker?.isDone == true, loadingMore = false,
+                            error = null, refreshError = null, refreshing = false,
+                            refreshCount = it.refreshCount + if (asked) 1 else 0,
+                            autoRefreshCount = it.autoRefreshCount + if (asked) 0 else 1,
+                        ).without(deletedSinceRefresh)
+                    }
+                }
+            } catch (e: Exception) {
+                val error = e.toNasError() ?: throw e
+                failedRuns = runs
+                if (asked) _state.update { it.copy(refreshing = false, refreshError = error, refreshCount = it.refreshCount + 1) }
+            }
+            refreshJob = null
+            refreshAfterBackup()
+        }
+        refreshJob = job
+        job.start()
+    }
+
+    private fun cancelRefresh() {
+        refreshJob?.cancel()
+        refreshJob = null
+        _state.update { it.copy(refreshing = false) }
     }
 
     fun open(path: String) = navigate(path)
@@ -452,12 +578,14 @@ class NasGalleryViewModel(
     private fun navigate(path: String) {
         if (_state.value.root == null || _state.value.continuous) return
         clearSelection()
+        cancelRefresh()
         loadJob?.cancel()
         loadJob = viewModelScope.launch { load(_state.value.root!!, path) }
     }
 
     private suspend fun load(root: String, path: String) {
-        _state.value = _state.value.copy(root = root, path = path, loading = true, error = null)
+        shownRuns = backupRuns.value
+        _state.value = _state.value.copy(root = root, path = path, loading = true, error = null, refreshError = null)
         _state.value = try {
             _state.value.copy(loading = false, folder = browse(path))
         } catch (e: Exception) {
@@ -469,12 +597,15 @@ class NasGalleryViewModel(
         val w = walker ?: return
         _state.value = _state.value.copy(loadingMore = true, error = null)
         _state.value = try {
-            val more = walk(w).map { month -> NasTimeline.order(month, capturedAt(month.media.map { it.path }), zone) }
-            _state.value.copy(loading = false, loadingMore = false, sections = _state.value.sections + more, endReached = w.isDone)
+            val more = nextSections(w)
+            _state.value.copy(loading = false, loadingMore = false, refreshError = null, sections = _state.value.sections + more, endReached = w.isDone)
         } catch (e: Exception) {
             _state.value.copy(loading = false, loadingMore = false, error = e.toNasError() ?: throw e)
         }
     }
+
+    private suspend fun nextSections(w: NasMonthWalker): List<NasMonth> =
+        walk(w).map { month -> NasTimeline.order(month, capturedAt(month.media.map { it.path }), zone) }
 
     private fun Exception.toNasError(): NasError? = when (this) {
         is NasNotConfiguredException -> NasError.NOT_CONFIGURED

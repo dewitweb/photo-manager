@@ -124,6 +124,8 @@ class BackupCoordinator(
     private val beforeMediaScan: suspend (List<ScannedFile>, (BackupFileEntity) -> Boolean) -> Boolean = { _, _ -> true },
     /** See [settleMoves]; only for the media scan. False also means that no photo is uploaded ([ExclusionCarrier.beforeMove]). */
     private val beforeMove: suspend (List<Move>) -> Boolean = { true },
+    /** A file was put or moved in the photo folder on the NAS; not for content that was there already. */
+    private val onPhotoFolderChanged: () -> Unit = {},
 ) {
     /** [held]: waiting files not to upload in this run (see [io.github.dewitweb.nasbackup.app.dbbackup.ImportReconciler.held]). */
     suspend fun run(
@@ -218,6 +220,7 @@ class BackupCoordinator(
 
             override fun onItemFinished(item: BackupItem, result: UploadResult) {
                 done++
+                if (result is UploadResult.Uploaded && settings.isInNasRoot(MediaStoreScanner.SOURCE, result.remotePath)) onPhotoFolderChanged()
                 if (result is UploadResult.Uploaded) result.managedModifiedAt?.let {
                     recordUpload(settings, result.remotePath, result.sha256, item.file.size, it)
                 }
@@ -356,6 +359,7 @@ class BackupCoordinator(
                         } catch (_: ProtectedOriginalException) {
                             null
                         } ?: return@withContext null
+                        onPhotoFolderChanged()
                         dao.moveRemotePath(from, target)
                         moveUpload(settings, from, target)
                         onMoved(from, target)

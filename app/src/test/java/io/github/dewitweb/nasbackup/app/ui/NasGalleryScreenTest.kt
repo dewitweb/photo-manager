@@ -3,6 +3,9 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -12,7 +15,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.gallery.NasError
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
@@ -58,6 +63,7 @@ class NasGalleryScreenTest {
             onOpenSettings = { events += "settings" },
             onOpen = { events += "open:${it.name}" },
             onToggleSort = { events += "sort" },
+            onRefresh = { events += "refresh" },
         )
     }
 
@@ -263,5 +269,109 @@ class NasGalleryScreenTest {
     fun shows_the_result_of_the_last_restore_in_the_nas_tab_and_dismisses_it() {
         showWithRestore(oneFile(), RestoreState(finished = RestoreSummary("Teruggezet: 0. Stond al op de telefoon: 3. Mislukt: 0.", 1)))
         compose.onNodeWithText("Teruggezet: 0. Stond al op de telefoon: 3. Mislukt: 0.").assertIsDisplayed()
+    }
+
+    private fun month(month: YearMonth, vararg names: String) =
+        NasMonth(month, names.map { NasMedia(entry("/p/$month/$it", false), MediaKind.IMAGE) })
+
+    private val december = month(YearMonth.of(2026, 12), *(1..60).map { "$it.jpg" }.toTypedArray())
+    private val january = month(YearMonth.of(2027, 1), "new.jpg")
+
+    private var shown by mutableStateOf(
+        NasGalleryState(root = "/p", path = "/p", loading = false, continuous = true, sections = listOf(december), endReached = true),
+    )
+    private var backEnabled by mutableStateOf(true)
+    private val places = mutableListOf<Boolean?>()
+
+    private fun showChanging() = compose.setContent {
+        NasGalleryScreen(
+            shown, onOpenFolder = {}, onUp = {}, onRetry = { events += "retry" }, onOpenSettings = {}, onOpen = {},
+            onLoadMore = { events += "more" },
+            backEnabled = backEnabled,
+            onRefresh = { events += "refresh" },
+            onPlace = { places += it },
+            onCovered = { events += "covered:$it" },
+        )
+    }
+
+    @Test
+    fun the_refresh_button_refreshes_both_views_and_is_busy_during_a_refresh() {
+        showChanging()
+        compose.onNodeWithTag("nasRefresh").performClick()
+        compose.runOnIdle { shown = NasGalleryState(root = "/p", path = "/p", loading = false, folder = NasFolder("/p", emptyList(), january.media)) }
+        compose.onNodeWithTag("nasRefresh").performClick()
+        assertEquals(listOf("covered:false", "refresh", "refresh"), events)
+
+        compose.runOnIdle { shown = shown.copy(refreshing = true) }
+        compose.onNodeWithTag("nasRefresh").assertDoesNotExist()
+        compose.onNodeWithTag("nasRefreshing").assertIsDisplayed()
+        compose.onNodeWithTag("nasTile:new.jpg").assertIsDisplayed()
+    }
+
+    @Test
+    fun a_failed_refresh_keeps_the_list_and_its_retry_refreshes_again() {
+        shown = shown.copy(refreshError = NasError.UNREACHABLE)
+        showChanging()
+        compose.onNodeWithText("De NAS is niet bereikbaar.").assertIsDisplayed()
+        compose.onNodeWithTag("nasTile:1.jpg").assertIsDisplayed()
+        compose.onNodeWithTag("nasRetry").performClick()
+        assertEquals(listOf("covered:false", "refresh"), events)
+    }
+
+    @Test
+    fun after_a_tap_the_new_month_is_shown_at_the_top_once() {
+        showChanging()
+        compose.onNodeWithTag("nasGrid").performScrollToIndex(41)
+        compose.onNodeWithTag("nasRefresh").performClick()
+        compose.runOnIdle { shown = shown.copy(sections = listOf(january, december), refreshCount = 1) }
+        compose.onNodeWithTag("nasTile:new.jpg").assertIsDisplayed()
+
+        compose.onNodeWithTag("nasGrid").performScrollToIndex(41)
+        compose.runOnIdle { shown = shown.copy(refreshCount = 2) }
+        compose.onNodeWithTag("nasTile:new.jpg").assertDoesNotExist()
+    }
+
+    @Test
+    fun dragging_the_list_during_a_refresh_cancels_the_scroll_to_the_top() {
+        showChanging()
+        compose.onNodeWithTag("nasRefresh").performClick()
+        compose.onNodeWithTag("nasGrid").performTouchInput { swipeUp() }
+        compose.runOnIdle { shown = shown.copy(refreshCount = 1) }
+        compose.onNodeWithTag("nasTile:1.jpg").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_list_renewed_by_itself_shows_its_new_month_at_the_top() {
+        showChanging()
+        compose.runOnIdle { shown = shown.copy(sections = listOf(january, december), autoRefreshCount = 1) }
+        compose.onNodeWithText(monthTitle(YearMonth.of(2027, 1))).assertIsDisplayed()
+        compose.onNodeWithTag("nasTile:new.jpg").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(true, places.last()) }
+    }
+
+    @Test
+    fun regression_a_renewed_list_with_as_many_months_loads_more() {
+        shown = shown.copy(sections = listOf(month(YearMonth.of(2026, 12), "a.jpg")), endReached = false)
+        showChanging()
+        compose.waitForIdle()
+        events.clear()
+        compose.runOnIdle { shown = shown.copy(sections = listOf(january), refreshCount = 1) }
+        compose.waitForIdle()
+        assertEquals(listOf("more"), events)
+    }
+
+    @Test
+    fun tells_whether_the_list_is_at_the_top_and_whether_a_viewer_covers_it() {
+        showChanging()
+        compose.runOnIdle { assertEquals(true, places.last()) }
+        compose.onNodeWithTag("nasGrid").performScrollToIndex(41)
+        compose.runOnIdle { assertEquals(false, places.last()) }
+        compose.onNodeWithTag("nasGrid").performScrollToIndex(0)
+        compose.runOnIdle { assertEquals(true, places.last()) }
+
+        compose.runOnIdle { backEnabled = false }
+        compose.runOnIdle { assertEquals("covered:true", events.last()) }
+        compose.runOnIdle { backEnabled = true }
+        compose.runOnIdle { assertEquals("covered:false", events.last()) }
     }
 }

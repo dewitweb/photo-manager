@@ -173,4 +173,29 @@ class BackupWorkerTest {
         val text = BackupWorker.attentionText(context, BackupOutcome.NeedsUser.HostKeyChanged("a", "b"))!!
         assertEquals(true, text.contains("gestopt"))
     }
+
+    @Test
+    fun `the end of a run that put photos on the NAS is told once, also when it did not succeed`() {
+        val container = (context.applicationContext as NasBackupApp).container
+        val changes = container.nasPhotoChanges
+        var checks = 0
+        val factory = object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                // The second check is inside the run, which then ends with a failure.
+                BackupWorker(appContext, workerParameters, riskAccepted = { true }, conditionsMet = { ++checks % 2 == 1 })
+        }
+        fun run() = runBlocking {
+            TestListenableWorkerBuilder<BackupWorker>(context).setWorkerFactory(factory)
+                .setForegroundUpdater { _, _, _ -> done() }.build().doWork()
+        }
+        val before = changes.runs.value
+        changes.onFile()
+        changes.onFile()
+        assertEquals(before, changes.runs.value)
+
+        assertTrue(run() is Result.Failure)
+        assertEquals(before + 1, changes.runs.value)
+        run()
+        assertEquals(before + 1, changes.runs.value)
+    }
 }

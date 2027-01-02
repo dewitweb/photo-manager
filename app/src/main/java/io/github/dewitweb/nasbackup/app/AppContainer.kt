@@ -234,6 +234,9 @@ class AppContainer(private val context: Context) {
     /** Held while NAS files are moved, deleted or checked, so the NAS check never sees a half-done change. */
     private val nasLock = Mutex()
 
+    /** Backup runs that changed the photo folder, so the NAS tab can show the new files. */
+    val nasPhotoChanges = io.github.dewitweb.nasbackup.app.backup.NasPhotoChanges()
+
     private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun canReadImages() = granted(
@@ -345,6 +348,7 @@ class AppContainer(private val context: Context) {
             exclusions = { exclusionStore.exclusions.first() },
             beforeMediaScan = { scanned, covers -> exclusionCarrier.beforeScan(scanned, covers) },
             beforeMove = { moves -> exclusionCarrier.beforeMove(moves) },
+            onPhotoFolderChanged = nasPhotoChanges::onFile,
             guardRemote = { _, remote ->
                 if (database.nasOriginals().hasRestrictions()) {
                     io.github.dewitweb.nasbackup.core.backup.ProtectedRemoteFs(remote) { path, descendants ->
@@ -1612,6 +1616,7 @@ class AppContainer(private val context: Context) {
         finishedRestores = finishedRestores,
         collectFolder = ::collectFolder,
         searchPhone = phoneSearch::search,
+        backupRuns = nasPhotoChanges.runs,
     )
 
     /**

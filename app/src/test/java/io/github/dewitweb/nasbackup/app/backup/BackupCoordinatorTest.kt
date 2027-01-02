@@ -116,7 +116,10 @@ class BackupCoordinatorTest {
         exclusions = { readExclusions() },
         beforeMediaScan = { scanned, covers -> keepExclusions && carrier.beforeScan(scanned, covers) },
         beforeMove = { moveExclusions && carrier.beforeMove(it) },
+        onPhotoFolderChanged = { photoFolderChanges++ },
     )
+
+    private var photoFolderChanges = 0
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -1265,5 +1268,24 @@ class BackupCoordinatorTest {
 
         assertEquals(before, stored(oldPath))
         assertEquals("/photo/Phone/Camera/2026/03/IMG_1 (1).jpg", db.files().get(old.key)!!.remotePath)
+    }
+
+    @Test
+    fun `only uploads to and moves in the photo folder are told as changes of it`() = runTest {
+        photo(1)
+        doc(1, "Work/report.pdf")
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        assertEquals(1, photoFolderChanges)
+        coordinator().run(settings.copy(photoFolderPerApp = false))
+        assertEquals(1, photoFolderChanges)
+
+        // The same content again: nothing is transferred.
+        val copy = photo(2)
+        localData[copy.key] = localData.getValue("media:1")
+        assertEquals(BackupOutcome.Finished(0, 1, 0), coordinator().run(settings.copy(photoFolderPerApp = false)))
+        assertEquals(1, photoFolderChanges)
+
+        coordinator().run(settings)
+        assertEquals(2, photoFolderChanges)
     }
 }

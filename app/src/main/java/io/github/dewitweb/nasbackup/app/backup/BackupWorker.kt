@@ -60,11 +60,15 @@ class BackupWorker(
             if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
-            val result = runForCurrentTarget(
-                dbBackup.runLock, container.settings.settings,
-                // The progress of the stopped run says nothing about the new target.
-                onRestart = { showProgress(0, 0, null) },
-            ) { settings -> backUp(dbBackup, settings) }
+            val result = try {
+                runForCurrentTarget(
+                    dbBackup.runLock, container.settings.settings,
+                    // The progress of the stopped run says nothing about the new target.
+                    onRestart = { showProgress(0, 0, null) },
+                ) { settings -> backUp(dbBackup, settings) }
+            } finally {
+                container.nasPhotoChanges.onRunEnded()
+            }
             // The NAS was reachable: queued NAS deletes may go on now (nothing starts when none is queued).
             if (result is Result.Success) container.kickNasDeletes()
             result
