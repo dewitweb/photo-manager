@@ -69,12 +69,12 @@ Een andere telefoon met 0.1.1 op dezelfde map ziet de prullenbak dus niet en rui
 
 ## Verplaatsen
 
-**Wat doet hernoemen via SFTP?** Het gedrag van de servers hieronder is **niet gecontroleerd** op een echte NAS. De test op OpenMediaVault en Synology moet slagen voordat de bouw van de app begint (bouwstap 1). De app gebruikt de gewone opdracht uit SFTP versie 3 (sshj zonder vlaggen), nooit `posix-rename`, want die overschrijft.
+**Wat doet hernoemen via SFTP?** Op 2027-01-02 getest op een echte OpenMediaVault-NAS (OpenSSH 10.0) en een Synology (OpenSSH 8.2): verplaatsen en terugzetten laten grootte, tijd en inhoud gelijk, en een bestaand doel wordt geweigerd met `FAILURE`, zonder wijziging. Een andere schijf is niet getest. De app gebruikt de gewone opdracht uit SFTP versie 3 (sshj zonder vlaggen), nooit `posix-rename`, want die overschrijft.
 
 | Server | Verwacht gedrag |
 |---|---|
 | OpenSSH, zoals op OpenMediaVault | Gewoon bestand: eerst een harde link op de nieuwe naam, dan de oude naam weg. Bestaat het doel, dan faalt het. Kan het bestandssysteem geen links, dan eerst kijken en dan hernoemen, met een klein gat ertussen. Uit kennis van OpenSSH, niet nagekeken |
-| Synology DSM | Onbekend: eigen versie van de server. Ook testen of de oude naam dan in `#recycle` komt |
+| Synology DSM | In de test hetzelfde. De oude naam kwam niet in `#recycle`, maar een verwijderd bestand ook niet. Het is dus niet bewezen voor een prullenbak die aan staat |
 | MINA, in de tests | Faalt als het doel bestaat (broncode bekeken) |
 
 Stopt een OpenSSH-server precies tussen de twee stappen, dan bestaan beide namen. De afhandeling hieronder houdt daar rekening mee.
@@ -205,7 +205,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 - **Upgrade vanaf 0.2.0:** de schakelaar staat aan. Wachtende opdrachten krijgen `to_trash = 0`, maar gaan met de schakelaar aan toch naar de prullenbak. Opdrachten die al verstuurd waren, blijven gewone verwijderingen.
 - **Terug naar een oudere versie:** Android staat dat alleen toe na verwijderen van de app, en daarmee zijn de regels weg. Oude versies lezen een nieuwere databaseback-up niet. De bestanden blijven op de NAS staan.
 
-**Prullenbak van de NAS zelf.** Permanent verwijderen via SFTP kan op Synology in `#recycle` uitkomen; dat is getest voor de map `home`. Het bestand staat daar dan nog tot DSM die leegt, en neemt zo lang ruimte in. De app raakt `#recycle` niet aan en zegt dit in de vraag. Op de OpenMediaVault-NAS van de gebruiker heeft SFTP geen prullenbak: daar is permanent echt weg.
+**Prullenbak van de NAS zelf.** Permanent verwijderen via SFTP kan op Synology in `#recycle` uitkomen; dat gebeurde in een test op 2026-12-28 voor de map `home`, maar niet in de test op 2027-01-02. Mogelijk komt ook bij verplaatsen een kopie in `#recycle`; dat is niet uitgesloten. Het bestand staat daar dan nog tot DSM die leegt, en neemt zo lang ruimte in. De app raakt `#recycle` niet aan en zegt dit in de vraag. Op de OpenMediaVault-NAS van de gebruiker heeft SFTP geen prullenbak: daar is permanent echt weg.
 
 **Gedeelde map (`feature/family-share`).** De app verwijdert daar nu niets. Wat die functie nodig heeft: de gedeelde map mag de prullenbak niet bevatten of erin liggen, een bestand in de prullenbak is nooit een bron voor een kopie, en `ProtectedRemoteFs` en `ReadOnlyRemoteFs` moeten de nieuwe functies zelf afhandelen, want `by delegate` slaat de controle anders over. Komt er later "stoppen met delen", dan is daarvoor een eigen ontwerp nodig.
 
@@ -214,6 +214,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 - **Instellingen, Prullenbak op de NAS:** schakelaar, aantal dagen en de knop **Prullenbak bekijken** met aantal en grootte. De knop staat ook in het menu van het NAS-tabblad.
 - **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Selecteren, **Terugzetten** en **Permanent verwijderen**. Er is geen knop om alles te legen.
 - Regels die niet kloppen, rusten of wachten, staan apart met uitleg. Is het bestand weg, dan kan de gebruiker de melding sluiten.
+- **Uitleg bij de schakelaar**, altijd zichtbaar (keuze 5), zie "Eigen prullenbak van de NAS" in de tabel.
 - Staat de schakelaar aan, dan zoekt de vraag bij verwijderen niet meer naar `#recycle`. Staat die uit, dan blijven de huidige teksten.
 
 | Moment | Tekst |
@@ -227,6 +228,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 | Klopt niet | Dit bestand is op de NAS gewijzigd. De app verwijdert het niet. |
 | Teruggezet met andere naam | Teruggezet als "IMG_1 (1).jpg", want de oude naam was al in gebruik. |
 | Minder dagen | 12 bestanden staan er al langer dan 7 dagen. De app verwijdert ze dan permanent, op zijn vroegst over 24 uur. |
+| Eigen prullenbak van de NAS | Heeft je NAS zelf een prullenbak die aan staat, zoals Synology, dan kan daar ook een kopie komen. Die neemt extra ruimte in en blijft staan tot je die prullenbak leegt, ook als de app het bestand permanent heeft verwijderd. |
 | Schakelaar uit | Nieuwe verwijderingen zijn direct en mogelijk permanent. Bestanden die al in de prullenbak staan, houden hun termijn. |
 
 ## Tests
@@ -253,7 +255,7 @@ Elke stap is een eigen commit met tests en een eigen review. De stappen 1 tot en
 5. `app`: terugzetten en zelf permanent verwijderen, zonder scherm.
 6. `app`: instellingen, scherm Prullenbak en alle vraagteksten, in het Nederlands en Engels. Dan verplaatsen aanzetten.
 7. `app`: `NasTrashRunner` en `NasTrashWorker`: SHA-256 aanvullen en vanzelf opruimen.
-8. Documentatie: `features.md`, `how-to.md`, beide changelogs, en de twee beloften dat de app nooit automatisch iets van de NAS verwijdert: `README.md` regel 3 en "haalt daar nooit automatisch iets weg" in `ROADMAP.md`.
+8. Documentatie: `features.md` en `how-to.md`, met de uitleg over de eigen prullenbak van de NAS (keuze 5), beide changelogs, en de twee beloften dat de app nooit automatisch iets van de NAS verwijdert: `README.md` regel 3 en "haalt daar nooit automatisch iets weg" in `ROADMAP.md`.
 9. Test op een telefoon met een testmap op de NAS, daarna de eindreview.
 
 ## Keuzes van de gebruiker
@@ -264,3 +266,4 @@ Vastgelegd op 2027-01-02:
 2. **Na een herinstallatie met teruggezette gegevens:** bestanden die al in de prullenbak stonden, verwijdert de app pas vanzelf nadat de gebruiker dat een keer goedkeurt in het scherm Prullenbak.
 3. **Prullenbak uitgezet:** bestanden die er al in staan, verwijdert de app na het aantal dagen, zoals bij het verwijderen was beloofd.
 4. **Oude versies van gewijzigde bestanden uit een extra map:** gaan in de eerste versie niet naar de prullenbak.
+5. **Eigen prullenbak van de NAS:** geen verdere test. Dat een verplaatst of permanent verwijderd bestand ook daar kan staan en extra ruimte inneemt, staat duidelijk in de documentatie en bij de instellingen. Daarmee is de poort van bouwstap 1 gehaald.
