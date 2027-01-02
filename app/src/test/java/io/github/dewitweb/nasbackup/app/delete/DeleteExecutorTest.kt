@@ -42,10 +42,13 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -55,6 +58,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1876,6 +1880,95 @@ class DeleteExecutorTest {
 
         assertTrue(path in nas.files)
         assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    private val solePlan = DeletePlan(nasPath = path, soleRef = "media:1", nasPin = NasPin(1, 0))
+
+    /**
+     * Starts [solePlan] while a NAS check holds the NAS lock, does [meanwhile] once the delete waits for it, ends the check
+     * and returns the outcome. Real time: the wait has a time limit.
+     */
+    private suspend fun CoroutineScope.soleDeleteDuringCheck(
+        run: Mutex = Mutex(), scan: Mutex = Mutex(), nasCheck: Mutex = Mutex(), meanwhile: suspend (Job) -> Unit,
+    ): Result<DeleteOutcome> {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        nasCheck.lock()
+        val asked = CompletableDeferred<Unit>()
+        val signalling = object : Mutex by nasCheck {
+            override suspend fun lock(owner: Any?) {
+                asked.complete(Unit)
+                nasCheck.lock(owner)
+            }
+        }
+        val waiting = CoroutineScope(SupervisorJob() + Dispatchers.Default).async { executor(run, scan, nasLock = signalling).execute(solePlan) }
+        withTimeout(10_000) { asked.await() }
+        meanwhile(waiting)
+        nasCheck.unlock()
+        return runCatching { withTimeout(10_000) { waiting.await() } }
+    }
+
+    @Test
+    fun `regression - the delete of a last NAS copy waits for a NAS check, without holding other locks`() = runBlocking {
+        val run = Mutex()
+        val scan = Mutex()
+        val outcome = soleDeleteDuringCheck(run, scan) {
+            assertFalse(it.isCompleted)
+            assertFalse(run.isLocked || scan.isLocked)
+        }
+
+        assertEquals(DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true), outcome.getOrThrow())
+        assertFalse(path in nas.files)
+        assertFalse(run.isLocked || scan.isLocked)
+    }
+
+    @Test
+    fun `a last NAS copy is kept when anything changed while its delete waited for a NAS check`() = runBlocking {
+        suspend fun kept(meanwhile: suspend (Job) -> Unit) = keptFor(soleDeleteDuringCheck(meanwhile = meanwhile).getOrThrow())
+
+        assertEquals(SoleCopyKeep.CHANGED, kept { db.files().upsert(listOf(row(1, status = BackupStatus.BOTH_GONE))) })
+        assertEquals(SoleCopyKeep.CHANGED, kept { nas.put(path, byteArrayOf(1, 2)) })
+        nas.put(path, byteArrayOf(1))
+        assertEquals(SoleCopyKeep.LOCKED, kept { db.locks().lock(LockEntity(LockScope.NAS, path)) })
+        db.locks().unlock(LockScope.NAS, path)
+        for (taken in 0..1) {
+            val locks = List(2) { Mutex() }
+            val outcome = soleDeleteDuringCheck(locks[0], locks[1]) { locks[taken].lock() }.getOrThrow()
+            assertTrue((outcome as DeleteOutcome.Failed).cause is NasDeleteBusy)
+            assertFalse(locks[1 - taken].isLocked)
+        }
+        assertTrue(path in nas.files)
+    }
+
+    @Test
+    fun `a delete of a last NAS copy cancelled while it waits for a NAS check sends nothing and leaves the lock free`() = runBlocking {
+        var removes = 0
+        beforeNasDelete = { removes++ }
+        val nasCheck = Mutex()
+
+        val outcome = soleDeleteDuringCheck(nasCheck = nasCheck) { it.cancelAndJoin() }
+
+        assertTrue(outcome.exceptionOrNull() is CancellationException)
+        assertEquals(0, removes)
+        assertFalse(nasCheck.isLocked)
+        assertTrue(path in nas.files)
+        assertEquals(BackupStatus.PHONE_GONE, db.files().get("media:1")!!.status)
+    }
+
+    @Test
+    fun `a last NAS copy is kept as busy when the NAS check takes too long, and at once during a backup`() = runTest {
+        db.files().upsert(listOf(row(1, status = BackupStatus.PHONE_GONE)))
+        val nasCheck = Mutex(locked = true)
+
+        val backup = executor(runLock = Mutex(locked = true), nasLock = nasCheck).execute(solePlan)
+        assertTrue((backup as DeleteOutcome.Failed).cause is NasDeleteBusy)
+        assertEquals(0, testScheduler.currentTime)
+
+        val outcome = executor(nasLock = nasCheck).execute(solePlan)
+        assertTrue((outcome as DeleteOutcome.Failed).cause is NasDeleteBusy)
+        assertEquals(30_000, testScheduler.currentTime)
+        assertTrue(path in nas.files)
+        nasCheck.unlock()
+        assertFalse(nasCheck.isLocked)
     }
 
     @Test

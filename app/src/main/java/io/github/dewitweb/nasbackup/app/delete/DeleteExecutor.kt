@@ -27,7 +27,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+
+/**
+ * How long the delete of a last NAS copy waits for the NAS lock. A NAS check only lists folders, so it mostly ends well
+ * within this time; a longer one, such as with a NAS that does not answer, should not keep the user's delete undecided.
+ */
+private const val NAS_LOCK_WAIT_MS = 30_000L
 
 /** What the user swiped away: a phone item or a NAS file, with the user's answer if the dialog asked one. */
 sealed interface DeleteTarget {
@@ -392,8 +399,10 @@ class DeleteExecutor(
 
     /**
      * Deletes the NAS copy of a file another app removed from the phone ([DeletePlan.soleRef]). It runs only when no backup
-     * runs and the scan and NAS locks are free (in that order, none waited for), so no upload, search save, restore record
-     * or NAS check can tie a row to the file meanwhile. Right before the delete: the row is still that missing file and the
+     * and no scan runs and under the NAS lock, so no upload, search save, restore record or NAS check can tie a row to the
+     * file meanwhile. Only the NAS lock is waited for, up to [NAS_LOCK_WAIT_MS] as a NAS check often follows a delete. It is
+     * taken first, so nothing else is held while waiting; the others are only tried, so their other order elsewhere cannot
+     * block. Everything is read after the wait. Right before the delete: the row is still that missing file and the
      * only use of the NAS file, no restore of it is queued, its base folder is there and the NAS file is unchanged since the
      * user saw it. The NAS file is deleted first and forgotten only when the NAS acknowledged the remove; a file that looks
      * gone (an unmounted share) is never taken as deleted. A remove without a known result, and a failed record: see
@@ -405,11 +414,19 @@ class DeleteExecutor(
         val pin = plan.nasPin ?: return kept("The NAS copy was not read when it was shown")
         val stat = statOnNas ?: return kept("NAS checks are not set up")
         val run = runLock
-        if (run != null && !run.tryLock()) return busy("A backup runs")
+        // A backup holds the NAS lock for long: no use to wait for it.
+        if (run?.isLocked == true) return busy("A backup runs")
+        // Set inside the time limit, which can end right after the lock was obtained.
+        var nasLocked = false
         try {
-            if (!mediaScanLock.tryLock()) return busy("A scan runs")
+            withTimeoutOrNull(NAS_LOCK_WAIT_MS) {
+                nasLock.lock()
+                nasLocked = true
+            }
+            if (!nasLocked) return busy("A NAS check runs")
+            if (run != null && !run.tryLock()) return busy("A backup runs")
             try {
-                if (!nasLock.tryLock()) return busy("A NAS check runs")
+                if (!mediaScanLock.tryLock()) return busy("A scan runs")
                 try {
                     soleCopyProblem(ref, path, pin, stat)?.let { return DeleteOutcome.Failed(phoneTrashed = false, cause = it) }
                     if (!originalStillApproved(plan, path)) {
@@ -421,13 +438,13 @@ class DeleteExecutor(
                     return withContext(NonCancellable) { removeFromNas(path, plan.afterNas) { beforeRemove -> remove(path, beforeRemove) } }
                         ?: DeleteOutcome.Done(phoneTrashed = false, nasDeleted = true)
                 } finally {
-                    nasLock.unlock()
+                    mediaScanLock.unlock()
                 }
             } finally {
-                mediaScanLock.unlock()
+                run?.unlock()
             }
         } finally {
-            run?.unlock()
+            if (nasLocked) nasLock.unlock()
         }
     }
 

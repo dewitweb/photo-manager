@@ -8,6 +8,7 @@
 ### Status
 - The app now checks the NAS by itself shortly after you deleted photos or videos, once for deletes shortly after each other and at most about once a minute while you go on deleting. This follows "Only over wifi".
 - The result of every complete NAS check now shows in the Status tab: also of the check after a backup, after deletes and when you open the NAS tab. Before, only a tap on "Verify NAS" showed a result. The result now tells when that check ended.
+- Deleting the last copy of a file on the NAS now waits up to 30 seconds for a NAS check to end. Before, it failed at once.
 
 ## [0.2.0] - 2027-01-02
 
