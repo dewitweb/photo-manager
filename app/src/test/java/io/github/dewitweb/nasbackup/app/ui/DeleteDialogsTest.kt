@@ -505,6 +505,33 @@ class DeleteDialogsTest {
     }
 
     @Test
+    fun regression_the_first_screen_offers_undo_again_when_a_second_one_closed() = scheduleEach { schedule, plan ->
+        val deletions = deletions()
+        val first = Screen(this, deletions)
+        Screen(this, deletions).also { assertNull(it.message) }.leave()
+        schedule(deletions)
+        assertEquals("Ongedaan maken", first.message!!.visuals.actionLabel)
+        first.message!!.performAction()
+        assertNull(first.message)
+
+        // The second screen closes while its message can still be undone.
+        val second = Screen(this, deletions)
+        second.message
+        schedule(deletions)
+        assertEquals("Ongedaan maken", second.message!!.visuals.actionLabel)
+        assertNull(first.message)
+        advanceTimeBy(3_000)
+        second.leave()
+        assertEquals("Ongedaan maken", first.message!!.visuals.actionLabel)
+        advanceTimeBy(1_999)
+        assertTrue(ran.isEmpty())
+        advanceTimeBy(2)
+        assertNull(first.message)
+        advanceTimeBy(60_000)
+        assertEquals(listOf(plan), ran)
+    }
+
+    @Test
     fun a_recreated_screen_shows_the_newest_of_a_single_and_a_grouped_delete() = runTest {
         for (groupFirst in listOf(true, false)) {
             val deletions = deletions()

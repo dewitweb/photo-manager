@@ -206,37 +206,44 @@ class DeletionController(
     val batchNotices: Flow<BatchNotice> = batchOutbox.notices
 
     /**
-     * Notices for the one screen that collects them. A new collector, such as a recreated screen, first gets the message
-     * that was on the screen or came while there was none. That is the newest one of both kinds, as the screen shows one
+     * Notices for the newest screen that collects them; when it ends, for the one before it. A screen whose turn it is,
+     * such as a recreated one, first gets the message that was on the screen or came while there was none. That is the newest one of both kinds, as the screen shows one
      * message at a time: the result not shown to its end yet, else the last announced delete that can still be undone.
      */
     private inner class Outbox<T : Any>(private val own: (Any?) -> T?) {
-        private var screen: Channel<T>? = null
+        /** Oldest first: a second activity can cover the first one for a while. */
+        private val screens = ArrayList<Channel<T>>()
 
         val notices: Flow<T> = flow {
             val live = Channel<T>(Channel.UNLIMITED)
             val missed = synchronized(lock) {
-                screen = live
-                own(unseen ?: announced.values.lastOrNull())
+                screens += live
+                missed()
             }
             try {
                 missed?.let { emit(it) }
                 for (notice in live) emit(notice)
             } finally {
-                synchronized(lock) { if (screen === live) screen = null }
+                synchronized(lock) {
+                    val newest = screens.lastOrNull() === live
+                    screens -= live
+                    if (newest) missed()?.let { screens.lastOrNull()?.trySend(it) }
+                }
             }
         }
+
+        private fun missed(): T? = own(unseen ?: announced.values.lastOrNull())
 
         fun announce(ticket: Long, notice: T) = synchronized(lock) {
             announced.remove(ticket)
             announced[ticket] = notice
             unseen = null
-            screen?.trySend(notice)
+            screens.lastOrNull()?.trySend(notice)
         }
 
         fun finished(notice: T) = synchronized(lock) {
             unseen = notice
-            screen?.trySend(notice)
+            screens.lastOrNull()?.trySend(notice)
         }
     }
 
