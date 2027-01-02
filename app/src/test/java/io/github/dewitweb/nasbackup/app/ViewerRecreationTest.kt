@@ -65,6 +65,7 @@ class ViewerRecreationTest {
     private val deletions = DeletionController(
         scope, { executed += it; DeleteOutcome.Cancelled }, visible = MutableStateFlow(true), phoneState = { emptyMap() }, undoMillis = 3_600_000,
     )
+    private val byFolder = MutableStateFlow(false)
     private val locks = CopyOnWriteArrayList<String>()
     private val originals = HashMap<String, Any>()
 
@@ -99,13 +100,15 @@ class ViewerRecreationTest {
         },
         statuses = flowOf(emptyList()),
         setLocked = { key, _ -> locks += key },
+        byFolder = byFolder,
         hidden = deletions.hidden,
     )
 
     private fun nasModel() = NasGalleryViewModel(
         rootDir = { "/photo" },
         browse = { dir ->
-            NasFolder(dir, emptyList(), (1..3).map { NasMedia(RemoteEntry("/photo/$it.mp4", "$it.mp4", 1, false, Instant.EPOCH), MediaKind.VIDEO) })
+            val folders = if (dir == "/photo") listOf(RemoteEntry("/photo/sub", "sub", 0, true, null)) else emptyList()
+            NasFolder(dir, folders, (1..3).map { NasMedia(RemoteEntry("$dir/$it.mp4", "$it.mp4", 1, false, Instant.EPOCH), MediaKind.VIDEO) })
         },
         setLocked = { path, _ -> locks += path },
         hidden = deletions.hidden,
@@ -147,6 +150,11 @@ class ViewerRecreationTest {
 
     private fun previous() = compose.onNodeWithTag("viewer").performTouchInput { swipeDown() }
 
+    private fun back(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
     private fun openPhone() {
         tap("tab:PHONE")
         tap("tile:media:1")
@@ -185,13 +193,48 @@ class ViewerRecreationTest {
         assertShown("media:2")
         scenario.recreate()
         assertShown("media:2")
-        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        back(scenario)
         compose.waitUntil(5_000) { !exists("viewer") }
         scenario.recreate()
         waitForTag("tile:media:1")
         compose.waitForIdle()
         assertFalse(exists("viewer"))
         openPhone()
+    }
+
+    @Test
+    fun `regression - Back after a recreation closes the viewer first and then the open phone folder`() {
+        byFolder.value = true
+        onScreen { scenario ->
+            tap("tab:PHONE")
+            tap("phoneFolder:DCIM")
+            tap("tile:media:1")
+            assertShown("media:1")
+            scenario.recreate()
+            assertShown("media:1")
+            back(scenario)
+            assertFalse(exists("viewer"))
+            assertTrue(exists("tile:media:1"))
+            back(scenario)
+            assertTrue(exists("phoneFolder:DCIM"))
+        }
+    }
+
+    @Test
+    fun `regression - Back after a recreation closes the viewer first and then goes up on the NAS`() = onScreen { scenario ->
+        tap("tab:NAS")
+        tap("nasFolder:sub")
+        waitForTag("nasUp")
+        tap("nasTile:1.mp4")
+        assertShown("/photo/sub/1.mp4")
+        scenario.recreate()
+        assertShown("/photo/sub/1.mp4")
+        back(scenario)
+        assertFalse(exists("viewer"))
+        assertTrue(exists("nasUp"))
+        assertFalse(exists("nasFolder:sub"))
+        back(scenario)
+        waitForTag("nasFolder:sub")
     }
 
     @Test

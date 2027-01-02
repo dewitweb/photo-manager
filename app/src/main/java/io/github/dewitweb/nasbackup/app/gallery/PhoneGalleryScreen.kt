@@ -103,9 +103,11 @@ fun PhoneGalleryScreen(
     onDeleteSelected: (() -> Unit)? = null,
     /** Leaves the selected items out of the app, once the user confirmed it. */
     onExcludeSelected: () -> Unit = {},
+    /** Off while a full-screen viewer covers the gallery: after a recreation the gallery would get Back before the viewer. */
+    backEnabled: Boolean = true,
 ) {
-    BackHandler(enabled = state.openFolder != null, onBack = onCloseFolder)
-    BackHandler(enabled = state.selection.active, onBack = onCancelSelection)
+    BackHandler(enabled = backEnabled && state.openFolder != null, onBack = onCloseFolder)
+    BackHandler(enabled = backEnabled && state.selection.active, onBack = onCancelSelection)
     val tiles = TileActions(
         selection = state.selection,
         onOpen = { item -> if (state.selection.active) onToggleSelected(item) else onOpen(item) },
