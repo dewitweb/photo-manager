@@ -214,7 +214,7 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 - **Instellingen, Prullenbak op de NAS:** schakelaar, aantal dagen en de knop **Prullenbak bekijken** met aantal en grootte. De knop staat ook in het menu van het NAS-tabblad.
 - **Prullenbak:** lijst uit de administratie, nieuwste eerst, met miniatuur, oude map, verwijderdatum en resterende dagen, of "wordt binnenkort verwijderd". Selecteren, **Terugzetten** en **Permanent verwijderen**. Er is geen knop om alles te legen.
 - Regels die niet kloppen, rusten of wachten, staan apart met uitleg. Is het bestand weg, dan kan de gebruiker de melding sluiten.
-- **Uitleg bij de schakelaar**, altijd zichtbaar (keuze 5), zie "Eigen prullenbak van de NAS" in de tabel.
+- **Uitleg bij de schakelaar**, altijd zichtbaar (keuze 5): de teksten "Waar staat het bestand" en "Eigen prullenbak van de NAS" uit de tabel, in die volgorde. De app vult de echte back-upmap en het ingestelde aantal dagen in. Zijn er meer back-upmappen, dan heeft elke map een eigen prullenbakmap en noemt de app ze allemaal.
 - Staat de schakelaar aan, dan zoekt de vraag bij verwijderen niet meer naar `#recycle`. Staat die uit, dan blijven de huidige teksten.
 
 | Moment | Tekst |
@@ -228,7 +228,8 @@ Maakt een andere telefoon precies tussen controle en hernoemen hetzelfde bestand
 | Klopt niet | Dit bestand is op de NAS gewijzigd. De app verwijdert het niet. |
 | Teruggezet met andere naam | Teruggezet als "IMG_1 (1).jpg", want de oude naam was al in gebruik. |
 | Minder dagen | 12 bestanden staan er al langer dan 7 dagen. De app verwijdert ze dan permanent, op zijn vroegst over 24 uur. |
-| Eigen prullenbak van de NAS | Heeft je NAS zelf een prullenbak die aan staat, zoals Synology, dan kan daar ook een kopie komen. Die neemt extra ruimte in en blijft staan tot je die prullenbak leegt, ook als de app het bestand permanent heeft verwijderd. |
+| Waar staat het bestand | Verwijder je een foto of video van de NAS, dan verplaatst de app die naar een eigen verborgen map op je NAS: `/home/fotos/.photo-manager-trash`. Dit is niet de prullenbak van de NAS zelf. Het bestand blijft daar 60 dagen staan en neemt zo lang ruimte in. Terugzetten doe je in deze app, bij Prullenbak bekijken. Na 60 dagen verwijdert de app het permanent. |
+| Eigen prullenbak van de NAS | Heeft je NAS ook een eigen prullenbak, zoals Synology, en staat die aan? Dan kan daar nog een kopie komen. Die neemt extra ruimte in en blijft staan tot die prullenbak wordt geleegd, ook als deze app het bestand al permanent heeft verwijderd. Deze app leegt die prullenbak niet. |
 | Schakelaar uit | Nieuwe verwijderingen zijn direct en mogelijk permanent. Bestanden die al in de prullenbak staan, houden hun termijn. |
 
 ## Tests
@@ -266,4 +267,4 @@ Vastgelegd op 2027-01-02:
 2. **Na een herinstallatie met teruggezette gegevens:** bestanden die al in de prullenbak stonden, verwijdert de app pas vanzelf nadat de gebruiker dat een keer goedkeurt in het scherm Prullenbak.
 3. **Prullenbak uitgezet:** bestanden die er al in staan, verwijdert de app na het aantal dagen, zoals bij het verwijderen was beloofd.
 4. **Oude versies van gewijzigde bestanden uit een extra map:** gaan in de eerste versie niet naar de prullenbak.
-5. **Eigen prullenbak van de NAS:** geen verdere test. Dat een verplaatst of permanent verwijderd bestand ook daar kan staan en extra ruimte inneemt, staat duidelijk in de documentatie en bij de instellingen. Daarmee is de poort van bouwstap 1 gehaald.
+5. **Eigen prullenbak van de NAS:** geen verdere test. Dat een verplaatst of permanent verwijderd bestand ook daar kan staan en extra ruimte inneemt, staat duidelijk in de documentatie en bij de instellingen. Daar staat ook in welke map de app het bestand tijdelijk bewaart, en dat dit niet de prullenbak van de NAS is. Daarmee is de poort van bouwstap 1 gehaald.
