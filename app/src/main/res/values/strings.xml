@@ -253,6 +253,10 @@
         <item quantity="one">Van 1 uitgesloten bestand is de NAS-kopie verdwenen. Het wordt niet opnieuw geback-upt zolang het is uitgesloten.</item>
         <item quantity="other">Van %1$d uitgesloten bestanden is de NAS-kopie verdwenen. Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten.</item>
     </plurals>
+    <plurals name="status_verify_both_gone">
+        <item quantity="one">1 bestand staat niet meer op de NAS en ook niet meer op de telefoon. De app kan het niet herstellen.</item>
+        <item quantity="other">%1$d bestanden staan niet meer op de NAS en ook niet meer op de telefoon. De app kan ze niet herstellen.</item>
+    </plurals>
     <plurals name="status_verify_present">
         <item quantity="one">1 gecontroleerd bestand staat nog op de NAS.</item>
         <item quantity="other">%1$d gecontroleerde bestanden staan nog op de NAS.</item>

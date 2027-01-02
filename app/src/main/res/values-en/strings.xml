@@ -253,6 +253,10 @@
         <item quantity="one">The NAS copy of 1 excluded file is gone. It is not backed up again while it is excluded.</item>
         <item quantity="other">The NAS copies of %1$d excluded files are gone. They are not backed up again while they are excluded.</item>
     </plurals>
+    <plurals name="status_verify_both_gone">
+        <item quantity="one">1 file is no longer on the NAS and no longer on the phone. The app cannot restore it.</item>
+        <item quantity="other">%1$d files are no longer on the NAS and no longer on the phone. The app cannot restore them.</item>
+    </plurals>
     <plurals name="status_verify_present">
         <item quantity="one">1 checked file is still on the NAS.</item>
         <item quantity="other">%1$d checked files are still on the NAS.</item>

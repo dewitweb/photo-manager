@@ -15,6 +15,7 @@
 - "Back up again" no longer queues files that no backup would copy, such as videos while Include videos is off. The app tells why.
 - The app now says "Missing files" instead of "Deleted by another app", because it does not know who removed a file.
 - Files gone from both the phone and the NAS leave the list after you tap OK. If a file you confirmed earlier is later gone from both, the app warns you again.
+- The NAS check says how many files are gone from both the phone and the NAS, until you tap OK. It does not count them as missing files that can be backed up again, nor as files still on the NAS.
 
 ### Fixes
 - Pending and failed files of an extra folder you removed from the settings, and videos while Include videos is off, no longer stay in the counts of the Status tab.

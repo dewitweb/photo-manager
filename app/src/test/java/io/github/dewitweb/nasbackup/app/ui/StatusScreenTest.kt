@@ -231,6 +231,42 @@ class StatusScreenTest {
     }
 
     @Test
+    fun confirmed_files_gone_from_both_are_not_told_and_not_counted_as_checked() {
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 1099, missing = 522), verifyBothGone = 522))
+        compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 577 geback-upte bestanden staan nog op de NAS.")
+    }
+
+    @Test
+    fun unconfirmed_files_gone_from_both_are_told_and_the_found_ones_are_not_called_all() {
+        show(
+            StatusUiState(
+                configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 3), verifyBothGone = 3, verifyBothGoneNew = 3,
+            ),
+        )
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
+        compose.onNodeWithTag("verifyResult").assertTextEquals(
+            "7 gecontroleerde bestanden staan nog op de NAS. " +
+                "3 bestanden staan niet meer op de NAS en ook niet meer op de telefoon. De app kan ze niet herstellen.",
+        )
+    }
+
+    @Test
+    fun missing_excluded_and_gone_from_both_files_are_told_apart() {
+        show(
+            StatusUiState(
+                configured = true, verifyResult = VerifyResult.Checked(checked = 20, missing = 6), verifyExcluded = 2,
+                verifyBothGone = 2, verifyBothGoneNew = 1,
+            ),
+        )
+        compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
+        compose.onNodeWithTag("verifyResult").assertTextEquals(
+            "2 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest. " +
+                "Van 2 uitgesloten bestanden is de NAS-kopie verdwenen. Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten. " +
+                "1 bestand staat niet meer op de NAS en ook niet meer op de telefoon. De app kan het niet herstellen.",
+        )
+    }
+
+    @Test
     fun waiting_shows_the_low_battery_with_its_percentage_above_backup_now() {
         show(
             StatusUiState(configured = true, waiting = true, waitingReasons = listOf(WaitingReason.BatteryLow(1))),

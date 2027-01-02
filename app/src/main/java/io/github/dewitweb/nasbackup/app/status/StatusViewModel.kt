@@ -59,6 +59,10 @@ data class StatusUiState(
     val verifyResult: VerifyResult? = null,
     /** How many of the missing files of [verifyResult] the user excluded and still has on the phone. */
     val verifyExcluded: Int = 0,
+    /** How many of the files gone from both phone and NAS in [verifyResult], confirmed or not; not checked files. */
+    val verifyBothGone: Int = 0,
+    /** The part of [verifyBothGone] not confirmed yet: these are still listed, so a backup cannot copy them again. */
+    val verifyBothGoneNew: Int = 0,
 ) {
     val total: Int get() = done + (pending ?: 0) + (failed ?: 0)
 }
@@ -72,6 +76,9 @@ internal fun excludedMissing(facts: List<NasFact>, excluded: List<BackupFileEnti
     return facts.count { !it.present && it.status == BackupStatus.NAS_GONE && it.key in keys }
 }
 
+/** What a NAS check found ([result]), with the missing files the user excluded and those gone from both phone and NAS. */
+data class VerifyOutcome(val result: VerifyResult, val excluded: Int = 0, val bothGone: Int = 0)
+
 class StatusViewModel(
     settings: Flow<NasSettings>,
     counts: Flow<List<StatusCount>>,
@@ -79,8 +86,8 @@ class StatusViewModel(
     workInfos: Flow<List<WorkInfo>>,
     private val startBackup: (NasSettings) -> Unit,
     private val retryFailed: suspend () -> Unit,
-    /** Checks the NAS; with how many of the missing files are excluded ([excludedMissing]). */
-    private val verifyNas: suspend (NasSettings) -> Pair<VerifyResult, Int>,
+    /** Checks the NAS; see [VerifyOutcome]. */
+    private val verifyNas: suspend (NasSettings) -> VerifyOutcome,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
     /** The excluded phone files that are on the phone, with or without a backup; backed-up ones only matter in an earlier NAS folder. */
     excluded: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
@@ -149,6 +156,8 @@ class StatusViewModel(
             verifying = v.running,
             verifyResult = v.result,
             verifyExcluded = v.excluded,
+            verifyBothGone = v.bothGone,
+            verifyBothGoneNew = minOf(v.bothGone, byStatus[BackupStatus.BOTH_GONE] ?: 0),
         )
     }
 
@@ -249,7 +258,8 @@ class StatusViewModel(
         if (verification.value.running) return
         verification.value = verification.value.copy(running = true, result = null)
         viewModelScope.launch {
-            val (result, excluded) = verifyNas(snapshot.settings)
+            val outcome = verifyNas(snapshot.settings)
+            val result = outcome.result
             val current = currentSettings.value
             // A check that ends after the NAS scope changed stores no result; running still ends.
             if (current == null || current.scope != snapshot.scope || current.generation != snapshot.generation) {
@@ -257,7 +267,9 @@ class StatusViewModel(
                 return@launch
             }
             val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
-            verification.value = Verification(result = result, onNasAtVerification = count, generation = snapshot.generation, excluded = excluded)
+            verification.value = Verification(
+                result = result, onNasAtVerification = count, generation = snapshot.generation, excluded = outcome.excluded, bothGone = outcome.bothGone,
+            )
         }
     }
 
@@ -269,6 +281,7 @@ class StatusViewModel(
         val onNasAtVerification: Int? = null,
         val generation: Long? = null,
         val excluded: Int = 0,
+        val bothGone: Int = 0,
     )
 
     private companion object {

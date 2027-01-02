@@ -55,6 +55,7 @@ import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingRestore
 import io.github.dewitweb.nasbackup.app.status.NasPreview
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
+import io.github.dewitweb.nasbackup.app.status.VerifyOutcome
 import io.github.dewitweb.nasbackup.app.status.excludedMissing
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
@@ -1730,7 +1731,11 @@ class AppContainer(private val context: Context) {
             retryFailed = dao::retryFailed,
             verifyNas = { value ->
                 val (result, facts) = nasVerifier().verifyWithFacts(value)
-                result to if (facts.any { !it.present }) excludedMissing(facts, excluded.first()) else 0
+                VerifyOutcome(
+                    result,
+                    excluded = if (facts.any { !it.present }) excludedMissing(facts, excluded.first()) else 0,
+                    bothGone = facts.count { !it.present && it.status == BackupStatus.BOTH_GONE },
+                )
             },
             inventory = inventory,
             excluded = excluded,
