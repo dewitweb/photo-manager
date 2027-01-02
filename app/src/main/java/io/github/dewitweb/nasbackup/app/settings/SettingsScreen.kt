@@ -112,9 +112,11 @@ fun SettingsScreen(
     onOpenExclusions: (() -> Unit)? = null,
     /** What leaves phone media out of the backup; null while it is loading. */
     exclusionsSummary: ExclusionsSummary? = null,
+    /** Off while a full-screen viewer covers the settings: after a recreation the page would get Back before the viewer. */
+    backEnabled: Boolean = true,
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
-    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    BackHandler(enabled = backEnabled && page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     if (page == SettingsPage.MAIN) {
         MainMenu(state, localOnly, language, onLanguageChange, updatesSummary, onOpen = { page = it }, modifier, onOpenExclusions, exclusionsSummary)
         return

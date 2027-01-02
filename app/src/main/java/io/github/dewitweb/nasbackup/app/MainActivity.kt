@@ -484,7 +484,7 @@ class MainActivity : ComponentActivity() {
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             val localOnly = target == BackupTargetState.NONE
-            val galleryBack = viewer == null && missingGroup == null
+            val tabBack = viewer == null && missingGroup == null
             Column(Modifier.padding(padding)) {
                 if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { selectTab(Tab.SETTINGS) })
                 val modifier = Modifier.weight(1f)
@@ -512,7 +512,7 @@ class MainActivity : ComponentActivity() {
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
                         onExcludeSelected = phoneVm::excludeSelected,
-                        backEnabled = galleryBack,
+                        backEnabled = tabBack,
                     )
                     Tab.NAS -> NasGalleryScreen(
                         state = nasVm.state.collectAsStateWithLifecycle().value,
@@ -545,7 +545,7 @@ class MainActivity : ComponentActivity() {
                         onCancelIndex = { nasIndexVm.cancel() },
                         onResumeIndex = { nasIndexVm.resume() },
                         onDiscardIndex = { id, generation -> nasIndexVm.discard(id, generation) },
-                        backEnabled = galleryBack,
+                        backEnabled = tabBack,
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -584,6 +584,7 @@ class MainActivity : ComponentActivity() {
                         blockScreenCapture = blockScreenCapture,
                         onOpenExclusions = { showExclusions = true },
                         exclusionsSummary = exclusionsSummary,
+                        backEnabled = tabBack,
                         onBlockScreenCaptureChange = { block ->
                             scope.launch {
                                 try {

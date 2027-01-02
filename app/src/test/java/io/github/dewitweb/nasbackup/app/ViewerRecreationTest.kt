@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -22,6 +23,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.testing.WorkManagerTestInitHelper
+import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
+import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ScannedFile
 import io.github.dewitweb.nasbackup.app.delete.DeleteOutcome
 import io.github.dewitweb.nasbackup.app.delete.DeletePlan
@@ -30,6 +33,8 @@ import io.github.dewitweb.nasbackup.app.delete.PhoneTarget
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryViewModel
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
+import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasFolder
 import io.github.dewitweb.nasbackup.core.media.NasMedia
@@ -237,6 +242,37 @@ class ViewerRecreationTest {
         assertFalse(exists("nasFolder:sub"))
         back(scenario)
         waitForTag("nasFolder:sub")
+    }
+
+    @Test
+    fun `regression - Back after a recreation closes the missing-file viewer first and then the settings page`() = onScreen { scenario ->
+        tap("tab:SETTINGS")
+        waitForTag("menu:PRIVACY")
+        compose.onNodeWithTag("menu:PRIVACY").performScrollTo().performClick()
+        waitForTag("blockScreenCapture")
+        val row = BackupFileEntity("media:1", "media", "content://media/1", "1.jpg", "DCIM/1.jpg", 1, 1, 1, status = BackupStatus.NAS_GONE, remotePath = "/nas/1.jpg")
+        scenario.onActivity { ViewModelProvider(it)[MissingGroupViewModel::class.java].open(MissingPhotoGroupKind.NAS_GONE, listOf(row)) }
+        assertShown("media:1")
+        scenario.recreate()
+        assertShown("media:1")
+        back(scenario)
+        assertFalse(exists("viewer"))
+        assertTrue(exists("blockScreenCapture"))
+        back(scenario)
+        assertTrue(exists("menu:PRIVACY"))
+    }
+
+    @Test
+    fun `Back after a recreation closes the exclusions and stays in the settings menu`() = onScreen { scenario ->
+        tap("tab:SETTINGS")
+        waitForTag("menu:EXCLUSIONS")
+        compose.onNodeWithTag("menu:EXCLUSIONS").performScrollTo().performClick()
+        waitForTag("exclusionsBack")
+        scenario.recreate()
+        waitForTag("exclusionsBack")
+        back(scenario)
+        assertFalse(exists("exclusionsBack"))
+        assertTrue(exists("menu:EXCLUSIONS"))
     }
 
     @Test
