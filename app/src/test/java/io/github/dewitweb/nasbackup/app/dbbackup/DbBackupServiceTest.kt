@@ -175,7 +175,7 @@ class DbBackupServiceTest {
         if (content != null) this.content[key] = content
     }
 
-    private fun service(db: BackupDatabase = live, settings: SettingsRepository = repo, probe: ThreadProbe? = null) = DbBackupService(
+    private fun service(db: BackupDatabase = live, settings: SettingsRepository = repo, probe: ThreadProbe? = null, runLock: Mutex = Mutex()) = DbBackupService(
         database = db,
         settings = settings,
         connector = { { connectError?.let { throw it } ?: nas.connect() } },
@@ -194,6 +194,7 @@ class DbBackupServiceTest {
             beforeMove = { exclusionsFollow },
         ),
         clock = { now },
+        runLock = runLock,
         grants = if (settings === repo) grants else FolderGrants(settings),
     )
 
@@ -687,6 +688,33 @@ class DbBackupServiceTest {
         val entry = service().listConfigs(settings).single { it.base == base }
         assertTrue(runCatching { service().readConfig(settings, entry) }.exceptionOrNull() is InvalidConfigSnapshotException)
         assertEquals(current, repo.current())
+    }
+
+    @Test
+    fun `regression - restoring settings leaves the lock free when its wait ends right after it got the lock`() = scope.runTest {
+        repo.save(settings)
+        val lock = Mutex(locked = true)
+        val late = object : Mutex by lock {
+            override suspend fun lock(owner: Any?) {
+                lock.lock(owner)
+                testScheduler.advanceTimeBy(DbBackupService.IMPORT_WAIT_MS + 1)
+            }
+        }
+        val saved = ConfigRestore.snapshotOf(settings.copy(wifiOnly = false), AppLanguage.NL, true)
+
+        // The backup ends while the import waits for it.
+        val result = runCatching {
+            service(runLock = late).importConfig(saved, setOf(ConfigGroup.BACKUP), repo.versioned.first().generation) {
+                backgroundScope.launch {
+                    delay(1_000)
+                    lock.unlock()
+                }
+            }
+        }
+
+        assertFalse(lock.isLocked)
+        assertTrue("$result", result.isSuccess)
+        assertFalse(repo.current().wifiOnly)
     }
 
     @Test
