@@ -1,6 +1,6 @@
 # Wijzigingslog
 
-## [0.2.1] - Nog niet uitgebracht
+## [0.2.1] - 2027-01-02
 
 ### Oplossingen
 - Nieuwe foto's en video's, zoals de eerste van een nieuw jaar, verschijnen nu op de NAS-tab: vanzelf na een back-up, en als je op Vernieuwen tikt. Eerder las Vernieuwen de nieuwste maanden niet opnieuw.

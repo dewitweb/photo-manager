@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.1] - Unreleased
+## [0.2.1] - 2027-01-02
 
 ### Fixes
 - New photos and videos, such as the first ones of a new year, now show in the NAS tab: by itself after a backup, and when you tap Refresh. Before, Refresh did not read the newest months again.

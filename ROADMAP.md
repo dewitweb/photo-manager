@@ -128,6 +128,12 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Bestanden die van telefoon en NAS verdwenen zijn, verdwijnen na OK uit de lijst; de NAS-controle telt ze apart
   - [x] Oplossingen voor rotatie, Terug, Bewaren bij de verschillen, de melding na verwijderen, terugzetten op Android 13 en lager, miniaturen op Android 11 en 12, de verbindingstest en de updatecontrole
   - [x] Publiceren op GitHub (`nas-backup-0.2.0-3.apk`)
+- [ ] Versie 0.2.1 (02-01-2027):
+  - [x] Nieuwe foto's en video's verschijnen op de NAS-tab na een back-up en na Vernieuwen
+  - [x] De NAS vanzelf controleren kort na het verwijderen van foto's of video's
+  - [x] Het resultaat van elke volledige NAS-controle op de Status-tab tonen, met het tijdstip waarop die eindigde
+  - [x] Het verwijderen van de laatste NAS-kopie wacht tot 30 seconden op het einde van een NAS-controle
+  - [ ] Publiceren op GitHub (`nas-backup-0.2.1-4.apk`)
 - [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
 - [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
