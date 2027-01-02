@@ -17,6 +17,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nas-backup"
+rootProject.name = "photo-manager"
 include(":backup-core")
 include(":app")
