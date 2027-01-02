@@ -14,18 +14,23 @@ import android.provider.MediaStore
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
@@ -54,21 +59,28 @@ import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
 import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.app.status.VerifyLosses
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -366,6 +378,40 @@ class DifferencesHandoffTest {
         assertEquals(BackupQuestion(listOf("media:7"), blocked = true), container.backupQuestion(repository.current()))
         assertNull(container.backUpMissingAgain(listOf("media:7")))
         assertEquals(nasGone("media:7"), db.files().get("media:7"))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `regression - the status screen tells what the files of a NAS check are now`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        fun backedUp(id: Int, folder: String, status: BackupStatus, lastError: String? = null) = row.copy(
+            key = "media:$id", name = "$id.jpg", relativePath = "$folder/$id.jpg", status = status, remotePath = "/photo/$id.jpg", lastError = lastError,
+        )
+        exclusions.setFolderExcluded("Secret", true)
+        db.files().upsert(
+            listOf(
+                backedUp(21, "DCIM", BackupStatus.DONE), backedUp(22, "Secret", BackupStatus.DONE), backedUp(23, "DCIM", BackupStatus.PHONE_GONE),
+                backedUp(24, "DCIM", BackupStatus.PHONE_GONE, IMPORT_UNSETTLED),
+            ),
+        )
+        val nas = FakeNas().apply { put(requireNotNull(row.remotePath), byteArrayOf(1, 2, 3)) }
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val vm = container.statusViewModel(BackupScheduler(context), NasVerifier(db.files(), connector = { { nas.connect() } })::verifyWithFacts)
+        val watching = launch(Dispatchers.Default) { vm.state.collect {} }
+        suspend fun until(losses: VerifyLosses) = withTimeout(10_000) { vm.state.first { it.verifyResult != null && it.verifyLosses == losses } }
+        try {
+            withTimeout(10_000) { vm.state.first { it.configured } }
+            vm.verifyNas()
+            assertEquals(VerifyResult.Checked(checked = 5, missing = 4), until(VerifyLosses(missing = 1, excluded = 1, bothGone = 1, unnamed = 1)).verifyResult)
+
+            container.acknowledgeMissing(listOf(db.files().get("media:23")!!))
+            until(VerifyLosses(missing = 1, excluded = 1, unnamed = 1))
+        } finally {
+            watching.cancelAndJoin()
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

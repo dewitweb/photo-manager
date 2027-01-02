@@ -55,8 +55,6 @@ import io.github.dewitweb.nasbackup.app.status.MissingGroupViewModel
 import io.github.dewitweb.nasbackup.app.status.MissingRestore
 import io.github.dewitweb.nasbackup.app.status.NasPreview
 import io.github.dewitweb.nasbackup.app.status.StatusViewModel
-import io.github.dewitweb.nasbackup.app.status.VerifyOutcome
-import io.github.dewitweb.nasbackup.app.status.excludedMissing
 import io.github.dewitweb.nasbackup.app.delete.BatchPlan
 import io.github.dewitweb.nasbackup.app.delete.DeleteExecutor
 import io.github.dewitweb.nasbackup.app.delete.DeletionController
@@ -125,6 +123,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.backup.NasCheck
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -978,10 +977,12 @@ class AppContainer(private val context: Context) {
     fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
     /** Files missing on the phone, the NAS or both, for the grouped warning; see [BackupStatus] and [GoneFiles]. */
-    val goneFiles: Flow<GoneFiles> by lazy {
+    val goneFiles: Flow<GoneFiles> by lazy { listedGone { it.lastError != IMPORT_UNSETTLED } }
+
+    private fun listedGone(shown: (BackupFileEntity) -> Boolean): Flow<GoneFiles> {
         val exclusions = exclusionStore.exclusions.orNullWhileUnreadable { e -> Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}") }
-        combine(database.files().gone(), exclusions) { rows, rules ->
-            GoneFiles.of(rows.filter { it.lastError != IMPORT_UNSETTLED }, rules)
+        return combine(database.files().gone(), exclusions) { rows, rules ->
+            GoneFiles.of(rows.filter(shown), rules)
         }.flowOn(Dispatchers.Default)
     }
 
@@ -1700,7 +1701,10 @@ class AppContainer(private val context: Context) {
             grants = folderGrants,
         )
 
-    fun statusViewModel(scheduler: BackupScheduler): StatusViewModel {
+    fun statusViewModel(
+        scheduler: BackupScheduler,
+        verifyNas: suspend (NasSettings) -> NasCheck = { nasVerifier().verifyWithFacts(it) },
+    ): StatusViewModel {
         val dao = database.files()
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val inventory = settings.settings.flatMapLatest { value ->
@@ -1730,20 +1734,14 @@ class AppContainer(private val context: Context) {
             workInfos = WorkManager.getInstance(context).getWorkInfosByTagFlow(BackupScheduler.TAG),
             startBackup = scheduler::runNow,
             retryFailed = dao::retryFailed,
-            verifyNas = { value ->
-                val (result, facts) = nasVerifier().verifyWithFacts(value)
-                VerifyOutcome(
-                    result,
-                    excluded = if (facts.any { !it.present }) excludedMissing(facts, excluded.first()) else 0,
-                    bothGone = facts.count { !it.present && it.status == BackupStatus.BOTH_GONE },
-                )
-            },
+            verifyNas = verifyNas,
             inventory = inventory,
             excluded = excluded,
             conditions = DeviceConditionsMonitor(context).observe(),
             askFirst = ::backupQuestion,
             backUpAgain = ::backUpMissingAgain,
             notTaken = videosNotTaken,
+            gone = listedGone { true },
         )
     }
 

@@ -151,7 +151,7 @@ fun StatusScreen(
         }
         state.verifyResult?.let { result ->
             item {
-                Text(verifyText(result, state.verifyExcluded, state.verifyBothGone, state.verifyBothGoneNew), Modifier.testTag("verifyResult"))
+                Text(verifyText(result, state.verifyLosses), Modifier.testTag("verifyResult"))
             }
         }
         item {
@@ -171,27 +171,22 @@ fun StatusScreen(
     }
 }
 
-/**
- * Of the missing files, [excluded] are told apart (the user excluded them, so no backup of them is offered) and [bothGone]
- * are gone from the phone too; [bothGoneNew] of those are not confirmed yet. Confirmed ones are not told and not checked.
- */
+/** [losses]: what the files that were not found are now. Confirmed ones are not told and not counted as checked. */
 @Composable
-internal fun verifyText(result: VerifyResult, excluded: Int = 0, bothGone: Int = 0, bothGoneNew: Int = 0): String = when (result) {
+internal fun verifyText(result: VerifyResult, losses: VerifyLosses = VerifyLosses()): String = when (result) {
     is VerifyResult.Checked -> {
-        val left = excluded.coerceIn(0, result.missing)
-        val gone = bothGone.coerceIn(0, result.missing - left)
-        val goneNew = bothGoneNew.coerceIn(0, gone)
-        val missing = result.missing - left - gone
+        val (missing, excluded, bothGone) = losses
         val found = result.checked - result.missing
         val checked = when {
             missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, missing, missing)
-            result.notChecked == 0 && left == 0 && goneNew == 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
-            found > 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
+            result.notChecked == 0 && losses.isEmpty ->
+                if (found == 0) stringResource(R.string.status_verify_nothing) else pluralStringResource(R.plurals.status_verify_ok, found, found)
+            found > 0 || result.notChecked == 0 && excluded == 0 && bothGone == 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
             else -> null
         }
         val notChecked = if (result.notChecked == 0) null else pluralStringResource(R.plurals.status_verify_not_checked, result.notChecked, result.notChecked)
-        val excludedGone = if (left == 0) null else pluralStringResource(R.plurals.status_verify_excluded, left, left)
-        val bothGoneText = if (goneNew == 0) null else pluralStringResource(R.plurals.status_verify_both_gone, goneNew, goneNew)
+        val excludedGone = if (excluded == 0) null else pluralStringResource(R.plurals.status_verify_excluded, excluded, excluded)
+        val bothGoneText = if (bothGone == 0) null else pluralStringResource(R.plurals.status_verify_both_gone, bothGone, bothGone)
         listOfNotNull(checked, excludedGone, bothGoneText, notChecked).joinToString(" ")
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)

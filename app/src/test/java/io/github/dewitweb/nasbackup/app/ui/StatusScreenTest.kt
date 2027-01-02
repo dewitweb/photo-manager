@@ -29,8 +29,10 @@ import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
 import io.github.dewitweb.nasbackup.app.status.BackupAnswer
 import io.github.dewitweb.nasbackup.app.status.BackupQuestion
+import io.github.dewitweb.nasbackup.app.status.BackupQuestionDialog
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
+import io.github.dewitweb.nasbackup.app.status.VerifyLosses
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
 import io.github.dewitweb.nasbackup.app.status.verifyText
 import org.junit.Assert.assertEquals
@@ -156,7 +158,7 @@ class StatusScreenTest {
 
     @Test
     fun verify_nas_is_clickable_and_shows_the_result() {
-        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 2)))
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyLosses = VerifyLosses(missing = 2)))
         compose.onNodeWithTag("verifyNas").performClick()
         assertEquals(listOf("verify"), clicks)
         compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.")
@@ -179,7 +181,7 @@ class StatusScreenTest {
     @Test
     fun verify_result_never_says_all_files_are_there_when_some_were_not_checked() {
         var result by mutableStateOf(VerifyResult.Checked(checked = 0, missing = 0, notChecked = 2))
-        compose.setContent { Text(verifyText(result), Modifier.testTag("text")) }
+        compose.setContent { Text(verifyText(result, VerifyLosses(missing = result.missing)), Modifier.testTag("text")) }
         val notChecked = "2 bestanden zijn niet gecontroleerd. Ze horen bij een andere NAS-map, of hun map is er nu niet."
         compose.onNodeWithTag("text").assertTextEquals(notChecked)
         result = VerifyResult.Checked(checked = 5, missing = 0, notChecked = 2)
@@ -198,7 +200,7 @@ class StatusScreenTest {
 
     @Test
     fun excluded_files_have_their_own_counts_and_are_told_apart_from_missing_ones() {
-        show(StatusUiState(configured = true, excluded = 4, excludedNasGone = 2, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyExcluded = 2))
+        show(StatusUiState(configured = true, excluded = 4, excludedNasGone = 2, verifyResult = VerifyResult.Checked(checked = 10, missing = 2), verifyLosses = VerifyLosses(excluded = 2)))
         compose.onNodeWithTag("countExcluded").assertTextEquals("4")
         compose.onNodeWithTag("countExcludedNasGone").assertTextEquals("2")
         compose.onNodeWithTag("countMissing").assertDoesNotExist()
@@ -215,7 +217,7 @@ class StatusScreenTest {
     fun excluded_files_in_an_earlier_folder_have_their_own_count_and_unchecked_files_are_still_told() {
         show(
             StatusUiState(
-                configured = true, excludedInOtherFolder = 3, verifyExcluded = 2,
+                configured = true, excludedInOtherFolder = 3, verifyLosses = VerifyLosses(excluded = 2),
                 verifyResult = VerifyResult.Checked(checked = 10, missing = 2, notChecked = 3),
             ),
         )
@@ -232,7 +234,7 @@ class StatusScreenTest {
 
     @Test
     fun confirmed_files_gone_from_both_are_not_told_and_not_counted_as_checked() {
-        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 1099, missing = 522), verifyBothGone = 522))
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 1099, missing = 522)))
         compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 577 geback-upte bestanden staan nog op de NAS.")
     }
 
@@ -240,7 +242,7 @@ class StatusScreenTest {
     fun unconfirmed_files_gone_from_both_are_told_and_the_found_ones_are_not_called_all() {
         show(
             StatusUiState(
-                configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 3), verifyBothGone = 3, verifyBothGoneNew = 3,
+                configured = true, verifyResult = VerifyResult.Checked(checked = 10, missing = 3), verifyLosses = VerifyLosses(bothGone = 3),
             ),
         )
         compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
@@ -254,8 +256,8 @@ class StatusScreenTest {
     fun missing_excluded_and_gone_from_both_files_are_told_apart() {
         show(
             StatusUiState(
-                configured = true, verifyResult = VerifyResult.Checked(checked = 20, missing = 6), verifyExcluded = 2,
-                verifyBothGone = 2, verifyBothGoneNew = 1,
+                configured = true, verifyResult = VerifyResult.Checked(checked = 20, missing = 6),
+                verifyLosses = VerifyLosses(missing = 2, excluded = 2, bothGone = 1),
             ),
         )
         compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifyResult"))
@@ -264,6 +266,24 @@ class StatusScreenTest {
                 "Van 2 uitgesloten bestanden is de NAS-kopie verdwenen. Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten. " +
                 "1 bestand staat niet meer op de NAS en ook niet meer op de telefoon. De app kan het niet herstellen.",
         )
+    }
+
+    @Test
+    fun without_a_backed_up_file_to_check_the_result_says_so() {
+        var result by mutableStateOf(VerifyResult.Checked(checked = 3, missing = 3))
+        compose.setContent { Text(verifyText(result), Modifier.testTag("text")) }
+        compose.onNodeWithTag("text").assertTextEquals("Er zijn geen geback-upte bestanden om te controleren.")
+        result = VerifyResult.Checked(checked = 0, missing = 0)
+        compose.onNodeWithTag("text").assertTextEquals("Er zijn geen geback-upte bestanden om te controleren.")
+    }
+
+    @Test
+    fun a_loss_that_is_not_named_keeps_the_found_ones_from_being_called_all() {
+        var result by mutableStateOf(VerifyResult.Checked(checked = 10, missing = 3))
+        compose.setContent { Text(verifyText(result, VerifyLosses(unnamed = 3)), Modifier.testTag("text")) }
+        compose.onNodeWithTag("text").assertTextEquals("7 gecontroleerde bestanden staan nog op de NAS.")
+        result = VerifyResult.Checked(checked = 3, missing = 3)
+        compose.onNodeWithTag("text").assertTextEquals("0 gecontroleerde bestanden staan nog op de NAS.")
     }
 
     @Test
@@ -348,6 +368,15 @@ class StatusScreenTest {
     fun the_question_tells_that_the_exclusions_cannot_be_read() {
         ask(BackupQuestion(listOf("a"), blocked = true))
         compose.onNodeWithText("De app kan niet lezen", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun regression_the_question_does_not_promise_a_backup_of_new_files_while_the_exclusions_cannot_be_read() {
+        var question by mutableStateOf(BackupQuestion(listOf("a"), blocked = true))
+        compose.setContent { BackupQuestionDialog(question) {} }
+        compose.onNodeWithText("Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen?").assertIsDisplayed()
+        question = BackupQuestion(listOf("a", "b"), blocked = true)
+        compose.onNodeWithText("Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen?").assertIsDisplayed()
     }
 
     @Test

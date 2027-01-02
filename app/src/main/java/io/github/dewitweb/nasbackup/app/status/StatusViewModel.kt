@@ -8,20 +8,24 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
+import io.github.dewitweb.nasbackup.app.backup.NasCheck
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -57,27 +61,38 @@ data class StatusUiState(
     val verifying: Boolean = false,
     /** Result of the last "check NAS", until the next check. */
     val verifyResult: VerifyResult? = null,
-    /** How many of the missing files of [verifyResult] the user excluded and still has on the phone. */
-    val verifyExcluded: Int = 0,
-    /** How many of the files gone from both phone and NAS in [verifyResult], confirmed or not; not checked files. */
-    val verifyBothGone: Int = 0,
-    /** The part of [verifyBothGone] not confirmed yet: these are still listed, so a backup cannot copy them again. */
-    val verifyBothGoneNew: Int = 0,
+    /** What the files that [verifyResult] did not find on the NAS are now. */
+    val verifyLosses: VerifyLosses = VerifyLosses(),
 ) {
     val total: Int get() = done + (pending ?: 0) + (failed ?: 0)
 }
 
 /**
- * How many of the files that a NAS check found missing ([facts]) are on the phone and [excluded] by the user. Excluded files
- * the check did not reach do not count: they are not among its missing files.
+ * The files a NAS check did not find, by what they are now. [missing]: on the phone, a backup is offered. [excluded]: on the
+ * phone, but excluded by the user. [bothGone]: gone from the phone too and not confirmed yet. [unnamed]: lost, but the user
+ * cannot confirm them now, so they are not told; still not all files are on the NAS.
  */
-internal fun excludedMissing(facts: List<NasFact>, excluded: List<BackupFileEntity>): Int {
-    val keys = excluded.mapTo(HashSet()) { it.key }
-    return facts.count { !it.present && it.status == BackupStatus.NAS_GONE && it.key in keys }
-}
+data class VerifyLosses(val missing: Int = 0, val excluded: Int = 0, val bothGone: Int = 0, val unnamed: Int = 0) {
+    val isEmpty: Boolean get() = this == VerifyLosses()
 
-/** What a NAS check found ([result]), with the missing files the user excluded and those gone from both phone and NAS. */
-data class VerifyOutcome(val result: VerifyResult, val excluded: Int = 0, val bothGone: Int = 0)
+    companion object {
+        /**
+         * Of the files [check] did not find, those still in [gone], also under a new key with the same NAS path (a moved phone
+         * file). A file no longer there is confirmed, deleted in the app, queued again or back, and does not count.
+         */
+        fun of(check: NasCheck, gone: GoneFiles): VerifyLosses {
+            val absent = check.facts.filterNot { it.present }
+            val keys = absent.mapTo(HashSet()) { it.key }
+            val paths = absent.mapTo(HashSet()) { it.remotePath }
+            val rows = gone.rows.filter { it.key in keys || it.remotePath in paths }
+            val (excluded, missing) = rows.filter { it.status == BackupStatus.NAS_GONE }.partition { it.key in gone.excluded }
+            val (unsettled, both) = rows.filter { it.status == BackupStatus.BOTH_GONE }.partition { it.lastError == IMPORT_UNSETTLED }
+            // A file that changed during the check has no fact, so what it is now is not known.
+            val unknown = ((check.result as? VerifyResult.Checked)?.missing ?: 0) - absent.size
+            return VerifyLosses(missing.size, excluded.size, both.size, unsettled.size + unknown.coerceAtLeast(0))
+        }
+    }
+}
 
 class StatusViewModel(
     settings: Flow<NasSettings>,
@@ -86,8 +101,7 @@ class StatusViewModel(
     workInfos: Flow<List<WorkInfo>>,
     private val startBackup: (NasSettings) -> Unit,
     private val retryFailed: suspend () -> Unit,
-    /** Checks the NAS; see [VerifyOutcome]. */
-    private val verifyNas: suspend (NasSettings) -> VerifyOutcome,
+    private val verifyNas: suspend (NasSettings) -> NasCheck,
     inventory: Flow<Pair<String, Long>?> = flowOf(null),
     /** The excluded phone files that are on the phone, with or without a backup; backed-up ones only matter in an earlier NAS folder. */
     excluded: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
@@ -98,6 +112,8 @@ class StatusViewModel(
     private val backUpAgain: suspend (List<String>) -> Int? = { 0 },
     /** Waiting and failed files no backup takes with the settings now, other than the [excluded] ones: videos while they are off. */
     notTaken: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
+    /** The listed missing files, also those not compared with the phone yet ([IMPORT_UNSETTLED]). Each collection starts with the rows at that time. */
+    gone: Flow<GoneFiles> = flowOf(GoneFiles()),
 ) : ViewModel() {
     private val _question = MutableStateFlow<BackupQuestion?>(null)
     val question: StateFlow<BackupQuestion?> = _question.asStateFlow()
@@ -122,7 +138,7 @@ class StatusViewModel(
                 }
                 val previous = currentSettings.value
                 val changed = previous != null && previous.scope != scope
-                if (changed) verification.value = verification.value.copy(onNasAtVerification = null, result = null)
+                if (changed) verification.value = verification.value.copy(onNasAtVerification = null, check = null)
                 currentSettings.value = SettingsSnapshot(settings, scope, (previous?.generation ?: 0L) + if (changed) 1L else 0L)
             }
         }
@@ -133,7 +149,14 @@ class StatusViewModel(
         works.firstOrNull { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags }
     }
 
-    private val base = combine(currentSettings, counts, failedFiles, workInfos, verification) { snapshot, c, failed, works, v ->
+    /** The check with what its missing files are now. The rows are read after the check, so its result never shows with older ones. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val verified: Flow<Pair<Verification, VerifyLosses>> = verification.flatMapLatest { v ->
+        val result = v.check?.result
+        if (result is VerifyResult.Checked && result.missing > 0) gone.map { v to VerifyLosses.of(v.check, it) } else flowOf(v to VerifyLosses())
+    }
+
+    private val base = combine(currentSettings, counts, failedFiles, workInfos, verified) { snapshot, c, failed, works, (v, losses) ->
         val s = snapshot?.settings
         val byStatus = c.groupBy { it.status }.mapValues { (_, counts) -> counts.sumOf { it.count } }
         val sources = s?.backupSources
@@ -154,10 +177,8 @@ class StatusViewModel(
             waiting = running == null && works.any { it.state == WorkInfo.State.ENQUEUED && BackupScheduler.TAG_NOW in it.tags },
             failedFiles = failed.filter { sources != null && it.source in sources },
             verifying = v.running,
-            verifyResult = v.result,
-            verifyExcluded = v.excluded,
-            verifyBothGone = v.bothGone,
-            verifyBothGoneNew = minOf(v.bothGone, byStatus[BackupStatus.BOTH_GONE] ?: 0),
+            verifyResult = v.check?.result,
+            verifyLosses = losses,
         )
     }
 
@@ -256,10 +277,10 @@ class StatusViewModel(
     fun verifyNas() {
         val snapshot = currentSettings.value?.takeIf { it.scope != null } ?: return
         if (verification.value.running) return
-        verification.value = verification.value.copy(running = true, result = null)
+        verification.value = verification.value.copy(running = true, check = null)
         viewModelScope.launch {
-            val outcome = verifyNas(snapshot.settings)
-            val result = outcome.result
+            val check = verifyNas(snapshot.settings)
+            val result = check.result
             val current = currentSettings.value
             // A check that ends after the NAS scope changed stores no result; running still ends.
             if (current == null || current.scope != snapshot.scope || current.generation != snapshot.generation) {
@@ -267,9 +288,7 @@ class StatusViewModel(
                 return@launch
             }
             val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
-            verification.value = Verification(
-                result = result, onNasAtVerification = count, generation = snapshot.generation, excluded = outcome.excluded, bothGone = outcome.bothGone,
-            )
+            verification.value = Verification(check = check, onNasAtVerification = count, generation = snapshot.generation)
         }
     }
 
@@ -277,11 +296,9 @@ class StatusViewModel(
 
     private data class Verification(
         val running: Boolean = false,
-        val result: VerifyResult? = null,
+        val check: NasCheck? = null,
         val onNasAtVerification: Int? = null,
         val generation: Long? = null,
-        val excluded: Int = 0,
-        val bothGone: Int = 0,
     )
 
     private companion object {
