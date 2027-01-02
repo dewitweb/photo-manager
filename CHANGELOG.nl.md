@@ -1,6 +1,6 @@
 # Wijzigingslog
 
-## [0.2.0] - Nog niet uitgebracht
+## [0.2.0] - 2027-01-02
 
 ### Uitsluitingen
 - Sluit foto's en video's van de telefoon per app, per map of één voor één uit van de back-up, op een nieuw scherm Uitsluitingen in de instellingen.
@@ -11,10 +11,11 @@
 - Als een foto niet op volledig scherm kan worden geopend, zegt de app dat nu in plaats van een zwarte pagina te tonen.
 
 ### Status
-- Als bestanden op je telefoon niet meer op de NAS staan, vraagt "Nu back-uppen" eerst of je die ook opnieuw wilt back-uppen, of alleen de nieuwe bestanden.
+- Als bestanden op je telefoon niet meer op de NAS staan, vraagt "Nu back-uppen" eerst of je die ook opnieuw wilt back-uppen, met de knoppen "Ook deze 3 back-uppen" en "Deze 3 overslaan" (het getal is het aantal ontbrekende bestanden).
 - "Opnieuw back-uppen" zet geen bestanden meer in de wachtrij die geen back-up zou kopiëren, zoals video's terwijl Video's meenemen uit staat. De app zegt waarom.
 - De app zegt nu "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app", omdat de app niet weet wie een bestand heeft verwijderd.
 - Bestanden die van de telefoon én de NAS verdwenen zijn, gaan uit de lijst nadat je op OK tikt. Als een bestand dat je eerder hebt bevestigd later van beide verdwenen is, waarschuwt de app opnieuw.
+- De NAS-controle zegt hoeveel bestanden van de telefoon én de NAS zijn verdwenen, tot je op OK tikt. Die tellen niet mee als ontbrekende bestanden die opnieuw kunnen worden geback-upt, en ook niet als bestanden die nog op de NAS staan.
 
 ### Oplossingen
 - Wachtende en mislukte bestanden van een extra map die je uit de instellingen hebt verwijderd, en video's terwijl Video's meenemen uit staat, blijven niet meer meetellen op de Status-tab.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2027-01-02
 
 ### Exclusions
 - Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
