@@ -36,6 +36,7 @@ import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.VerifyLosses
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
+import io.github.dewitweb.nasbackup.app.status.millisToNextDay
 import io.github.dewitweb.nasbackup.app.status.verifiedAtText
 import io.github.dewitweb.nasbackup.app.status.verifyText
 import org.junit.Assert.assertEquals
@@ -44,7 +45,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -190,6 +193,40 @@ class StatusScreenTest {
         } finally {
             Locale.setDefault(locale)
         }
+    }
+
+    @Test
+    fun regression_the_time_of_a_check_gets_its_date_at_midnight_while_the_screen_is_open() {
+        val locale = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("nl"))
+        Settings.System.putString(ApplicationProvider.getApplicationContext<Context>().contentResolver, Settings.System.TIME_12_24, "24")
+        try {
+            val at = LocalDateTime.of(2027, 1, 2, 23, 50).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            // The screen opens at 23:59.
+            val opened = compose.mainClock.currentTime
+            val clock = { at + 9 * 60_000 + compose.mainClock.currentTime - opened }
+            compose.setContent { Text(verifiedAtText(at, clock), Modifier.testTag("text")) }
+            compose.mainClock.advanceTimeBy(58_000)
+            compose.onNodeWithTag("text").assertTextEquals("Gecontroleerd om 23:50.")
+
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.onNodeWithTag("text").assertTextEquals("Gecontroleerd op 2 januari om 23:50.")
+        } finally {
+            Locale.setDefault(locale)
+        }
+    }
+
+    @Test
+    fun the_next_day_starts_at_local_midnight_also_when_the_clock_changes() {
+        fun hours(zone: String, year: Int, month: Int, day: Int) = ZoneId.of(zone).let {
+            millisToNextDay(LocalDate.of(year, month, day).atStartOfDay(it).toInstant().toEpochMilli(), it) / 3_600_000.0
+        }
+        assertEquals(24.0, hours("Europe/Amsterdam", 2027, 1, 2), 0.0)
+        assertEquals(23.0, hours("Europe/Amsterdam", 2027, 3, 28), 0.0)
+        assertEquals(25.0, hours("Europe/Amsterdam", 2027, 10, 31), 0.0)
+        // Here the clock went from 0:00 to 1:00, so that day started at 1:00.
+        assertEquals(24.0, hours("America/Sao_Paulo", 2018, 11, 3), 0.0)
+        assertEquals(23.0, hours("America/Sao_Paulo", 2018, 11, 4), 0.0)
     }
 
     private fun timesIn(language: String): List<String> {
