@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -116,6 +115,7 @@ data class ViewerRequest(
  * button) deletes, swipe right (or the green button) locks; locked items cannot be deleted. [hidden] items are left
  * out at once, e.g. while their deletion can still be undone. A video plays inline after tapping its play button, in
  * [videoPlayer]; it is stopped when another page is shown, the viewer closes or the app is stopped.
+ * The caller keeps the shown item ([onShown]) and passes it in [ViewerRequest.startIndex] when the screen is recreated.
  * A photo zooms with two fingers or a double tap; while it is zoomed no swipe deletes, locks or changes the page.
  */
 @Composable
@@ -148,17 +148,18 @@ fun MediaViewer(
     groupActions: (@Composable BoxScope.(ViewerItem) -> Unit)? = null,
     /** Shown above the pages while [groupActions] is set, e.g. which group this is. */
     groupBanner: @Composable () -> Unit = {},
-    /** The item shown after paging. */
+    /** The item on screen: the first one, and each other one after paging or after an item was hidden. */
     onShown: (ViewerItem) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
-    val items = remember(request, hidden) { request.items.filter { it.id !in hidden } }
+    val items = remember(request.items, hidden) { request.items.filter { it.id !in hidden } }
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    val start = request.items.getOrNull(request.startIndex)?.let { opened -> items.indexOfFirst { it.id == opened.id } } ?: 0
-    val pager = rememberPagerState(initialPage = start.coerceIn(0, items.size - 1)) { items.size }
+    val currentItems by rememberUpdatedState(items)
+    // Not in the saved state: a saved page number can be another item once an item is hidden or shown again.
+    val pager = remember { PagerState(currentPage = request.startPage(hidden).coerceIn(0, items.size - 1)) { currentItems.size } }
     val scope = rememberCoroutineScope()
     val lockedText = stringResource(R.string.gallery_locked)
     var playing by remember { mutableStateOf<String?>(null) }
@@ -169,8 +170,9 @@ fun MediaViewer(
         // A search is for the item shown when it started.
         if (shownPage != null && shownPage != pager.currentPage) cancelSearch()
         shownPage = pager.currentPage
-        items.getOrNull(pager.currentPage)?.let(onShown)
     }
+    val shownItem = items.getOrNull(pager.currentPage)
+    LaunchedEffect(shownItem?.id) { shownItem?.let(onShown) }
     DisposableEffect(Unit) { onDispose { cancelSearch() } }
     // Leaving the app (Home, screen lock) stops the video and releases its NAS connection.
     LifecycleStartEffect(Unit) { onStopOrDispose { playing = null } }
@@ -181,7 +183,6 @@ fun MediaViewer(
         }
     }
     val group = groupActions != null
-    val currentItems by rememberUpdatedState(items)
     val fingers = remember { FingerGuard() }
     // Around everything: a finger on another page or on the action bar is also a second finger. The pages are looked up
     // when needed, because hiding an item or Undo gives an item another page number.
@@ -284,6 +285,9 @@ fun MediaViewer(
         }
     }
 }
+
+/** The page of the start item without the [hidden] items; when it is hidden itself, the page of the item before it. */
+private fun ViewerRequest.startPage(hidden: Set<String>): Int = items.take(startIndex + 1).count { it.id !in hidden } - 1
 
 /** Puts [page] back in place, also when a finger was already dragging it away. */
 private suspend fun PagerState.returnTo(page: Int) = scroll(MutatePriority.PreventUserInput) {

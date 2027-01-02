@@ -79,6 +79,9 @@ class FingerGuard {
         pages.forEach { it.guard() }
     }
 
+    /** Android took the gesture away, for example to rotate the screen: a half swipe does nothing. */
+    internal fun cancel() = pages.forEach { it.guard() }
+
     internal fun end() = pages.forEach { it.end() }
 }
 
@@ -203,6 +206,8 @@ fun Modifier.guardTwoFingers(fingers: FingerGuard, applies: () -> Boolean, shown
                 if (fingers.two) event.changes.forEach { it.consume() }
                 event = awaitPointerEvent(PointerEventPass.Initial)
             }
+            // Nothing takes an event before this, so an end that is already consumed is a cancelled gesture.
+            if (!fingers.two && event.changes.all { it.isConsumed }) fingers.cancel()
             if (fingers.two) event.changes.forEach { it.consume() }
             fingers.end()
         }

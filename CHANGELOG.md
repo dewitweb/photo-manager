@@ -11,6 +11,7 @@
 - If a photo cannot be opened full screen, the app now says so instead of showing a black page.
 
 ### Fixes
+- A full-screen photo or video stays open when you rotate the phone. Before, the app went back to the list.
 - An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
 - Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
 - Test connection reports a backup folder with `.` or `..` in its path instead of crashing.
