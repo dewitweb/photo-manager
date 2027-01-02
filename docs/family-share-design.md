@@ -1,0 +1,150 @@
+# Ontwerp: foto's delen met het gezin
+
+Status: ontwerp, gecontroleerd door een onafhankelijke reviewer op 2026-12-31. Nog niet gebouwd. De NAS-kant staat in `docs/sftp-ontwerp.md` in de repo NAS001.
+
+## Doel
+
+De gebruiker kiest foto's of video's en tikt op **Delen met gezin**. De app zet een **kopie** in een gedeelde map op de NAS, in de map van de juiste dag. Een galerij zoals Noodle Gallery toont die map aan het gezin.
+
+- De back-up in de eigen map blijft de enige back-up. Delen verandert daar niets aan.
+- De app gebruikt geen API van de galerij. Het werkt met elke galerij die een map leest.
+- Standaard uit. Zonder ingestelde gedeelde map is de knop er niet.
+
+Niet in de eerste versie: stoppen met delen, automatisch delen, albums in de galerij en delen buiten het thuisnetwerk.
+
+## Regels voor gegevensintegriteit
+
+1. **Een gedeelde kopie is nooit bewijs van een back-up.** Hij komt niet in `content_index`, `backup_files` of `nas_managed_uploads` en telt niet mee voor "veilig op de NAS" of voor verwijderen op de telefoon.
+2. **De back-up is nooit bewijs dat er is gedeeld.** De bestaande controle op gelijke inhoud zou anders de kopie in de eigen map vinden en het delen overslaan. Delen gebruikt daarom `dedupeByContent = false` en een eigen administratie.
+3. **De app overschrijft, hernoemt en verwijdert niets in de gedeelde map**, behalve het eigen `.part`-bestand.
+4. **Delen kan pas na een geslaagde back-up** van precies die inhoud (grootte en SHA-256).
+5. De gedeelde map en de back-upmappen mogen elkaar niet bevatten en niet gelijk zijn. De instelling wordt anders geweigerd. Teruggezette instellingen gaan niet door het formulier. De controle staat daarom ook in `problems()`, in `isInNasRoot` en in `ShareRunner`. Bij overlap telt een pad onder de gedeelde map nooit als back-up. Een NAS kan een map onder twee namen tonen (`/home` en `/homes/x`), en dat ziet een vergelijking van paden niet. De handleiding waarschuwt daarvoor.
+6. Verwijderen van een foto op de telefoon of in de back-up raakt de gedeelde kopie nooit.
+
+## Map en naam
+
+De gedeelde map volgt de bestaande indeling `jaar/jaarmaanddag omschrijving`:
+
+```text
+/photos/2026/20261231/IMG_1.jpg
+/photos/2026/20261231 oudejaarsavond/IMG_1.jpg
+```
+
+- De dag komt uit de opnamedatum, in de tijdzone van de telefoon.
+- De app zoekt in de jaarmap naar mappen die beginnen met de acht cijfers van die dag, gevolgd door het einde, een spatie of een streepje.
+
+| Gevonden | Voorstel |
+|---|---|
+| Geen | Nieuwe map `jaarmaanddag`, met een optionele omschrijving |
+| Een | Die map, bijvoorbeeld `20250426 koningsdag` |
+| Meer | De gebruiker kiest |
+
+- Foto's van meer dagen: standaard een map per dag. De gebruiker kan ook kiezen voor **een map voor alles**, met de eerste dag als datum. Handig voor een vakantie.
+- De omschrijving wordt alleen bij het delen gevraagd. De app hernoemt later geen mappen, want de galerij ziet de foto's dan als nieuw.
+- De hele mapnaam, dus datum en omschrijving samen, gaat door `RemotePaths.sanitizeSegment`. `/`, `.` en `..` kunnen dus geen andere map aanwijzen en de naam blijft binnen 255 bytes. Een lege omschrijving wordt vooraf weggelaten, anders maakt die functie er `unnamed` van.
+- Bestaat de naam al met andere inhoud, dan krijgt de kopie ` (1)`. Is de inhoud gelijk, dan is de foto al gedeeld en gebeurt er niets.
+
+**Onzekere datum.** Een map kiezen op een verkeerde datum is erger dan vragen.
+
+| Bron van de datum | Gebruik |
+|---|---|
+| Opnamedatum van de telefoon of de index | Gebruiken |
+| Datum in de bestandsnaam | Gebruiken, zichtbaar in het voorstel |
+| Alleen een maandmap (`2026/12`) of niets | De gebruiker kiest een dag |
+
+Het scherm toont altijd de mappen voordat er iets wordt gekopieerd.
+
+## Bestandstijd
+
+Foto's zonder opnamedatum in het bestand, zoals van WhatsApp, krijgen in de galerij de bestandstijd als datum. Zonder maatregel is dat het moment van delen.
+
+`RemoteFs` krijgt daarom `setModifiedAt(path, instant)`. De app zet de opnamedatum op het `.part`-bestand, voor het hernoemen. Mislukt dat, dan gaat het delen door en meldt de app het bij de foto. De standaardversie in de interface meldt "niet ondersteund". `ProtectedRemoteFs` moet de nieuwe functie zelf afhandelen met `checkPath`, want `by delegate` slaat de controle anders over.
+
+## Bron van de kopie
+
+| Situatie | Bron |
+|---|---|
+| Origineel staat nog op de telefoon en de SHA-256 klopt | Telefoon |
+| Alleen nog op de NAS | De back-up, gelezen via SFTP en weer weggeschreven |
+
+- De bron moet dezelfde SHA-256 hebben als bij het akkoord. `UploadEngine` rekent nu alleen zelf een SHA-256 uit en vergelijkt die nergens mee. `TargetPlan` krijgt daarom `expectedSha256`. Klopt die niet, dan stopt deze foto voordat er een map of bestand wordt gemaakt.
+- Lezen en schrijven tegelijk gebruikt twee SFTP-sessies. Het bestand gaat niet in zijn geheel naar het geheugen of de opslag van de telefoon.
+- Kopieren op de server zelf (`copy-data`) kan later. De controle op SHA-256 blijft dan gelijk.
+
+## Onderdelen
+
+| Onderdeel | Module | Taak |
+|---|---|---|
+| `ShareFolderPlanner` | `backup-core` | Puur: datums en bestaande mappen naar een voorstel |
+| `ShareTargetStrategy` | `backup-core` | Puur: gekozen map en bestand naar een `TargetPlan` met `KEEP_BOTH`, zonder zoeken op inhoud |
+| `RemoteLocalFile` | `backup-core` | Een back-up op de NAS als bron |
+| `RemoteFs.setModifiedAt` | `backup-core` | Bestandstijd zetten |
+| `SharedCopyDao`, tabel `shared_copies` | `app` | Wachtrij en administratie |
+| `ShareRunner`, `ShareWorker` | `app` | Uitvoeren op de achtergrond |
+| Instelling, knop, voorstelscherm, status | `app` | Scherm |
+
+`UploadEngine` wordt hergebruikt: `.part`, hervatten, controle van grootte en SHA-256, en hernoemen dat faalt als het doel bestaat. `TargetPlan` krijgt vier optionele velden. Zonder die velden werkt een back-up precies zoals nu.
+
+| Veld | Reden |
+|---|---|
+| `modifiedAt` | Bestandstijd, zie hierboven |
+| `expectedSha256` | Alleen de goedgekeurde inhoud delen |
+| `partId` | Eigen naam voor het `.part`-bestand |
+| `recoverReplace = false` | Nooit `.nas-backup-old-*` hernoemen. Dat kan van een lopende vervanging op een andere telefoon zijn |
+
+**Eigen `.part`-naam.** De naam bestaat nu uit de map en de SHA-256. Twee telefoons die dezelfde foto delen, gebruiken dan hetzelfde bestand. De een kan het leegmaken nadat de ander het heeft gecontroleerd, en dan wordt een beschadigde kopie als goed gemeld. Elke regel in de wachtrij krijgt daarom een willekeurige `partId`, die na een herstart gelijk blijft zodat hervatten werkt.
+
+`ProtectedRemoteFs` krijgt voor delen een eigen instantie die alleen schrijven onder de gedeelde map toestaat.
+
+## Wachtrij
+
+Tabel `shared_copies`: id (tekst, UUID), `partId`, host, gedeelde map, SHA-256, grootte, naam, opnamedatum, gekozen map, eindpad, status en foutmelding.
+
+```text
+PENDING -> DONE
+        -> FAILED        (opnieuw proberen kan)
+        -> SOURCE_GONE   (bron weg of gewijzigd)
+```
+
+- Het akkoord van de gebruiker en de gekozen map staan vast in de tabel voordat er iets wordt geschreven.
+- De worker draait op wifi en houdt `nasLock` per bestand vast, niet voor de hele lijst.
+- Een lopende back-up houdt `nasLock` vast tot hij klaar is. Delen wacht dan, en het scherm toont dat. Een verwijderopdracht die tijdens het delen start, stopt met `BUSY` en probeert het later opnieuw. Dat is bestaand gedrag.
+- Stopt de app na het hernoemen maar voor `DONE`, dan vindt de volgende poging gelijke inhoud op het doel en wordt het `DONE`.
+- Delen twee telefoons tegelijk een bestand met dezelfde naam, dan faalt het tweede hernoemen. `UploadEngine` probeert dat niet opnieuw. `ShareRunner` doet dat wel, hooguit drie keer, en zoekt dan een nieuwe vrije naam.
+- Een fout bij een foto stopt de andere niet.
+- Is de gedeelde map of de NAS intussen gewijzigd in de instellingen, dan gaat een wachtend bestand niet naar de nieuwe plek. Het wordt `FAILED` met uitleg.
+
+De tabel is een nieuwe Room-versie, zonder wijziging van bestaande tabellen. De eigen back-up van de database controleert de tabellen streng. Die moet de nieuwe versie kennen en oude back-ups blijven lezen. Het id is een tekst: een automatisch nummer maakt de tabel `sqlite_sequence`, en die keurt de controle af. Dan mislukt elke back-up van de database. De inhoud van `shared_copies` gaat in de eerste versie niet mee: de app maakt de tabel leeg in de kopie en weigert een kopie waarin hij niet leeg is. Na terugzetten op een nieuwe telefoon weet de app dus niet meer wat al is gedeeld. Opnieuw delen naar dezelfde map geeft geen dubbele foto.
+
+## Scherm
+
+- **Delen met gezin** in de selectiebalk en bij een geopende foto, op de telefoon en in het NAS-tabblad. Los van het Android-deelmenu.
+- Voorstel: per dag de map, het aantal foto's en of de map nieuw is.
+- Foto's zonder back-up staan apart, met de keuze om ze eerst te back-uppen.
+- Status bij de foto: wacht, gedeeld of mislukt. "Gedeeld" betekent: gekopieerd op dat moment. Een ander kan de kopie later verwijderen.
+
+## Tests
+
+- Planner: geen, een en meer mappen, `20250426koningsdag` telt niet mee, jaarwisseling, tijdzone, schrikkeldag, onbekende datum.
+- Omschrijving met `/`, `..`, leeg, spaties en emoji.
+- Een gedeelde kopie maakt een foto niet "veilig op de NAS" en geeft geen verwijderen vrij.
+- Een foto die al in de back-up staat, wordt toch gekopieerd.
+- Verbroken verbinding, hervatten en een beschadigd `.part`.
+- Stoppen op elk punt in de wachtrij geeft geen verlies en geen dubbele foto.
+- Twee telefoons met dezelfde naam, met gelijke en met andere inhoud. Ook: B begint te schrijven tussen de controle en het hernoemen van A. `FakeNas` moet daarvoor een open bestand na hernoemen kunnen nadoen.
+- Een `.nas-backup-old-*` van een andere telefoon blijft staan.
+- Bron gewijzigd tussen kiezen en kopieren: er komt geen map en geen bestand.
+- Bestandstijd gezet, geweigerd en niet ondersteund. Buiten de gedeelde map geweigerd door `ProtectedRemoteFs`.
+- Gedeelde map binnen een back-upmap en andersom wordt geweigerd, ook na het terugzetten van instellingen.
+- Een back-up van de database van de vorige versie blijft leesbaar. Een nieuwe back-up lukt ook met wachtende regels in `shared_copies`.
+- De bestaande tests voor back-ups slagen zonder wijziging.
+
+## Bouwvolgorde
+
+1. `backup-core`: planner, strategie, bestandstijd en de nieuwe velden in `TargetPlan`.
+2. `app`: tabel, migratie en database-back-up.
+3. `app`: wachtrij en worker, eerst alleen met de telefoon als bron.
+4. `app`: instelling, knop en voorstelscherm.
+5. De NAS als bron.
+
+Elke stap heeft eigen tests, een onafhankelijke review en een aparte commit. Test op een echte telefoon gebeurt eerst met de testversie en een aparte testmap op de NAS.

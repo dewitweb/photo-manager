@@ -133,6 +133,10 @@ De app zoekt een update op de exacte naam `nas-backup-<versie>-<versiecode>.apk`
 - [ ] Release 1: de updatecontrole herkent ook `photo-manager-<versie>-<versiecode>.apk`; het bestand heet nog `nas-backup-...`
 - [ ] Release 2, pas als alle telefoons release 1 hebben: publiceren als `photo-manager-...` en README en downloadpagina aanpassen
 
+## Later: delen met het gezin (optioneel)
+- [x] Ontwerp vastgelegd en gecontroleerd in [Foto's delen met het gezin](docs/family-share-design.md)
+- [ ] Kopie van gekozen foto's in een gedeelde map op de NAS, per dag (`jaar/jaarmaanddag omschrijving`)
+
 ## Later: koppeling met Noodle Gallery (optioneel)
 - [x] Het ontwerp en de veiligheidsgrenzen vastgelegd in [Koppeling met Noodle Gallery](docs/noodle-gallery-integration.md)
 - [ ] API en authenticatie van [Noodle Gallery](https://github.com/open-noodle/gallery) vastleggen
