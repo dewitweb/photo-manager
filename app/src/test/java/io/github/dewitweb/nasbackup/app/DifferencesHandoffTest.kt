@@ -293,6 +293,18 @@ class DifferencesHandoffTest {
         assertEquals(listOf("media:2"), db.locks().locked(LockScope.PHONE).first())
     }
 
+    @Test
+    fun `OK confirms each missing file only as it was shown`() = runBlocking {
+        val shown = listOf(BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE, BackupStatus.PHONE_GONE)
+            .mapIndexed { i, status -> row.copy(key = "media:1$i", status = status) }
+        db.files().upsert(shown.dropLast(1) + shown.last().copy(status = BackupStatus.BOTH_GONE))
+
+        container.acknowledgeMissing(shown)
+
+        assertEquals(setOf("media:10", "media:11", "media:13"), container.goneFiles.first().rows.map { it.key }.toSet())
+        assertEquals(listOf("media:13"), container.goneFiles.first().unseen.map { it.key })
+    }
+
     /** The side of the scanned photo media:2 (7 bytes), once media:3, which nothing on the NAS can be, is listed. */
     private suspend fun sideOfNewPhoto(): DiffSide {
         setField("installIdentity\$delegate", lazyOf(InstallIdentity(File(dir, "install"), syncDir = {})))
@@ -506,7 +518,7 @@ class DifferencesHandoffTest {
     @Test
     fun `a normal warning already seen stays seen when it is acknowledged as excluded too`() = runBlocking {
         db.files().upsert(listOf(row.copy(status = BackupStatus.NAS_GONE)))
-        container.acknowledgeMissing(listOf(row.key))
+        container.acknowledgeMissing(listOf(requireNotNull(db.files().get(row.key))))
         exclusions.setFolderExcluded("DCIM", true)
         container.acknowledgeExcludedMissing(listOf(row.key))
         exclusions.setFolderExcluded("DCIM", false)

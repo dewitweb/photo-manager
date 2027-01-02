@@ -11,7 +11,7 @@ import io.github.dewitweb.nasbackup.app.delete.AfterNasDelete
 
 /**
  * EXCLUDED: the file stays on the phone, but the user chose not to back it up again after deleting its NAS copy.
- * PHONE_GONE, NAS_GONE and BOTH_GONE: another app removed the phone file, the NAS copy, or both. These rows keep their
+ * PHONE_GONE, NAS_GONE and BOTH_GONE: the phone file, the NAS copy, or both were removed outside this app. These rows keep their
  * NAS path and content hash as evidence, are never uploaded on their own, and change only with the user's consent or
  * when the file comes back. Only when their NAS path is known to hold other content do they lose path and hash
  * ([BackupFileDao.disproveOthers]). A PHONE_GONE row can also be a file the app trashed itself ([DELETED_IN_APP]). [BackupFileEntity.lastError] is [GONE_ACKNOWLEDGED] after the user saw the warning,
@@ -37,6 +37,12 @@ const val EXCLUDED_GONE_ACKNOWLEDGED = "acknowledged-excluded"
  * copy, never shown as missing.
  */
 const val DELETED_IN_APP = "deleted-in-app"
+
+/**
+ * [DELETED_IN_APP] on a BOTH_GONE row after the user saw that its NAS copy is gone too. It protects the same as
+ * [DELETED_IN_APP], and becomes that again when the NAS copy is back.
+ */
+const val DELETED_IN_APP_ACKNOWLEDGED = "deleted-in-app-acknowledged"
 
 /**
  * Backup state of one local file. [key] is `<source>:<localId>`, e.g. `media:1234` or `folder:<treeId>:<docId>`.
@@ -70,6 +76,10 @@ data class BackupFileEntity(
  */
 val BackupFileEntity.hasOlderCopy: Boolean
     get() = (status == BackupStatus.PENDING || status == BackupStatus.FAILED) && sha256 != null && remotePath != null
+
+/** Whether the app itself moved the phone file to the trash, also after the user saw that the NAS copy is gone too. */
+val BackupFileEntity.deletedInApp: Boolean
+    get() = lastError == DELETED_IN_APP || lastError == DELETED_IN_APP_ACKNOWLEDGED
 
 /** Content known to be on the NAS (photos/videos only), so moved or renamed files are not uploaded twice. */
 @Entity(tableName = "content_index", indices = [Index("remote_path")])

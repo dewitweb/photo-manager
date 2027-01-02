@@ -743,14 +743,14 @@ class MainActivity : ComponentActivity() {
             )
         } else if (missing != null && !missing.isEmpty) {
             var backUpBlocked by remember { mutableStateOf(false) }
-            val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows.map { it.key }) } }
+            val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows) } }
             MissingFilesDialog(
                 groups = missing,
                 onRestore = { rows ->
                     scope.launch {
                         try {
                             container.restoreMissing(rows)
-                            container.acknowledgeMissing(rows.map { it.key })
+                            container.acknowledgeMissing(rows)
                         } catch (e: Exception) {
                             Log.w(MISSING_TAG, "Cannot queue the restore: ${e.javaClass.simpleName}")
                         }

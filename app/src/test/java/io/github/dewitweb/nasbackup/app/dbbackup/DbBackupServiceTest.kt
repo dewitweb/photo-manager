@@ -25,6 +25,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
@@ -344,6 +345,7 @@ class DbBackupServiceTest {
                 // The app trashed the first one itself; the other one is missing.
                 gone.copy(key = "media:104", sha256 = sha('d'), lastError = DELETED_IN_APP), gone.copy(key = "media:105", sha256 = sha('d')),
                 gone.copy(key = "media:106", sha256 = sha('e'), lastError = DELETED_IN_APP),
+                gone.copy(key = "media:109", status = BackupStatus.BOTH_GONE, sha256 = sha('e'), lastError = DELETED_IN_APP_ACKNOWLEDGED),
                 // On the phone goes before missing.
                 gone.copy(key = "media:107", sha256 = sha('f')), backedUp("media:108", 'f'),
             ),

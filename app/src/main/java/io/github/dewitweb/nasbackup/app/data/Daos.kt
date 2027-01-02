@@ -26,6 +26,13 @@ data class ScannedFile(
     val capturedAt: Long,
 )
 
+/**
+ * The gone rows to list and count. Not a file the app trashed itself ([DELETED_IN_APP]) while its NAS copy is there, and not
+ * a file gone from both once the user saw that: nothing can be done about it.
+ */
+private const val LISTED = "NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') AND NOT (status = 'BOTH_GONE' " +
+    "AND (last_error IS '$GONE_ACKNOWLEDGED' OR last_error IS '$DELETED_IN_APP_ACKNOWLEDGED'))"
+
 @Dao
 interface BackupFileDao {
     @Query("SELECT * FROM backup_files WHERE `key` = :key")
@@ -38,12 +45,11 @@ interface BackupFileDao {
     suspend fun pending(): List<BackupFileEntity>
 
     /**
-     * Files the app trashed itself ([DELETED_IN_APP]) count as missing only when their NAS copy is missing too. Counted per
-     * NAS folder (the rtrim leaves the path up to its last slash), so the caller can tell which are in the folder set up now.
+     * Missing files count only while they are [LISTED]. Counted per NAS folder (the rtrim leaves the path up to its last slash), so the caller can tell which are in the folder set up now.
      */
     @Query(
         "SELECT status, source, MIN(remote_path) AS remotePath, COUNT(*) AS count FROM backup_files " +
-            "WHERE NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') " +
+            "WHERE $LISTED " +
             "GROUP BY status, source, rtrim(remote_path, replace(remote_path, '/', ''))",
     )
     fun statusCounts(): Flow<List<StatusCount>>
@@ -90,7 +96,7 @@ interface BackupFileDao {
     @Query(
         "UPDATE OR REPLACE locks SET id = :key WHERE scope = 'PHONE' AND id IN (SELECT `key` FROM backup_files " +
             "WHERE sha256 = :sha256 AND `key` != :key AND status IN ('PHONE_GONE', 'BOTH_GONE') AND last_error IS NOT '$DELETED_IN_APP' " +
-            "AND source = (SELECT source FROM backup_files WHERE `key` = :key))",
+            "AND last_error IS NOT '$DELETED_IN_APP_ACKNOWLEDGED' AND source = (SELECT source FROM backup_files WHERE `key` = :key))",
     )
     fun takePhoneLocks(sha256: String, key: String)
 
@@ -174,10 +180,12 @@ interface BackupFileDao {
      * the phone yet ([IMPORT_UNSETTLED]) and a file the app trashed itself ([DELETED_IN_APP]): their marker stays, so a NAS
      * copy that is missing and back later never makes the own delete look like one by another app. Without a content hash,
      * also one a scan cleared meanwhile, no NAS copy counts as found ([applyScan]). Returns whether the row changed.
+     * [DELETED_IN_APP_ACKNOWLEDGED] becomes [DELETED_IN_APP] again, so the next loss of the NAS copy is shown again.
      */
     @Query(
         "UPDATE backup_files SET status = :to, " +
-            "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error ELSE NULL END " +
+            "last_error = CASE WHEN last_error IN ('$IMPORT_UNSETTLED', '$DELETED_IN_APP') THEN last_error " +
+            "WHEN last_error = '$DELETED_IN_APP_ACKNOWLEDGED' THEN '$DELETED_IN_APP' ELSE NULL END " +
             "WHERE `key` = :key AND status = :from AND remote_path = :remotePath " +
             "AND (sha256 IS NOT NULL OR :to NOT IN ('DONE', 'PHONE_GONE'))",
     )
@@ -196,13 +204,13 @@ interface BackupFileDao {
     suspend fun nasCopyUnknown(remotePath: String)
 
     /**
-     * All files missing on the phone, the NAS or both; [GONE_ACKNOWLEDGED] rows were already shown. A file the app trashed
-     * itself ([DELETED_IN_APP]) is listed only when its NAS copy is missing too (BOTH_GONE), as evidence of that loss; its
-     * marker keeps it out of the new-file warning.
+     * All files missing on the phone, the NAS or both that are [LISTED]; [GONE_ACKNOWLEDGED] rows were already shown. A file
+     * the app trashed itself ([DELETED_IN_APP]) is listed only when its NAS copy is missing too (BOTH_GONE), as evidence of
+     * that loss, until the user saw it; its marker keeps it out of the new-file warning.
      */
     @Query(
         "SELECT * FROM backup_files WHERE status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') " +
-            "AND NOT (status = 'PHONE_GONE' AND last_error IS '$DELETED_IN_APP') ORDER BY captured_at DESC",
+            "AND $LISTED ORDER BY captured_at DESC",
     )
     fun gone(): Flow<List<BackupFileEntity>>
 
@@ -280,12 +288,18 @@ interface BackupFileDao {
     @Query("DELETE FROM backup_files WHERE `key` IN (:keys) AND status != 'PHONE_GONE'")
     suspend fun deleteUnlessPhoneGone(keys: List<String>)
 
-    /** The user saw the warning. The rows and their evidence stay; a [DELETED_IN_APP] marker is never shown as new and stays. */
+    /**
+     * The user saw the warning about [keys] with the gone [status]. A row that got another status meanwhile is a case the user
+     * did not see, so it stays new. The rows and their evidence stay; a [DELETED_IN_APP] marker is never shown as new and
+     * stays, as [DELETED_IN_APP_ACKNOWLEDGED] when the NAS copy is gone too.
+     */
     @Query(
-        "UPDATE backup_files SET last_error = '$GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') " +
-            "AND last_error IS NOT '$DELETED_IN_APP'",
+        "UPDATE backup_files SET last_error = CASE WHEN last_error IN ('$DELETED_IN_APP', '$DELETED_IN_APP_ACKNOWLEDGED') " +
+            "THEN '$DELETED_IN_APP_ACKNOWLEDGED' ELSE '$GONE_ACKNOWLEDGED' END " +
+            "WHERE `key` IN (:keys) AND status = :status AND status IN ('PHONE_GONE', 'NAS_GONE', 'BOTH_GONE') " +
+            "AND (status = 'BOTH_GONE' OR last_error IS NOT '$DELETED_IN_APP')",
     )
-    suspend fun acknowledgeGone(keys: List<String>)
+    suspend fun acknowledgeGone(keys: List<String>, status: BackupStatus)
 
     /** The user saw that the NAS copy of these excluded files is gone; see [EXCLUDED_GONE_ACKNOWLEDGED]. A row already seen keeps its marker. */
     @Query("UPDATE backup_files SET last_error = '$EXCLUDED_GONE_ACKNOWLEDGED' WHERE `key` IN (:keys) AND status = 'NAS_GONE' AND last_error IS NULL")

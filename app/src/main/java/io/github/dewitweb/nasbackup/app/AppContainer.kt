@@ -1265,9 +1265,11 @@ class AppContainer(private val context: Context) {
         MediaStoreChanges.of(context.contentResolver).debounce(MISSING_DEBOUNCE_MS).collect { checkMissing(nas = false) }
     }
 
-    /** The user saw the warning about [keys]; their evidence stays. */
-    suspend fun acknowledgeMissing(keys: List<String>) = withContext(Dispatchers.IO) {
-        keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeGone(it) }
+    /** The user saw the warning about [rows], as they were shown; their evidence stays. */
+    suspend fun acknowledgeMissing(rows: List<BackupFileEntity>) = withContext(Dispatchers.IO) {
+        rows.groupBy({ it.status }, { it.key }).forEach { (status, keys) ->
+            keys.chunked(MAX_KEYS).forEach { database.files().acknowledgeGone(it, status) }
+        }
     }
 
     /** The user saw that the NAS copies of the excluded files [keys] are gone; the normal warning still comes once they are included again. */

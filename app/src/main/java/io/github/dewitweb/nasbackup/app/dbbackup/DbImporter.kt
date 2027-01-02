@@ -14,6 +14,7 @@ import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
+import io.github.dewitweb.nasbackup.app.data.deletedInApp
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -130,13 +131,13 @@ class DbImporter(private val database: BackupDatabase) {
         val byKey = files.associateBy { it.key }
         val addedKeys = added.mapTo(HashSet()) { it.key }
         val addedBySha = added.asReversed().filter { it.sha256 != null }.associate { it.sha256 to it.key }
-        val photos = live.filter { it.sha256 != null && it.source == MediaStoreScanner.SOURCE && it.lastError != DELETED_IN_APP }.groupBy { it.sha256 }
+        val photos = live.filter { it.sha256 != null && it.source == MediaStoreScanner.SOURCE && !it.deletedInApp }.groupBy { it.sha256 }
         val locked = locks.filter { it.scope == LockScope.PHONE }.mapTo(HashSet()) { it.id }
         return { key ->
             val row = byKey[key]
             when {
                 IMPORTED_PREFIX + key in addedKeys -> IMPORTED_PREFIX + key
-                row?.sha256 == null || row.lastError == DELETED_IN_APP -> null
+                row?.sha256 == null || row.deletedInApp -> null
                 else -> photos[row.sha256]?.minWithOrNull(
                     compareBy({ it.status !in ON_PHONE || it.key.startsWith(IMPORTED_PREFIX) }, { it.key != key }, { it.key !in locked }, { it.key }),
                 )?.key ?: addedBySha[row.sha256]

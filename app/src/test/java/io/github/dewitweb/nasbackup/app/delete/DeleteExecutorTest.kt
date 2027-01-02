@@ -16,6 +16,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IntentNote
 import io.github.dewitweb.nasbackup.app.data.IntentState
@@ -352,8 +353,11 @@ class DeleteExecutorTest {
         assertEquals(1, db.files().transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, path))
         assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
         assertTrue(db.files().gone().first().any { it.key == "media:1" })
-        db.files().acknowledgeGone(listOf("media:1"))
-        assertEquals(DELETED_IN_APP, db.files().get("media:1")!!.lastError)
+        // OK on it takes it off the list; a repeated OK changes nothing.
+        repeat(2) { db.files().acknowledgeGone(listOf("media:1"), BackupStatus.BOTH_GONE) }
+        assertEquals(DELETED_IN_APP_ACKNOWLEDGED, db.files().get("media:1")!!.lastError)
+        assertTrue(db.files().gone().first().none { it.key == "media:1" })
+        assertTrue(db.files().statusCounts().first().none { it.status == BackupStatus.BOTH_GONE })
 
         // The NAS copy is back: still the app's own delete, never reported as removed by another app.
         assertEquals(1, db.files().transition("media:1", BackupStatus.BOTH_GONE, BackupStatus.PHONE_GONE, path))
@@ -362,6 +366,11 @@ class DeleteExecutorTest {
         assertEquals(0, db.files().countNewPhoneGone())
         val presence = PhonePresenceIndex.of(db.files().bySource("media"), emptySet(), { true }, { true })
         assertEquals(PhonePresence.ABSENT, presence.of(path))
+
+        // Gone again: a new loss, so it is listed again.
+        db.files().transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, path)
+        assertTrue(db.files().gone().first().any { it.key == "media:1" })
+        db.files().transition("media:1", BackupStatus.BOTH_GONE, BackupStatus.PHONE_GONE, path)
 
         // A file removed by another app still gets a new warning when its NAS copy goes missing.
         assertEquals(1, db.files().transition("folder:2", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, path))
