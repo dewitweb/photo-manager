@@ -14,6 +14,8 @@ Je kunt foto's ook delen. Dit alles werkt zonder NAS.
 
 ## Opslaan op je NAS
 
+> **Let op:** dit is geen gegarandeerde of volledige back-up. Er is geen garantie dat elke foto of video goed op de NAS komt of goed terug te zetten is. Maak van belangrijke foto's en video's altijd ook een eigen, volledige back-up.
+
 Wil je ook een kopie buiten je telefoon, dan zet de app foto's, video's en zelfgekozen mappen op een Synology NAS (getest met DSM 7). Eén richting (telefoon → NAS); de app verwijdert nooit automatisch een back-up op de NAS. Wel verplaatst ze eigen back-ups als je "map per app" wijzigt (lege oude mappen verdwijnen) en vervangt ze in gekozen mappen alleen de eigen oudere kopie van een gewijzigd bestand; anders blijven beide bewaard, met een naam als `report (1).pdf`.
 
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
