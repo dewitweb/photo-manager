@@ -128,6 +128,11 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 - [ ] Eerst via IzzyOnDroid (APK uit GitHub Releases) of een eigen F-Droid-bron (bijv. GitHub Pages)
 - [ ] Daarna aanmelden bij de officiële F-Droid (merge request in fdroiddata; F-Droid bouwt en ondertekent zelf)
 
+## Bestandsnaam van de release
+De app zoekt een update op de exacte naam `nas-backup-<versie>-<versiecode>.apk`. Daarom gaat hernoemen in twee releases. De pakketnaam `io.github.dewitweb.nasbackup` blijft gelijk, anders werken updates niet meer.
+- [ ] Release 1: de updatecontrole herkent ook `photo-manager-<versie>-<versiecode>.apk`; het bestand heet nog `nas-backup-...`
+- [ ] Release 2, pas als alle telefoons release 1 hebben: publiceren als `photo-manager-...` en README en downloadpagina aanpassen
+
 ## Later: koppeling met Noodle Gallery (optioneel)
 - [x] Het ontwerp en de veiligheidsgrenzen vastgelegd in [Koppeling met Noodle Gallery](docs/noodle-gallery-integration.md)
 - [ ] API en authenticatie van [Noodle Gallery](https://github.com/open-noodle/gallery) vastleggen

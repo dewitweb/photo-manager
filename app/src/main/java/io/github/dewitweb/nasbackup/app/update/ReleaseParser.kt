@@ -49,12 +49,13 @@ sealed interface ReleaseParse {
 
 /**
  * Reads GitHub's "latest release" JSON. Exactly one `.apk` asset is allowed and it must follow the name convention
- * `nas-backup-<versionName>-<versionCode>.apk`, so the version is known before anything is downloaded.
+ * `nas-backup-<versionName>-<versionCode>.apk` or `photo-manager-<versionName>-<versionCode>.apk`, so the version is
+ * known before anything is downloaded.
  */
 object ReleaseParser {
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     const val MAX_VERSION_CODE = 2_100_000_000L
-    private val ASSET_NAME = Regex("""nas-backup-([0-9]{1,4}(?:\.[0-9]{1,4}){1,3})-([1-9][0-9]{0,9})\.apk""")
+    private val ASSET_NAME = Regex("""(?:nas-backup|photo-manager)-([0-9]{1,4}(?:\.[0-9]{1,4}){1,3})-([1-9][0-9]{0,9})\.apk""")
     private val DIGEST = Regex("""sha256:([0-9a-fA-F]{64})""")
     private val SAFE_TAG = Regex("""[0-9A-Za-z._-]{1,64}""")
 
