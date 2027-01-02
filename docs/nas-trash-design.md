@@ -259,7 +259,7 @@ Elke stap is een eigen commit met tests en een eigen review. De stappen 1 tot en
 5. `app`: terugzetten en zelf permanent verwijderen, zonder scherm.
 6. `app`: instellingen, scherm Prullenbak en alle vraagteksten, in het Nederlands en Engels. Dan verplaatsen aanzetten.
 7. `app`: `NasTrashRunner` en `NasTrashWorker`: SHA-256 aanvullen en vanzelf opruimen.
-8. Documentatie: `features.md` en `how-to.md`, met de uitleg over de eigen prullenbak van de NAS (keuze 5), beide changelogs, en de twee beloften dat de app nooit automatisch iets van de NAS verwijdert: `README.md` regel 3 en "haalt daar nooit automatisch iets weg" in `ROADMAP.md`.
+8. Documentatie: `features.md` en `how-to.md`, met waar de app het bestand bewaart en de uitleg over de eigen prullenbak van de NAS (keuze 5). In `how-to.md` stap voor stap: de prullenbak aan of uit zetten, het aantal dagen kiezen, bestanden bekijken, terugzetten, permanent verwijderen en de prullenbak legen. Verder beide changelogs, en de twee beloften dat de app nooit automatisch iets van de NAS verwijdert: `README.md` regel 3 en "haalt daar nooit automatisch iets weg" in `ROADMAP.md`.
 9. Test op een telefoon met een testmap op de NAS, daarna de eindreview.
 
 ## Keuzes van de gebruiker
