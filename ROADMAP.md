@@ -118,7 +118,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
   - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
   - [x] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
-- [ ] Versie 0.2.0 (02-01-2027):
+- [x] Versie 0.2.0 (02-01-2027):
   - [x] Scherm Uitsluitingen in de instellingen: foto's en video's uitsluiten per app, per map of één voor één
   - [x] Uitgesloten foto's waarvan de NAS-kopie is verdwenen in een aparte groep tonen, zonder ze vanzelf opnieuw te back-uppen
   - [x] Foto op volledig scherm in- en uitzoomen en slepen; een melding als een foto niet kan worden geopend
@@ -127,7 +127,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app"
   - [x] Bestanden die van telefoon en NAS verdwenen zijn, verdwijnen na OK uit de lijst; de NAS-controle telt ze apart
   - [x] Oplossingen voor rotatie, Terug, Bewaren bij de verschillen, de melding na verwijderen, terugzetten op Android 13 en lager, miniaturen op Android 11 en 12, de verbindingstest en de updatecontrole
-  - [ ] Publiceren op GitHub (`nas-backup-0.2.0-3.apk`)
+  - [x] Publiceren op GitHub (`nas-backup-0.2.0-3.apk`)
 - [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
 - [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
@@ -140,7 +140,7 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 ## Bestandsnaam van de release
 De app zoekt een update op de exacte naam `nas-backup-<versie>-<versiecode>.apk`. Daarom gaat hernoemen in twee releases. De pakketnaam `io.github.dewitweb.nasbackup` blijft gelijk, anders werken updates niet meer.
-- [ ] Release 1: de updatecontrole herkent ook `photo-manager-<versie>-<versiecode>.apk`; het bestand heet nog `nas-backup-...`
+- [x] Release 1 (0.2.0): de updatecontrole herkent ook `photo-manager-<versie>-<versiecode>.apk`; het bestand heet nog `nas-backup-...`
 - [ ] Release 2, pas als alle telefoons release 1 hebben: publiceren als `photo-manager-...` en README en downloadpagina aanpassen
 
 ## Later: delen met het gezin (optioneel)
