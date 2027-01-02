@@ -425,7 +425,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(phoneVm) {
             showExcludeNotices(phoneVm.excludeNotices, snackbar, resources) { phoneVm.undoExclude(it) }
         }
-        // Files removed by another app: watched on the phone while the app is shown, on the NAS when its tab opens.
+        // Missing files: watched on the phone while the app is shown, on the NAS when its tab opens.
         LaunchedEffect(hasMediaPermission, target) {
             if (!hasMediaPermission || target == null || target == BackupTargetState.NONE) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { container.watchMissing() }

@@ -36,7 +36,7 @@ fun StatusScreen(
     onRetryFailed: () -> Unit,
     onVerifyNas: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Shows the files removed by another app again, also after the warning was confirmed. */
+    /** Shows the missing files again, also after the warning was confirmed. */
     onShowMissing: () -> Unit = {},
     /** Opens the differences between the phone and the NAS; always shown with a NAS. */
     onShowDifferences: () -> Unit = {},

@@ -972,7 +972,7 @@ class AppContainer(private val context: Context) {
 
     fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
-    /** Files removed by another app on the phone, the NAS or both, for the grouped warning; see [BackupStatus] and [GoneFiles]. */
+    /** Files missing on the phone, the NAS or both, for the grouped warning; see [BackupStatus] and [GoneFiles]. */
     val goneFiles: Flow<GoneFiles> by lazy {
         val exclusions = exclusionStore.exclusions.orNullWhileUnreadable { e -> Log.w(MISSING_TAG, "Exclusions not read: ${e.javaClass.simpleName}") }
         combine(database.files().gone(), exclusions) { rows, rules ->
