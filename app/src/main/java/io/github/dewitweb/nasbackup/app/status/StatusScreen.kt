@@ -36,13 +36,18 @@ fun StatusScreen(
     onRetryFailed: () -> Unit,
     onVerifyNas: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Shows the files removed by another app again, also after the warning was confirmed. */
+    /** Shows the missing files again, also after the warning was confirmed. */
     onShowMissing: () -> Unit = {},
     /** Opens the differences between the phone and the NAS; always shown with a NAS. */
     onShowDifferences: () -> Unit = {},
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
+    /** Asked after [onBackupNow], before any backup starts. */
+    question: BackupQuestion? = null,
+    onAnswer: (BackupAnswer) -> Unit = {},
 ) {
+    question?.let { BackupQuestionDialog(it, onAnswer) }
+    val verifyLine = state.verifyResult?.let { verifyText(it, state.verifyLosses, state.verifyAllBothGone) }.orEmpty()
     LazyColumn(modifier.padding(16.dp).testTag("statusList"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
             item {
@@ -131,7 +136,7 @@ fun StatusScreen(
                     enabled = state.configured && hasMediaPermission && state.running == null,
                     modifier = Modifier.testTag("backupNow"),
                 ) { Text(stringResource(R.string.status_backup_now)) }
-                if (state.failed > 0) {
+                if ((state.failed ?: 0) > 0) {
                     OutlinedButton(onClick = onRetryFailed, enabled = state.configured, modifier = Modifier.testTag("retryFailed")) {
                         Text(stringResource(R.string.status_retry_failed))
                     }
@@ -145,8 +150,8 @@ fun StatusScreen(
                 modifier = Modifier.testTag("verifyNas"),
             ) { Text(stringResource(if (state.verifying) R.string.status_verifying else R.string.status_verify_nas)) }
         }
-        state.verifyResult?.let { result ->
-            item { Text(verifyText(result, state.verifyExcluded), Modifier.testTag("verifyResult")) }
+        if (verifyLine.isNotEmpty()) {
+            item { Text(verifyLine, Modifier.testTag("verifyResult")) }
         }
         item {
             OutlinedButton(onClick = onShowDifferences, modifier = Modifier.testTag("showDifferences")) {
@@ -165,22 +170,30 @@ fun StatusScreen(
     }
 }
 
-/** [excluded] of the missing files are told apart: the user excluded them, so no backup of them is offered. */
+/**
+ * [losses]: what the files that were not found are now. Confirmed ones are not told and not counted as checked. [allBothGone]:
+ * all files the check did not find were gone from the phone and the NAS; only then an empty result says there is nothing to check.
+ */
 @Composable
-internal fun verifyText(result: VerifyResult, excluded: Int = 0): String = when (result) {
+internal fun verifyText(result: VerifyResult, losses: VerifyLosses = VerifyLosses(), allBothGone: Boolean = true): String = when (result) {
     is VerifyResult.Checked -> {
-        val left = excluded.coerceIn(0, result.missing)
-        val missing = result.missing - left
-        val found = result.checked - left
+        val (missing, excluded, bothGone) = losses
+        val found = result.checked - result.missing
         val checked = when {
             missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, missing, missing)
-            result.notChecked == 0 && left == 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
-            found > 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
+            result.notChecked == 0 && losses.isEmpty ->
+                when {
+                    found > 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
+                    allBothGone -> stringResource(R.string.status_verify_nothing)
+                    else -> null
+                }
+            found > 0 || result.notChecked == 0 && excluded == 0 && bothGone == 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
             else -> null
         }
         val notChecked = if (result.notChecked == 0) null else pluralStringResource(R.plurals.status_verify_not_checked, result.notChecked, result.notChecked)
-        val excludedGone = if (left == 0) null else pluralStringResource(R.plurals.status_verify_excluded, left, left)
-        listOfNotNull(checked, excludedGone, notChecked).joinToString(" ")
+        val excludedGone = if (excluded == 0) null else pluralStringResource(R.plurals.status_verify_excluded, excluded, excluded)
+        val bothGoneText = if (bothGone == 0) null else pluralStringResource(R.plurals.status_verify_both_gone, bothGone, bothGone)
+        listOfNotNull(checked, excludedGone, bothGoneText, notChecked).joinToString(" ")
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)

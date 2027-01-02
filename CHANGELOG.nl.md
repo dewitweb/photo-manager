@@ -1,6 +1,6 @@
 # Wijzigingslog
 
-## [0.2.0] - Nog niet uitgebracht
+## [0.2.0] - 2027-01-02
 
 ### Uitsluitingen
 - Sluit foto's en video's van de telefoon per app, per map of één voor één uit van de back-up, op een nieuw scherm Uitsluitingen in de instellingen.
@@ -9,6 +9,24 @@
 ### Galerij
 - Zoom een foto op volledig scherm met twee vingers of dubbeltikken, en sleep om hem te verschuiven. Zolang hij is ingezoomd, zal vegen de foto niet verwijderen, vergrendelen of wisselen.
 - Als een foto niet op volledig scherm kan worden geopend, zegt de app dat nu in plaats van een zwarte pagina te tonen.
+
+### Status
+- Als bestanden op je telefoon niet meer op de NAS staan, vraagt "Nu back-uppen" eerst of je die ook opnieuw wilt back-uppen, met de knoppen "Ook deze 3 back-uppen" en "Deze 3 overslaan" (het getal is het aantal ontbrekende bestanden).
+- "Opnieuw back-uppen" zet geen bestanden meer in de wachtrij die geen back-up zou kopiëren, zoals video's terwijl Video's meenemen uit staat. De app zegt waarom.
+- De app zegt nu "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app", omdat de app niet weet wie een bestand heeft verwijderd.
+- Bestanden die van de telefoon én de NAS verdwenen zijn, gaan uit de lijst nadat je op OK tikt. Als een bestand dat je eerder hebt bevestigd later van beide verdwenen is, waarschuwt de app opnieuw.
+- De NAS-controle zegt hoeveel bestanden van de telefoon én de NAS zijn verdwenen, tot je op OK tikt. Die tellen niet mee als ontbrekende bestanden die opnieuw kunnen worden geback-upt, en ook niet als bestanden die nog op de NAS staan.
+
+### Oplossingen
+- Wachtende en mislukte bestanden van een extra map die je uit de instellingen hebt verwijderd, en video's terwijl Video's meenemen uit staat, blijven niet meer meetellen op de Status-tab.
+- Een foto of video op volledig scherm blijft open als je de telefoon draait. Eerder ging de app terug naar de lijst.
+- Nadat je de telefoon draait, sluit Terug eerst de foto op volledig scherm en daarna de open map.
+- Bij de verschillen blijft Bewaren bij hetzelfde bestand. Eerder ging de tekst boven de foto over het volgende bestand en werkten de knoppen niet meer.
+- Nadat je de telefoon draait, blijft de melding na het verwijderen staan, met Ongedaan maken zolang dat kan. Eerder was de melding weg, maar ging het verwijderen door.
+- Een onderbroken terugzetactie kan verdergaan op Android 13 of ouder; eerder stopte die zonder melding.
+- Miniaturen van NAS-video's zonder Synology-miniatuur kunnen laden op Android 11 en 12.
+- Verbindingstest meldt een back-upmap met `.` of `..` in het pad in plaats van te sluiten.
+- De updatecontrole accepteert ook de toekomstige bestandsnaam `photo-manager-<versie>-<versiecode>.apk`.
 
 ## [0.1.1] - 2026-12-30
 

@@ -56,9 +56,15 @@ class ConnectionTester(private val connect: (SftpConfig) -> RemoteFs) {
     private fun unwritableDirs(fs: RemoteFs, settings: NasSettings): List<String> =
         listOf(settings.photoBaseDir, settings.folderBaseDir)
             .filter { it.isNotBlank() }
-            .map(RemotePaths::normalizeBaseDir)
+            .mapNotNull { dir ->
+                val normalized = try {
+                    RemotePaths.normalizeBaseDir(dir)
+                } catch (_: IllegalArgumentException) {
+                    return@mapNotNull dir
+                }
+                normalized.takeUnless { canWrite(fs, it) }
+            }
             .distinct()
-            .filterNot { canWrite(fs, it) }
 
     private fun canWrite(fs: RemoteFs, dir: String): Boolean = try {
         fs.mkdirs(dir)

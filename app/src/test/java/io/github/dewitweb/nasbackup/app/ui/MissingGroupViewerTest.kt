@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -100,6 +101,23 @@ class MissingGroupViewerTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertEquals(2, closed)
+    }
+
+    @Test
+    fun a_recreated_screen_stays_on_the_shown_item() {
+        var state by mutableStateOf(MissingGroupState(MissingPhotoGroup.of(MissingPhotoGroupKind.NAS_GONE, nasGone)!!))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            MissingGroupViewer(
+                state, onSelect = { state = state.copy(group = state.group.select(it)) }, onAct = { _, _ -> }, onConfirmDelete = {},
+                onDismissConfirm = {}, onClose = {},
+            )
+        }
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("missingGroupPosition").assertTextEquals("2 van 2")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("viewerPage:b").assertIsDisplayed()
+        compose.onNodeWithTag("missingGroupPosition").assertTextEquals("2 van 2")
     }
 
     @Test

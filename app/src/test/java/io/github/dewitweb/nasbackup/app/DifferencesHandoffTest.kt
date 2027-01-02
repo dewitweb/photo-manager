@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app
 
+import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -13,17 +14,23 @@ import android.provider.MediaStore
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.BackupOutcome
+import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
+import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
@@ -39,6 +46,8 @@ import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.status.BackupQuestion
 import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
 import io.github.dewitweb.nasbackup.app.status.DifferencesCache
@@ -50,21 +59,28 @@ import io.github.dewitweb.nasbackup.app.status.NasEvidence
 import io.github.dewitweb.nasbackup.app.status.NasFact
 import io.github.dewitweb.nasbackup.app.status.PhoneEvidence
 import io.github.dewitweb.nasbackup.app.status.RowFingerprint
+import io.github.dewitweb.nasbackup.app.status.VerifyLosses
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -142,6 +158,7 @@ class DifferencesHandoffTest {
         MediaProvider.denied = false
         val context = ApplicationProvider.getApplicationContext<Application>()
         Robolectric.setupContentProvider(MediaProvider::class.java, MediaStore.AUTHORITY)
+        shadowOf(context).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val store = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
@@ -291,6 +308,122 @@ class DifferencesHandoffTest {
         assertNull(db.files().get("media:9"))
         assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
         assertEquals(listOf("media:2"), db.locks().locked(LockScope.PHONE).first())
+    }
+
+    private fun nasGone(key: String, source: String = "media") =
+        row.copy(key = key, source = source, status = BackupStatus.NAS_GONE, remotePath = "/photo/$key", lastError = GONE_ACKNOWLEDGED)
+
+    @Test
+    fun `regression - a missing file of a removed folder is not asked about and keeps its evidence`() = runBlocking {
+        val folder = BackupFolder("content://tree/docs", "Docs")
+        db.files().upsert(listOf(nasGone("media:7"), nasGone("doc", folder.source)))
+
+        assertEquals(BackupQuestion(listOf("media:7")), container.backupQuestion(repository.current()))
+        assertEquals(1, container.backUpMissingAgain(listOf("media:7", "doc")))
+        assertEquals(BackupStatus.PENDING, db.files().get("media:7")!!.status)
+        assertEquals(nasGone("doc", folder.source), db.files().get("doc"))
+        assertEquals(setOf(MissingBlock.FOLDER_REMOVED), container.backUpSkipped(listOf("media:7", "doc")))
+        assertEquals(MissingBlock.FOLDER_REMOVED, container.missingGroupActions.backUpAgain(nasGone("doc", folder.source)))
+        assertNull(container.backupQuestion(repository.current()))
+
+        repository.save(settings.copy(folderBaseDir = "/docs", folders = listOf(folder)))
+        assertEquals(BackupQuestion(listOf("doc")), container.backupQuestion(repository.current()))
+        assertEquals(1, container.backUpMissingAgain(listOf("doc")))
+    }
+
+    @Test
+    fun `regression - with videos off a missing video is not asked about, keeps its evidence and tells why`() = runBlocking {
+        val photo = nasGone("media:8").copy(name = "a.jpg", relativePath = "DCIM/a.jpg")
+        val video = nasGone("media:7")
+        db.files().upsert(listOf(video, photo))
+        repository.save(settings.copy(includeVideos = false))
+
+        assertEquals(BackupQuestion(listOf("media:8")), container.backupQuestion(repository.current()))
+        assertEquals(MissingBlock.VIDEOS_OFF, container.missingGroupActions.backUpAgain(video))
+        assertEquals(MissingBlock.VIDEOS_OFF, container.backupDifference(DifferenceProof(settings.deleteScope(), 1, 1, DiffSide.PHONE_ONLY, video)))
+        assertEquals(1, container.backUpMissingAgain(listOf("media:7", "media:8")))
+        assertEquals(setOf(MissingBlock.VIDEOS_OFF), container.backUpSkipped(listOf("media:7", "media:8")))
+        assertEquals(video, db.files().get("media:7"))
+
+        repository.save(settings)
+        assertEquals(BackupQuestion(listOf("media:7")), container.backupQuestion(repository.current()))
+    }
+
+    @Test
+    fun `only waiting and failed videos that are not excluded are not taken, and only while videos are off`() = runBlocking {
+        fun waiting(key: String, name: String, folder: String = "DCIM", status: BackupStatus = BackupStatus.PENDING) =
+            row.copy(key = key, name = name, relativePath = "$folder/$name", status = status, remotePath = null)
+        db.files().upsert(
+            listOf(
+                waiting("media:2", "a.mp4"), waiting("media:3", "b.mp4", status = BackupStatus.FAILED), waiting("media:4", "c.jpg"),
+                waiting("media:5", "d.mp4", folder = "Other"), nasGone("media:6"),
+            ),
+        )
+        exclusions.setFolderExcluded("Other", true)
+        assertTrue(container.videosNotTaken.first().isEmpty())
+
+        repository.save(settings.copy(includeVideos = false))
+        assertEquals(setOf("media:2", "media:3"), container.videosNotTaken.first().map { it.key }.toSet())
+    }
+
+    @Test
+    fun `unreadable exclusions block the question and queue nothing`() = runBlocking {
+        db.files().upsert(listOf(nasGone("media:7")))
+        val broken = object : DataStore<Preferences> {
+            override val data = flow<Preferences> { throw IOException("disk") }
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = throw IOException("disk")
+        }
+        setField("exclusionStore\$delegate", lazyOf(ExclusionStore(broken)))
+
+        assertEquals(BackupQuestion(listOf("media:7"), blocked = true), container.backupQuestion(repository.current()))
+        assertNull(container.backUpMissingAgain(listOf("media:7")))
+        assertEquals(nasGone("media:7"), db.files().get("media:7"))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `regression - the status screen tells what the files of a NAS check are now`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        fun backedUp(id: Int, folder: String, status: BackupStatus, lastError: String? = null) = row.copy(
+            key = "media:$id", name = "$id.jpg", relativePath = "$folder/$id.jpg", status = status, remotePath = "/photo/$id.jpg", lastError = lastError,
+        )
+        exclusions.setFolderExcluded("Secret", true)
+        db.files().upsert(
+            listOf(
+                backedUp(21, "DCIM", BackupStatus.DONE), backedUp(22, "Secret", BackupStatus.DONE), backedUp(23, "DCIM", BackupStatus.PHONE_GONE),
+                backedUp(24, "DCIM", BackupStatus.PHONE_GONE, IMPORT_UNSETTLED),
+            ),
+        )
+        val nas = FakeNas().apply { put(requireNotNull(row.remotePath), byteArrayOf(1, 2, 3)) }
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val vm = container.statusViewModel(BackupScheduler(context), NasVerifier(db.files(), connector = { { nas.connect() } })::verifyWithFacts)
+        val watching = launch(Dispatchers.Default) { vm.state.collect {} }
+        suspend fun until(losses: VerifyLosses) = withTimeout(10_000) { vm.state.first { it.verifyResult != null && it.verifyLosses == losses } }
+        try {
+            withTimeout(10_000) { vm.state.first { it.configured } }
+            vm.verifyNas()
+            assertEquals(VerifyResult.Checked(checked = 5, missing = 4), until(VerifyLosses(missing = 1, excluded = 1, bothGone = 1, unnamed = 1)).verifyResult)
+
+            container.acknowledgeMissing(listOf(db.files().get("media:23")!!))
+            until(VerifyLosses(missing = 1, excluded = 1, unnamed = 1))
+        } finally {
+            watching.cancelAndJoin()
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `OK confirms each missing file only as it was shown`() = runBlocking {
+        val shown = listOf(BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE, BackupStatus.PHONE_GONE)
+            .mapIndexed { i, status -> row.copy(key = "media:1$i", status = status) }
+        db.files().upsert(shown.dropLast(1) + shown.last().copy(status = BackupStatus.BOTH_GONE))
+
+        container.acknowledgeMissing(shown)
+
+        assertEquals(setOf("media:10", "media:11", "media:13"), container.goneFiles.first().rows.map { it.key }.toSet())
+        assertEquals(listOf("media:13"), container.goneFiles.first().unseen.map { it.key })
     }
 
     /** The side of the scanned photo media:2 (7 bytes), once media:3, which nothing on the NAS can be, is listed. */
@@ -506,7 +639,7 @@ class DifferencesHandoffTest {
     @Test
     fun `a normal warning already seen stays seen when it is acknowledged as excluded too`() = runBlocking {
         db.files().upsert(listOf(row.copy(status = BackupStatus.NAS_GONE)))
-        container.acknowledgeMissing(listOf(row.key))
+        container.acknowledgeMissing(listOf(requireNotNull(db.files().get(row.key))))
         exclusions.setFolderExcluded("DCIM", true)
         container.acknowledgeExcludedMissing(listOf(row.key))
         exclusions.setFolderExcluded("DCIM", false)

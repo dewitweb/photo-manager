@@ -73,6 +73,8 @@ fun ViewerHost(
     snackbar: SnackbarHostState,
     share: ShareController,
     onClose: () -> Unit,
+    /** The item on screen; the caller keeps it, so a recreated screen starts there. */
+    onShown: (ViewerItem) -> Unit = {},
 ) {
     val phoneState by phone.state.collectAsStateWithLifecycle()
     val nasState by nas.state.collectAsStateWithLifecycle()
@@ -186,6 +188,7 @@ fun ViewerHost(
         search = nasState.search.takeIf { request.lockScope == LockScope.NAS },
         onSearchOnPhone = { item -> if (request.lockScope == LockScope.NAS) nas.searchOnPhone(item.id) },
         onCancelSearch = { if (request.lockScope == LockScope.NAS) nas.cancelSearch() },
+        onShown = onShown,
     )
 
     when (val d = dialog) {

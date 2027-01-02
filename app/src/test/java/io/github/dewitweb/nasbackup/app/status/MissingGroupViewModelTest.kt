@@ -42,6 +42,7 @@ class MissingGroupViewModelTest {
     private val ended = MutableStateFlow<Boolean?>(null)
     private var preview = NasPreview(NasPin(1, 5))
     private var block: MissingBlock? = null
+    private var backupBlock: MissingBlock? = null
     /** Checks that wait here, as a slow NAS check that also returns after the group closed. */
     private val slow = HashMap<String, CompletableDeferred<Unit>>()
     private var decision: (BackupFileEntity) -> SurvivorDecision = { SurvivorDecision.Confirm(DeletePlan(nasPath = it.remotePath, soleRef = it.key)) }
@@ -69,6 +70,7 @@ class MissingGroupViewModelTest {
             block
         },
         restore = { calls += "restore:${it.key}"; MissingRestore(workId = UUID.randomUUID()) },
+        backUpBlock = { backupBlock },
         backUpAgain = { calls += "backUp:${it.key}"; null },
         decideDelete = { calls += "decide:${it.key}"; decision(it) },
         scheduleDelete = { scheduled += it; true },
@@ -135,6 +137,34 @@ class MissingGroupViewModelTest {
         val state = vm.state.value!!
         assertEquals(listOf("a"), state.group.items.map { it.key })
         assertTrue(state.marks.isEmpty())
+    }
+
+    @Test
+    fun `regression - a backup that would not copy the file tells that reason, not the check's, and queues nothing`() {
+        val vm = opened(MissingPhotoGroupKind.NAS_GONE, row("a", BackupStatus.NAS_GONE))
+        block = MissingBlock.UNKNOWN
+        backupBlock = MissingBlock.VIDEOS_OFF
+
+        vm.act("a", MissingAction.BACK_UP)
+
+        assertEquals("a" to MissingBlock.VIDEOS_OFF, vm.state.value!!.block)
+        assertTrue(vm.state.value!!.marks.isEmpty())
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `regression - while the exclusions cannot be read the check's reason is told, and nothing is queued without one`() {
+        val vm = opened(MissingPhotoGroupKind.NAS_GONE, row("a", BackupStatus.NAS_GONE))
+        backupBlock = MissingBlock.FAILED
+        block = MissingBlock.SURVIVOR_GONE
+        vm.act("a", MissingAction.BACK_UP)
+        assertEquals("a" to MissingBlock.SURVIVOR_GONE, vm.state.value!!.block)
+
+        block = null
+        vm.act("a", MissingAction.BACK_UP)
+        assertEquals("a" to MissingBlock.FAILED, vm.state.value!!.block)
+        assertTrue(vm.state.value!!.marks.isEmpty())
+        assertEquals(listOf("check:a", "check:a"), calls)
     }
 
     @Test

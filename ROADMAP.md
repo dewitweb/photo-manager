@@ -118,6 +118,16 @@ Werkwijze: zie [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
   - [x] Instellingen: eigen pagina "Back-upvoorwaarden" (wifi, opladen)
   - [x] Instellingen: eigen pagina "App-gegevens" (database en instellingen bewaren en terugzetten)
   - [x] Publiceren op GitHub (`nas-backup-0.1.1-2.apk`)
+- [x] Versie 0.2.0 (02-01-2027):
+  - [x] Scherm Uitsluitingen in de instellingen: foto's en video's uitsluiten per app, per map of één voor één
+  - [x] Uitgesloten foto's waarvan de NAS-kopie is verdwenen in een aparte groep tonen, zonder ze vanzelf opnieuw te back-uppen
+  - [x] Foto op volledig scherm in- en uitzoomen en slepen; een melding als een foto niet kan worden geopend
+  - [x] "Nu back-uppen" vraagt eerst of ontbrekende bestanden ook opnieuw geback-upt moeten worden
+  - [x] "Opnieuw back-uppen" zet geen bestanden in de wachtrij die niet gekopieerd worden, en zegt waarom
+  - [x] "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app"
+  - [x] Bestanden die van telefoon en NAS verdwenen zijn, verdwijnen na OK uit de lijst; de NAS-controle telt ze apart
+  - [x] Oplossingen voor rotatie, Terug, Bewaren bij de verschillen, de melding na verwijderen, terugzetten op Android 13 en lager, miniaturen op Android 11 en 12, de verbindingstest en de updatecontrole
+  - [x] Publiceren op GitHub (`nas-backup-0.2.0-3.apk`)
 - [ ] Later: na de overstap naar een andere NAS met dezelfde mapnaam bestanden pas na een NAS-controle als "Veilig op de NAS" tellen
 - [ ] Later: in extra mappen de oude NAS-kopie bewaren als een nieuw of gewijzigd bestand vóór de volgende back-up de naam van een verwijderd bestand krijgt
 - [ ] Later: vergrendeling behouden als een nog niet geback-upte foto een nieuw MediaStore-ID krijgt, en bij "toch back-uppen" van een niet-herkende uitsluiting
@@ -138,6 +148,15 @@ Verwijderen van een foto of video van de NAS wordt verplaatsen naar een verborge
 - [ ] Schermen: schakelaar en aantal dagen in de instellingen, prullenbak bekijken, terugzetten en permanent verwijderen, aangepaste vragen bij verwijderen
 - [ ] Documentatie: functies, handleiding en changelog (Nederlands en Engels)
 - [ ] Test op een telefoon met een testmap op de NAS
+
+## Bestandsnaam van de release
+De app zoekt een update op de exacte naam `nas-backup-<versie>-<versiecode>.apk`. Daarom gaat hernoemen in twee releases. De pakketnaam `io.github.dewitweb.nasbackup` blijft gelijk, anders werken updates niet meer.
+- [x] Release 1 (0.2.0): de updatecontrole herkent ook `photo-manager-<versie>-<versiecode>.apk`; het bestand heet nog `nas-backup-...`
+- [ ] Release 2, pas als alle telefoons release 1 hebben: publiceren als `photo-manager-...` en README en downloadpagina aanpassen
+
+## Later: delen met het gezin (optioneel)
+- [x] Ontwerp vastgelegd en gecontroleerd in [Foto's delen met het gezin](docs/family-share-design.md)
+- [ ] Kopie van gekozen foto's in een gedeelde map op de NAS, per dag (`jaar/jaarmaanddag omschrijving`)
 
 ## Later: koppeling met Noodle Gallery (optioneel)
 - [x] Het ontwerp en de veiligheidsgrenzen vastgelegd in [Koppeling met Noodle Gallery](docs/noodle-gallery-integration.md)

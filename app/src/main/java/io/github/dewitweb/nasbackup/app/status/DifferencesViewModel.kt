@@ -374,10 +374,8 @@ class DifferencesViewModel(
         }
         if (action !in state.actions(item) || !state.enabled(item, action)) return
         when (action) {
-            DiffAction.KEEP -> {
-                _group.update { it?.copy(marks = it.marks + (id to DiffMark(DiffAction.KEEP)), group = it.group.moveNext(), block = null) }
-                _group.value?.group?.current?.let(::preview)
-            }
+            // Stays on this item: only paging selects another one, so the banner, the page and its buttons are about the same file.
+            DiffAction.KEEP -> _group.update { it?.copy(marks = it.marks + (id to DiffMark(DiffAction.KEEP)), block = null) }
             DiffAction.QUEUE_NAS_DELETE -> {
                 val queued = state.queueItem(item) ?: return
                 _group.update { it?.copy(working = id, block = null) }

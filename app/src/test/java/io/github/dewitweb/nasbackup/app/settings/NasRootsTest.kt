@@ -8,6 +8,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 
 class NasRootsTest {
     private val settings = NasSettings(photoBaseDir = "/home/A", folderBaseDir = "/home/F")
@@ -41,5 +43,13 @@ class NasRootsTest {
             assertFalse(it, settings.copy(photoBaseDir = it).isInNasRoot("media", "/home/A/a.jpg"))
         }
         assertEquals("/home/F", settings.copy(photoBaseDir = "").nasRootOf("folder:x"))
+    }
+
+    @Test
+    fun `a backup handles photos and the extra folders in the settings, not a removed or not yet chosen one`() {
+        val folder = BackupFolder("content://tree/docs", "Docs")
+        val settings = NasSettings(photoBaseDir = "/photo", folders = listOf(folder), pendingFolders = listOf("Old"))
+        assertEquals(setOf(MediaStoreScanner.SOURCE, folder.source), settings.backupSources)
+        assertEquals(setOf(MediaStoreScanner.SOURCE), settings.copy(folders = emptyList()).backupSources)
     }
 }

@@ -73,7 +73,7 @@
     <string name="delete_failed_after_phone">Van telefoon verwijderd. De foto op de NAS is bewaard.</string>
     <string name="delete_cancelled">Verwijderen geannuleerd.</string>
     <string name="delete_changed_waiting">Er is niets verwijderd. De foto is veranderd, is weg of kon niet worden gelezen terwijl het verwijderen wachtte. Bekijk de foto en probeer het opnieuw.</string>
-    <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Verwijderde bestanden bekijken. Wacht daarna op de back-up en probeer het opnieuw.</string>
+    <string name="delete_backup_unproven">Niet verwijderd. De foto is na de back-up gewijzigd of staat niet meer veilig op de NAS. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Ontbrekende bestanden bekijken. Wacht daarna op de back-up en probeer het opnieuw.</string>
     <string name="delete_nas_deleting">Niet verwijderd. De kopie van deze foto op de NAS wordt nu verwijderd. Controleer daarna of de foto nog op de NAS staat.</string>
     <string name="delete_nas_delete_open">Niet verwijderd. Een eerdere opdracht om de NAS-kopie van deze foto te verwijderen staat nog open. Sluit of annuleer die eerst bij Status, Verschillen telefoon en NAS.</string>
     <string name="delete_trash_unknown">Het is niet bekend of de foto in de prullenbak van de telefoon staat. Kijk in de prullenbak van Android.</string>
@@ -89,7 +89,7 @@
     <string name="delete_nas_unrecorded">Van de NAS verwijderd, maar de app kon dit niet opslaan. Staat de opdracht nog open bij Status, Verschillen telefoon en NAS? Sluit die dan na een uur. Tik daarna bij Status op NAS controleren om dit bij te werken.</string>
     <string name="delete_trashed_without_backup">De foto staat in de prullenbak van de telefoon, maar de app heeft geen bewijs van een back-up van deze versie. Zet de foto terug uit de prullenbak om hem te bewaren.</string>
     <string name="delete_not_on_nas_title">Nog niet veilig op de NAS</string>
-    <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Verwijderde bestanden bekijken.</string>
+    <string name="delete_not_on_nas">Deze foto staat nog niet veilig op de NAS en blijft daarom op de telefoon. Wacht op de back-up, of kies bij Instellingen wat naar links vegen verwijdert. Ontbreekt de NAS-kopie, kies dan eerst Opnieuw back-uppen bij Status, Ontbrekende bestanden bekijken.</string>
     <string name="delete_ok">OK</string>
     <string name="delete_phone_copies_title">Staat ook op de telefoon</string>
     <string name="delete_phone_copies">Deze foto staat ook nog op de telefoon. Bij elke keuze hieronder wordt het bestand op de NAS verwijderd. Met Annuleren verwijder je niets. Wat wil je met de foto op de telefoon doen?</string>
@@ -245,6 +245,7 @@
         <item quantity="one">Het geback-upte bestand staat nog op de NAS.</item>
         <item quantity="other">Alle %1$d geback-upte bestanden staan nog op de NAS.</item>
     </plurals>
+    <string name="status_verify_nothing">Er zijn geen geback-upte bestanden om te controleren.</string>
     <plurals name="status_verify_missing">
         <item quantity="one">1 bestand ontbreekt op de NAS. Het wordt alleen opnieuw geback-upt als je dat kiest.</item>
         <item quantity="other">%1$d bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.</item>
@@ -252,6 +253,10 @@
     <plurals name="status_verify_excluded">
         <item quantity="one">Van 1 uitgesloten bestand is de NAS-kopie verdwenen. Het wordt niet opnieuw geback-upt zolang het is uitgesloten.</item>
         <item quantity="other">Van %1$d uitgesloten bestanden is de NAS-kopie verdwenen. Ze worden niet opnieuw geback-upt zolang ze zijn uitgesloten.</item>
+    </plurals>
+    <plurals name="status_verify_both_gone">
+        <item quantity="one">1 bestand staat niet meer op de NAS en ook niet meer op de telefoon. De app kan het niet herstellen.</item>
+        <item quantity="other">%1$d bestanden staan niet meer op de NAS en ook niet meer op de telefoon. De app kan ze niet herstellen.</item>
     </plurals>
     <plurals name="status_verify_present">
         <item quantity="one">1 gecontroleerd bestand staat nog op de NAS.</item>
@@ -261,11 +266,31 @@
         <item quantity="one">1 bestand is niet gecontroleerd. Het hoort bij een andere NAS-map, of de map is er nu niet.</item>
         <item quantity="other">%1$d bestanden zijn niet gecontroleerd. Ze horen bij een andere NAS-map, of hun map is er nu niet.</item>
     </plurals>
-    <string name="status_missing">Verwijderd door een andere app</string>
-    <string name="status_show_missing">Verwijderde bestanden bekijken</string>
+    <string name="status_missing">Ontbrekende bestanden</string>
+    <string name="status_show_missing">Ontbrekende bestanden bekijken</string>
     <string name="status_phone_gone">Verwijderd van de telefoon</string>
     <string name="status_nas_gone">Ontbreekt op de NAS</string>
-    <string name="missing_title">Bestanden verwijderd door een andere app</string>
+    <string name="missing_title">Ontbrekende bestanden</string>
+    <plurals name="backup_question_title">
+        <item quantity="one">1 bestand ontbreekt op de NAS</item>
+        <item quantity="other">%1$d bestanden ontbreken op de NAS</item>
+    </plurals>
+    <plurals name="backup_question_text">
+        <item quantity="one">Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
+        <item quantity="other">Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
+    </plurals>
+    <plurals name="backup_question_text_blocked">
+        <item quantity="one">Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen?</item>
+        <item quantity="other">Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen?</item>
+    </plurals>
+    <plurals name="backup_question_everything">
+        <item quantity="one">Ook dit bestand back-uppen</item>
+        <item quantity="other">Ook deze %1$d back-uppen</item>
+    </plurals>
+    <plurals name="backup_question_only_new">
+        <item quantity="one">Dit bestand overslaan</item>
+        <item quantity="other">Deze %1$d overslaan</item>
+    </plurals>
     <string name="missing_phone">Verwijderd van de telefoon, nog op de NAS:</string>
     <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
     <string name="missing_phone_outside">Verwijderd van de telefoon; de kopie staat in een eerdere NAS-map en is niet gecontroleerd:</string>
@@ -317,6 +342,12 @@
     <string name="missing_block_unsupported">De app kan dit bestand hier niet verwijderen. Er is niets gedaan.</string>
     <string name="missing_block_failed">Dit is niet gelukt. Er is niets gedaan.</string>
     <string name="missing_block_excluded">Je hebt dit bestand uitgesloten van de back-up. Er is niets gedaan.</string>
+    <string name="missing_block_folder_removed">De map van dit bestand staat niet meer in de instellingen, dus er volgt geen back-up. Er is niets gedaan.</string>
+    <string name="missing_block_videos_off">Video\'s meenemen staat uit in de instellingen, dus er volgt geen back-up van dit bestand. Er is niets gedaan.</string>
+    <string name="missing_block_no_access">De app heeft geen toegang tot dit soort bestanden op de telefoon, dus er volgt geen back-up. Er is niets gedaan.</string>
+    <string name="missing_skipped_folder_removed">Niet opnieuw geback-upt: bestanden uit een map die niet meer in de instellingen staat.</string>
+    <string name="missing_skipped_videos_off">Niet opnieuw geback-upt: video\'s. Video\'s meenemen staat uit in de instellingen.</string>
+    <string name="missing_skipped_no_access">Niet opnieuw geback-upt: foto\'s of video\'s waar de app geen toegang toe heeft.</string>
     <string name="status_show_differences">Verschillen telefoon en NAS</string>
     <string name="diff_title">Verschillen telefoon en NAS</string>
     <string name="diff_close">Sluiten</string>

@@ -10,6 +10,7 @@ import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
+import io.github.dewitweb.nasbackup.app.data.deletedInApp
 import io.github.dewitweb.nasbackup.app.data.hasOlderCopy
 import io.github.dewitweb.nasbackup.app.delete.PendingNasDelete
 import io.github.dewitweb.nasbackup.app.gallery.PhonePresence
@@ -98,7 +99,7 @@ data class RowFingerprint(
     companion object {
         fun of(row: BackupFileEntity) = RowFingerprint(
             row.source, row.uri, row.relativePath, row.size, row.modifiedAt, row.capturedAt, row.status, row.remotePath, row.sha256,
-            row.lastError?.takeIf { it == IMPORT_UNSETTLED || it == DELETED_IN_APP },
+            if (row.deletedInApp) DELETED_IN_APP else row.lastError?.takeIf { it == IMPORT_UNSETTLED },
         )
     }
 }

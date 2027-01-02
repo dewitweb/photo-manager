@@ -251,7 +251,7 @@ class BackupDatabaseTest {
     fun `acknowledging keeps the evidence and a new case warns again`() = runTest {
         backedUp(1)
         dao.applyScan("media", emptyList()) { true }
-        dao.acknowledgeGone(listOf("media:1"))
+        dao.acknowledgeGone(listOf("media:1"), BackupStatus.PHONE_GONE)
         assertEquals(GONE_ACKNOWLEDGED, dao.get("media:1")!!.lastError)
         assertEquals(BackupStatus.PHONE_GONE, dao.get("media:1")!!.status)
         assertEquals(0, dao.countNewPhoneGone())
@@ -265,6 +265,65 @@ class BackupDatabaseTest {
         assertEquals(1, dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/p/1.jpg"))
         dao.applyScan("media", listOf(scanned(1))) { true }
         assertEquals(BackupStatus.NAS_GONE, dao.get("media:1")!!.status)
+    }
+
+    private suspend fun listed() = dao.gone().first().map { it.key }.toSet()
+
+    private suspend fun missingCount() = dao.statusCounts().first().filter { it.status.isGone }.sumOf { it.count }
+
+    @Test
+    fun `a file gone from both leaves the list and the count once seen, a file that can still be saved stays`() = runTest {
+        val states = listOf(BackupStatus.PHONE_GONE, BackupStatus.NAS_GONE, BackupStatus.BOTH_GONE)
+        dao.upsert(states.mapIndexed { i, status -> scannedRow(i + 1).copy(status = status, sha256 = "s$i", remotePath = "/p/$i.jpg") })
+        assertEquals(setOf("media:1", "media:2", "media:3"), listed())
+        assertEquals(3, missingCount())
+
+        states.forEachIndexed { i, status -> dao.acknowledgeGone(listOf("media:${i + 1}"), status) }
+        assertEquals(setOf("media:1", "media:2"), listed())
+        assertEquals(2, missingCount())
+        assertEquals("s2" to "/p/2.jpg", dao.get("media:3")!!.let { it.sha256 to it.remotePath })
+
+        // Back on the phone: reported again, as gone from the NAS only.
+        dao.applyScan("media", listOf(scanned(2), scanned(3))) { true }
+        assertEquals(BackupStatus.NAS_GONE to null, dao.get("media:3")!!.let { it.status to it.lastError })
+        assertTrue("media:3" in listed())
+    }
+
+    @Test
+    fun `a file seen while one copy was left is shown and warned about again once both are gone`() = runTest {
+        backedUp(1, 2)
+        dao.transition("media:2", BackupStatus.DONE, BackupStatus.NAS_GONE, "/p/2.jpg")
+        dao.applyScan("media", listOf(scanned(2))) { true }
+        dao.acknowledgeGone(listOf("media:1"), BackupStatus.PHONE_GONE)
+        dao.acknowledgeGone(listOf("media:2"), BackupStatus.NAS_GONE)
+
+        dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/p/1.jpg")
+        dao.applyScan("media", emptyList()) { true }
+
+        assertEquals(List(2) { BackupStatus.BOTH_GONE to null }, listOf("media:1", "media:2").map { key -> dao.get(key)!!.let { it.status to it.lastError } })
+        assertEquals(setOf("media:1", "media:2"), listed())
+        assertEquals(2, missingCount())
+    }
+
+    @Test
+    fun `a seen file whose NAS path gets other content is shown again as gone from both`() = runTest {
+        dao.upsert(listOf(scannedRow(1).copy(status = BackupStatus.PHONE_GONE, sha256 = "old", remotePath = "/p/a.jpg", lastError = GONE_ACKNOWLEDGED)))
+        dao.disproveOthers("/p/a.jpg", "new")
+        assertEquals(BackupStatus.BOTH_GONE to null, dao.get("media:1")!!.let { it.status to it.lastError })
+        assertEquals(setOf("media:1"), listed())
+    }
+
+    @Test
+    fun `regression - OK on a warning never hides a loss that came after it was shown`() = runTest {
+        backedUp(1)
+        dao.applyScan("media", emptyList()) { true }
+        dao.transition("media:1", BackupStatus.PHONE_GONE, BackupStatus.BOTH_GONE, "/p/1.jpg")
+
+        // The warning still showed the file as gone from the phone only.
+        dao.acknowledgeGone(listOf("media:1"), BackupStatus.PHONE_GONE)
+
+        assertNull(dao.get("media:1")!!.lastError)
+        assertEquals(setOf("media:1"), listed())
     }
 
     @Test
@@ -735,6 +794,13 @@ class BackupDatabaseTest {
         dao.markDone("media:9", "same", "/p/9.jpg", at = 9)
         assertNull(dao.get("media:1"))
         assertTrue("media:9" !in phoneLocks())
+
+        // Also after the user saw that its NAS copy is gone too.
+        dao.upsert(listOf(same(1, BackupStatus.BOTH_GONE, lastError = DELETED_IN_APP_ACKNOWLEDGED), scannedRow(8)))
+        lockPhone("media:1")
+        dao.markDone("media:8", "same", "/p/8.jpg", at = 9)
+        assertNull(dao.get("media:1"))
+        assertTrue("media:8" !in phoneLocks())
     }
 
     @Test

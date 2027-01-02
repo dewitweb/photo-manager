@@ -60,7 +60,7 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 4. Automatic and started backups also wait while the battery is low; Android decides when the battery is low. While a backup you started waits, the Status tab shows the reason, such as a low battery, missing Wi-Fi or missing charging.
 
 ### Monitor progress
-- **Status** tab shows how many files are pending, in progress, done, or failed.
+- **Status** tab shows how many files are pending, in progress, done, or failed. Pending and failed files of an extra folder that you removed from the settings do not count, because no backup handles them. The same applies to videos while **Include videos** is off. They count again when you add the folder again or turn on the setting.
 - Notifications show backup progress in the background.
 - If backup needs attention, check the notification **Backup needs attention** for details (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable).
 
@@ -76,12 +76,25 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Removed from the phone; the copy is in an earlier NAS folder and was not checked**: the app did not look for this copy. For photos and videos, tap **Restore** to try to get them back.
-   - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
+   - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload. Files that no backup would copy are not queued: files of an extra folder that is no longer in the settings, videos while **Include videos** is off, and photos or videos the app has no access to. The app then tells why; add the folder, turn on the setting or give access, and try again.
    - **Excluded, NAS copy gone**: you excluded these photos or videos and their NAS copy is gone. They are still on the phone and are not backed up again. Tap **View on phone** to open them, then **OK, understood** for one or **OK for all**. To make a backup possible, include them again in **Settings** > **Exclusions**: the app then reports them as **Deleted from NAS, still on phone**, with **Back up again**.
    - **Deleted from both phone and NAS**: reported for awareness (the app cannot restore them; a deleted NAS file can still be in the [NAS recycle bin](#use-the-nas-recycle-bin)).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
 3. To check files one by one, tap **View on NAS** or **View on phone**. Swipe up and down through only that group. For the shown file, tap **Restore**, **Back up again**, **Delete NAS copy** or **Delete from phone**. A delete asks first, because the remaining copy can be the last one. If a backup again fails, use **Status > Retry failed files**. Tap **Back to notification** (or Back) to return.
-4. Tap **OK** to close.
+4. Tap **OK** to close. OK only confirms that you saw the files; it deletes, restores and uploads nothing.
+   - Files that you can still restore or back up again stay listed under **Missing files** in the Status tab. Tap **View missing files** to open them again.
+   - Files gone from both phone and NAS leave the list and the count, because nothing can be done about them. If such a file comes back on the phone or the NAS, the app handles it again.
+   - If a file that you confirmed earlier is now gone from both, the app warns you again.
+
+### When you delete photos on the NAS yourself
+The app sees that a backed-up file is missing on the NAS, not who removed it. It reports the file as missing and does not upload it again by itself: you may have deleted it on purpose, and then the app would undo your choice at every backup.
+
+When files on your phone are no longer on the NAS, **Back up now** first asks what to do. This also applies to files that you confirmed with **OK** before. No backup starts before you answer.
+- **Also back up these 3**: queues these files again and starts one backup, for these and the new files. With one missing file the button says **Also back up this file**.
+- **Skip these 3**: starts the normal backup. The missing files stay listed, and the app asks again the next time. With one missing file the button says **Skip this file**.
+- **Cancel**: starts nothing and changes nothing.
+
+The question does not count files that you excluded, files of an extra folder that is no longer in the settings, or videos while **Include videos** is off. If the app cannot read your exclusions, it says so and queues no missing files. The number can then include files that you excluded. You can still choose **Skip these 3**. Automatic backups never ask and never upload these files again without your consent.
 
 ## Browse the NAS gallery
 

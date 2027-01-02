@@ -3,11 +3,12 @@
 
 package io.github.dewitweb.nasbackup.core.backup
 
+import io.github.dewitweb.nasbackup.core.io.readExactly
+import io.github.dewitweb.nasbackup.core.io.skipExactly
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import java.io.IOException
-import java.io.InputStream
 
 /** The uploaded data on the NAS did not match the local file; the partial upload was discarded. */
 class VerificationFailedException(message: String) : RemoteFsException(message)
@@ -265,31 +266,5 @@ class UploadEngine(
     companion object {
         private const val PART_HASH_CHARS = 16
         private const val RESUME_CHECK_BYTES = 64L * 1024
-
-        private fun InputStream.skipExactly(count: Long) {
-            var remaining = count
-            while (remaining > 0) {
-                val skipped = skip(remaining)
-                if (skipped > 0) {
-                    remaining -= skipped
-                } else if (read() >= 0) {
-                    remaining--
-                } else {
-                    throw IOException("Unexpected end of stream while skipping")
-                }
-            }
-        }
-
-        /** Reads exactly [count] bytes, or returns null if the stream ends early. */
-        private fun InputStream.readExactly(count: Int): ByteArray? {
-            val buffer = ByteArray(count)
-            var read = 0
-            while (read < count) {
-                val n = read(buffer, read, count - read)
-                if (n < 0) return null
-                read += n
-            }
-            return buffer
-        }
     }
 }

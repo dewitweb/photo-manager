@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2027-01-02
 
 ### Exclusions
 - Leave phone photos and videos out of the backup by app, by folder, or one by one, on a new Exclusions screen in Settings.
@@ -9,6 +9,24 @@
 ### Gallery
 - Zoom a full-screen photo with two fingers or a double tap, and drag to move it. While it is zoomed, a swipe does not delete, lock or change the photo.
 - If a photo cannot be opened full screen, the app now says so instead of showing a black page.
+
+### Status
+- If files on your phone are no longer on the NAS, "Back up now" first asks whether to back them up again too, with the buttons "Also back up these 3" and "Skip these 3" (the count is the number of missing files).
+- "Back up again" no longer queues files that no backup would copy, such as videos while Include videos is off. The app tells why.
+- The app now says "Missing files" instead of "Deleted by another app", because it does not know who removed a file.
+- Files gone from both the phone and the NAS leave the list after you tap OK. If a file you confirmed earlier is later gone from both, the app warns you again.
+- The NAS check says how many files are gone from both the phone and the NAS, until you tap OK. It does not count them as missing files that can be backed up again, nor as files still on the NAS.
+
+### Fixes
+- Pending and failed files of an extra folder you removed from the settings, and videos while Include videos is off, no longer stay in the counts of the Status tab.
+- A full-screen photo or video stays open when you rotate the phone. Before, the app went back to the list.
+- After you rotate the phone, Back closes the full-screen photo first and then the open folder.
+- In the differences, Keep stays on the same file. Before, the text above the photo was about the next file and the buttons stopped working.
+- After you rotate the phone, the message after a delete stays, with Undo for as long as it works. Before, the message was gone but the delete went on.
+- An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
+- Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
+- Test connection reports a backup folder with `.` or `..` in its path instead of crashing.
+- The update check also accepts the future file name `photo-manager-<version>-<versionCode>.apk`.
 
 ## [0.1.1] - 2026-12-30
 

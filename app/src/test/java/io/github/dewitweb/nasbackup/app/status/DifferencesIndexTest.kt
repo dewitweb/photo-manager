@@ -7,6 +7,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.ContentIndexEntity
 import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP
+import io.github.dewitweb.nasbackup.app.data.DELETED_IN_APP_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.IMPORTED_PREFIX
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.IntentOrigin
@@ -37,6 +38,12 @@ class DifferencesIndexTest {
         key = key, source = "media", uri = "content://$key", name = "$key.jpg", relativePath = "DCIM", size = 1, modifiedAt = 1,
         capturedAt = 1, status = status, sha256 = "s-$key", remotePath = "/p/$key.jpg", lastError = lastError,
     )
+
+    @Test
+    fun `OK on an own delete that is gone from both does not change what a refresh saw`() {
+        fun seen(marker: String) = RowFingerprint.of(row("c", BackupStatus.BOTH_GONE, marker))
+        assertEquals(seen(DELETED_IN_APP), seen(DELETED_IN_APP_ACKNOWLEDGED))
+    }
 
     private val rows = listOf(
         row("a", BackupStatus.DONE),

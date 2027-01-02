@@ -37,8 +37,10 @@ enum class MissingAction { RESTORE, BACK_UP, DELETE }
  */
 data class MissingMark(val action: MissingAction, val failed: Boolean = false, val unrecorded: Boolean = false)
 
-/** Why an action did not start; nothing was changed. EXCLUDED: the user left the file out of the backup. */
-enum class MissingBlock { BUSY, CHANGED, REAPPEARED, SURVIVOR_GONE, UNKNOWN, LOCKED, SHARED, NOT_ON_NAS, UNSUPPORTED, FAILED, EXCLUDED }
+/** Why an action did not start; nothing was changed. EXCLUDED: the user left the file out of the backup. The last three: see [backupBlock]. */
+enum class MissingBlock {
+    BUSY, CHANGED, REAPPEARED, SURVIVOR_GONE, UNKNOWN, LOCKED, SHARED, NOT_ON_NAS, UNSUPPORTED, FAILED, EXCLUDED, FOLDER_REMOVED, VIDEOS_OFF, NO_ACCESS
+}
 
 /** The NAS copy as read when the viewer first showed it: [pin] its size and time, else [block] why it is not shown. */
 data class NasPreview(val pin: NasPin? = null, val block: MissingBlock? = null)
@@ -79,6 +81,8 @@ class MissingGroupViewModel(
     private val check: suspend (BackupFileEntity) -> MissingBlock?,
     /** Queues the restore of the NAS copy alone, as its own restore. */
     private val restore: suspend (BackupFileEntity) -> MissingRestore,
+    /** Why a new backup would not copy the file (see [backupBlock]); null when it would. Its reason wins over [check] for a backup, except FAILED: then the reason is not known. */
+    private val backUpBlock: suspend (BackupFileEntity) -> MissingBlock?,
     /** Queues the phone file for a new backup; null when queued. */
     private val backUpAgain: suspend (BackupFileEntity) -> MissingBlock?,
     private val decideDelete: suspend (BackupFileEntity) -> SurvivorDecision,
@@ -155,7 +159,8 @@ class MissingGroupViewModel(
         child {
             var workId: UUID? = null
             val block = try {
-                check(item).also { ensureActive() } ?: when (action) {
+                val skip = if (action == MissingAction.BACK_UP) backUpBlock(item) else null
+                skip.takeIf { it != MissingBlock.FAILED } ?: check(item).also { ensureActive() } ?: skip ?: when (action) {
                     MissingAction.RESTORE -> restore(item).let { started ->
                         workId = started.workId
                         started.block ?: if (started.workId == null) MissingBlock.FAILED else null

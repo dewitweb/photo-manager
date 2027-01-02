@@ -73,6 +73,18 @@ class ReleaseFetchTest {
         assertTrue(ReleaseParser.parse(release(asset(tag = "../x"), tag = "../x")) is ReleaseParse.Malformed)
     }
 
+    @Test
+    fun `the photo-manager file name is accepted, but not mixed with the nas-backup one or similar names`() {
+        val found = (ReleaseParser.parse(release(asset("photo-manager-0.3.0-4.apk", tag = "v0.3.0"), tag = "v0.3.0")) as ReleaseParse.Found).release
+        assertEquals(4L, found.versionCode)
+        assertEquals("0.3.0", found.versionName)
+        assertEquals("${UpdateSource.DOWNLOAD_PREFIX}v0.3.0/photo-manager-0.3.0-4.apk", found.assetUrl)
+        assertEquals(ReleaseParse.AmbiguousApk, ReleaseParser.parse(release(asset(), asset("photo-manager-0.2.0-2.apk"))))
+        listOf("photomanager-0.3.0-4.apk", "xphoto-manager-0.3.0-4.apk", "Photo-Manager-0.3.0-4.apk").forEach {
+            assertTrue(it, ReleaseParser.parse(release(asset(it))) is ReleaseParse.Malformed)
+        }
+    }
+
     /** Scripted answers per URL; records every request with its headers. */
     private class FakeTransport(private val answers: Map<String, () -> HttpResponse>) : HttpTransport {
         val requests = mutableListOf<Pair<String, Map<String, String>>>()

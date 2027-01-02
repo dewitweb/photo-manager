@@ -37,9 +37,6 @@ class DifferenceGroup private constructor(
 
     private val currentIndex: Int get() = items.indexOfFirst { it.id == currentId }
 
-    /** Moves to the next item of this group, staying on the last item at the end. */
-    fun moveNext(): DifferenceGroup = select(items[minOf(currentIndex + 1, items.lastIndex)].id)
-
     /** Selects an item of this group. An id outside the group leaves the selection unchanged. */
     fun select(id: String): DifferenceGroup =
         if (id == currentId || items.none { it.id == id }) this else DifferenceGroup(side, items, id)

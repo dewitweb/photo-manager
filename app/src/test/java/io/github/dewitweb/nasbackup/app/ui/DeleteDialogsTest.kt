@@ -72,7 +72,9 @@ import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -388,8 +390,8 @@ class DeleteDialogsTest {
         )
         val snackbar = SnackbarHostState()
         val resources = ApplicationProvider.getApplicationContext<Context>().resources
-        backgroundScope.launch { showDeletionNotices(controller.notices, snackbar, resources) { controller.undo(it) } }
-        backgroundScope.launch { showBatchNotices(controller.batchNotices, snackbar, resources) { controller.undo(it) } }
+        backgroundScope.launch { showDeletionNotices(controller, snackbar, resources) }
+        backgroundScope.launch { showBatchNotices(controller, snackbar, resources) }
         val single = DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")))
         val group = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:2", "u2")))))
         controller.schedule(single)
@@ -413,6 +415,161 @@ class DeleteDialogsTest {
         assertEquals(emptySet<String>(), controller.hidden.value)
         advanceTimeBy(60_000)
         assertTrue(ran.isEmpty())
+    }
+
+    private val resources get() = ApplicationProvider.getApplicationContext<Context>().resources
+    private val single = DeletePlan(phone = listOf(PhoneTarget("media:1", "u1")))
+    private val group = BatchPlan(listOf(DeletePlan(phone = listOf(PhoneTarget("media:2", "u2")))))
+    private val ran = mutableListOf<Any>()
+
+    private fun TestScope.deletions(outcome: DeleteOutcome = DeleteOutcome.Done(phoneTrashed = true, nasDeleted = false)) = DeletionController(
+        backgroundScope, { ran += it; outcome }, visible = MutableStateFlow(true), phoneState = { emptyMap() }, undoMillis = 5_000,
+        executeBatch = { ran += it; BatchReport(emptyList(), emptyList()) },
+    )
+
+    /** A screen that shows the notices until [leave]; the next one is the recreated screen. */
+    private inner class Screen(private val test: TestScope, deletions: DeletionController) {
+        private val snackbar = SnackbarHostState()
+        private val job = test.backgroundScope.launch {
+            launch { showDeletionNotices(deletions, snackbar, resources) }
+            launch { showBatchNotices(deletions, snackbar, resources) }
+        }
+        val message get() = test.runCurrent().let { snackbar.currentSnackbarData }
+
+        suspend fun leave() = job.cancelAndJoin()
+    }
+
+    private fun scheduleEach(test: suspend TestScope.(schedule: (DeletionController) -> Any?, plan: Any) -> Unit) {
+        listOf<Pair<(DeletionController) -> Any?, Any>>({ c: DeletionController -> c.schedule(single) } to single, { c: DeletionController -> c.scheduleBatch(group) } to group)
+            .forEach { (schedule, plan) ->
+                ran.clear()
+                runTest { test(schedule, plan) }
+            }
+    }
+
+    @Test
+    fun regression_a_recreated_screen_offers_undo_until_the_unchanged_undo_time_ends() = scheduleEach { schedule, plan ->
+        val deletions = deletions()
+        val before = Screen(this, deletions)
+        schedule(deletions)
+        val text = before.message!!.visuals.message
+        advanceTimeBy(3_000)
+        before.leave()
+        val after = Screen(this, deletions)
+        assertEquals(text to "Ongedaan maken", after.message!!.visuals.let { it.message to it.actionLabel })
+        advanceTimeBy(1_999)
+        val late = after.message!!
+        assertTrue(ran.isEmpty())
+        advanceTimeBy(2)
+        assertNull(after.message)
+        late.performAction()
+        assertNull(after.message)
+        advanceTimeBy(60_000)
+        assertEquals(listOf(plan), ran)
+        after.leave()
+        assertNull(Screen(this, deletions).message)
+    }
+
+    @Test
+    fun regression_undo_on_a_recreated_screen_cancels_the_delete() = scheduleEach { schedule, _ ->
+        val deletions = deletions()
+        val before = Screen(this, deletions)
+        schedule(deletions)
+        advanceTimeBy(3_000)
+        before.leave()
+        val after = Screen(this, deletions)
+        after.message!!.performAction()
+        assertNull(after.message)
+        assertEquals(emptySet<String>(), deletions.hidden.value)
+        advanceTimeBy(60_000)
+        assertTrue(ran.isEmpty())
+        after.leave()
+        assertNull(Screen(this, deletions).message)
+    }
+
+    @Test
+    fun a_delete_that_ended_or_was_scheduled_between_two_screens_shows_at_most_one_message() = scheduleEach { schedule, _ ->
+        val deletions = deletions()
+        val before = Screen(this, deletions)
+        schedule(deletions)
+        advanceTimeBy(4_000)
+        before.leave()
+        advanceTimeBy(2_000)
+        assertEquals(1, ran.size)
+        Screen(this, deletions).also { assertNull(it.message) }.leave()
+
+        schedule(deletions)
+        val after = Screen(this, deletions)
+        after.message!!.dismiss()
+        assertNull(after.message)
+    }
+
+    @Test
+    fun regression_the_first_screen_offers_undo_again_when_a_second_one_closed() = scheduleEach { schedule, plan ->
+        val deletions = deletions()
+        val first = Screen(this, deletions)
+        Screen(this, deletions).also { assertNull(it.message) }.leave()
+        schedule(deletions)
+        assertEquals("Ongedaan maken", first.message!!.visuals.actionLabel)
+        first.message!!.performAction()
+        assertNull(first.message)
+
+        // The second screen closes while its message can still be undone.
+        val second = Screen(this, deletions)
+        second.message
+        schedule(deletions)
+        assertEquals("Ongedaan maken", second.message!!.visuals.actionLabel)
+        assertNull(first.message)
+        advanceTimeBy(3_000)
+        second.leave()
+        assertEquals("Ongedaan maken", first.message!!.visuals.actionLabel)
+        advanceTimeBy(1_999)
+        assertTrue(ran.isEmpty())
+        advanceTimeBy(2)
+        assertNull(first.message)
+        advanceTimeBy(60_000)
+        assertEquals(listOf(plan), ran)
+    }
+
+    @Test
+    fun a_recreated_screen_shows_the_newest_of_a_single_and_a_grouped_delete() = runTest {
+        for (groupFirst in listOf(true, false)) {
+            val deletions = deletions()
+            val before = Screen(this, deletions)
+            if (groupFirst) deletions.scheduleBatch(group) else deletions.schedule(single)
+            before.message
+            if (groupFirst) deletions.schedule(single) else deletions.scheduleBatch(group)
+            val text = before.message!!.visuals.message
+            before.leave()
+            val after = Screen(this, deletions)
+            assertEquals(text, after.message!!.visuals.message)
+            after.message!!.performAction()
+            after.message
+            assertEquals(if (groupFirst) setOf("media:2") else setOf("media:1"), deletions.hidden.value)
+            after.leave()
+        }
+    }
+
+    @Test
+    fun regression_a_failed_delete_is_told_after_a_recreation_until_its_message_was_seen() = runTest {
+        val failed = resources.getString(R.string.delete_failed)
+        val deletions = deletions(DeleteOutcome.Failed(phoneTrashed = false))
+        val before = Screen(this, deletions)
+        deletions.schedule(single)
+        advanceTimeBy(4_000)
+        before.leave()
+        advanceTimeBy(2_000)
+        val second = Screen(this, deletions)
+        assertEquals(failed, second.message!!.visuals.message)
+        // Recreated while the message shows.
+        second.leave()
+        val third = Screen(this, deletions)
+        assertEquals(failed, third.message!!.visuals.message)
+        third.message!!.dismiss()
+        assertNull(third.message)
+        third.leave()
+        assertNull(Screen(this, deletions).message)
+        assertEquals(listOf<Any>(single), ran)
     }
 
     @Test

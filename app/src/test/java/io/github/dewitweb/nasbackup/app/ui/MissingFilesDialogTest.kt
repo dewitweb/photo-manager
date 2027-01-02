@@ -17,6 +17,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
+import io.github.dewitweb.nasbackup.app.status.MissingBlock
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
 import io.github.dewitweb.nasbackup.app.status.MissingGroups
 import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
@@ -107,6 +108,22 @@ class MissingFilesDialogTest {
         compose.onNodeWithTag("missingBackUpBlocked").assertDoesNotExist()
         compose.onNodeWithTag("missingBackUpAgain").performClick()
         compose.onNodeWithTag("missingBackUpBlocked").assertExists()
+    }
+
+    @Test
+    fun back_up_again_tells_why_some_files_were_not_queued() {
+        val groups = MissingGroups.of(listOf(row("n", BackupStatus.NAS_GONE)), settings)
+        var skipped by mutableStateOf(emptySet<MissingBlock>())
+        compose.setContent {
+            MissingFilesDialog(
+                groups, onRestore = {}, onBackUpAgain = { skipped = setOf(MissingBlock.VIDEOS_OFF, MissingBlock.FOLDER_REMOVED) },
+                onView = {}, onOk = {}, onDismiss = {}, backUpSkipped = skipped,
+            )
+        }
+        compose.onNodeWithTag("missingBackUpSkipped").assertDoesNotExist()
+        compose.onNodeWithTag("missingBackUpAgain").performClick()
+        compose.onNodeWithText("Niet opnieuw geback-upt: bestanden uit een map die niet meer in de instellingen staat.").assertExists()
+        compose.onNodeWithText("Niet opnieuw geback-upt: video's. Video's meenemen staat uit in de instellingen.").assertExists()
     }
 
     @Test

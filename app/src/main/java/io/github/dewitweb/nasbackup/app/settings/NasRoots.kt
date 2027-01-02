@@ -7,6 +7,10 @@ import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.source.MediaStoreScanner
 import io.github.dewitweb.nasbackup.core.backup.RemotePaths
 
+/** The sources a backup handles now: photos and videos, and the extra folders. Files of a removed folder are not backed up. */
+val NasSettings.backupSources: Set<String>
+    get() = folders.mapTo(hashSetOf(MediaStoreScanner.SOURCE)) { it.source }
+
 /** The configured NAS folder [dir] in its normal form; null when it is blank, invalid or the NAS root itself. */
 fun nasRoot(dir: String): String? =
     if (dir.startsWith("/")) normalized(dir)?.takeIf { it != "/" } else null

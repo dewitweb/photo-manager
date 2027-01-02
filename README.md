@@ -1,6 +1,22 @@
 # Photo Manager
 
-Betrouwbare backup van een Android-telefoon naar een Synology NAS (getest met DSM 7): foto's, video's en zelfgekozen mappen. Eén richting (telefoon → NAS); de app verwijdert nooit automatisch een back-up op de NAS. Wel verplaatst ze eigen back-ups als je "map per app" wijzigt (lege oude mappen verdwijnen) en vervangt ze in gekozen mappen alleen de eigen oudere kopie van een gewijzigd bestand; anders blijven beide bewaard, met een naam als `report (1).pdf`.
+Photo Manager is een foto-app voor Android waarmee je met vegen snel door je foto's en video's gaat en ze opruimt. Daarnaast kan de app je foto's en video's opslaan op je eigen NAS.
+
+## Foto's bekijken en opruimen
+
+Open een foto of video en veeg:
+
+- **Omhoog of omlaag:** naar de volgende of vorige foto.
+- **Naar links:** verwijderen. De foto gaat naar de prullenbak van Android en je kunt dit ongeveer 5 seconden ongedaan maken. Gebruik je een NAS, dan verwijdert de app standaard alleen foto's die volgens de laatste controle al veilig op de NAS staan, en blijft de kopie op de NAS staan. Dat kun je wijzigen in de instellingen.
+- **Naar rechts:** vergrendelen, zodat je de foto niet per ongeluk verwijdert.
+
+Je kunt foto's ook delen. Dit alles werkt zonder NAS.
+
+## Opslaan op je NAS
+
+> **Let op:** dit is geen gegarandeerde of volledige back-up. Er is geen garantie dat elke foto of video goed op de NAS komt of goed terug te zetten is. Maak van belangrijke foto's en video's altijd ook een eigen, volledige back-up.
+
+Wil je ook een kopie buiten je telefoon, dan zet de app foto's, video's en zelfgekozen mappen op een Synology NAS (getest met DSM 7). Eén richting (telefoon → NAS); de app verwijdert nooit automatisch een back-up op de NAS. Wel verplaatst ze eigen back-ups als je "map per app" wijzigt (lege oude mappen verdwijnen) en vervangt ze in gekozen mappen alleen de eigen oudere kopie van een gewijzigd bestand; anders blijven beide bewaard, met een naam als `report (1).pdf`.
 
 - **Transport:** SFTP (DSM → Configuratiescherm → Bestandsservices → FTP → SFTP inschakelen).
 - **Buiten huis:** via een eigen VPN (OpenVPN op DSM, WireGuard) of directe SFTP-poort; geen cloud nodig.
@@ -22,7 +38,7 @@ Zie [ROADMAP.md](ROADMAP.md) en [WAY_OF_WORKING.md](WAY_OF_WORKING.md).
 
 Maak eerst een eigen, volledige back-up van je belangrijke foto's en video's. Daarna:
 
-1. Download van de [releasepagina van Photo Manager](https://github.com/dewitweb/photo-manager/releases) precies het ene bestand `nas-backup-<versie>-<versiecode>.apk` (voor 0.1.1: `nas-backup-0.1.1-2.apk`).
+1. Download van de [releasepagina van Photo Manager](https://github.com/dewitweb/photo-manager/releases) precies het ene bestand `nas-backup-<versie>-<versiecode>.apk` (voor 0.2.0: `nas-backup-0.2.0-3.apk`).
 2. Controleer de vingerafdruk van het certificaat, zie [Een gedownloade APK controleren](#een-gedownloade-apk-controleren). Is die anders, installeer de APK dan niet.
 3. Android vraagt om toestemming om apps uit deze bron te installeren. Geef die toestemming alleen als de controle is geslaagd.
 

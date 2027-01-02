@@ -11,7 +11,9 @@ import coil3.fetch.SourceFetchResult
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import io.github.dewitweb.nasbackup.core.testing.OldAndroidInputStream
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -29,6 +31,7 @@ import org.robolectric.shadows.ShadowMediaMetadataRetriever
 import org.robolectric.shadows.util.DataSource
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 
 @RunWith(AndroidJUnit4::class)
 class NasThumbnailFetcherTest {
@@ -134,6 +137,22 @@ class NasThumbnailFetcherTest {
         assertTrue("expected IOException but was $failure", failure is IOException)
         assertNull(cache.get(video))
         assertEquals(emptyList<java.io.File>(), cacheDir.listFiles()?.toList().orEmpty())
+    }
+
+    @Test
+    fun `regression - reads NAS video blocks on an Android version without readNBytes`() {
+        val bytes = ByteArray(1234) { it.toByte() }
+        nas.put("/v/clip.mp4", bytes)
+        val base = nas.connect()
+        val old = object : RemoteFs by base {
+            override fun openRead(path: String, offset: Long): InputStream = OldAndroidInputStream(base.openRead(path, offset))
+        }
+        val buffer = ByteArray(100)
+
+        val count = RemoteMediaDataSource(old, "/v/clip.mp4", bytes.size.toLong()).readAt(0, buffer, 0, buffer.size)
+
+        assertEquals(100, count)
+        assertArrayEquals(bytes.copyOf(100), buffer)
     }
 
     private fun java.io.File.jpgs(): List<java.io.File> = listFiles()?.filter { it.name.endsWith(".jpg") }.orEmpty()
