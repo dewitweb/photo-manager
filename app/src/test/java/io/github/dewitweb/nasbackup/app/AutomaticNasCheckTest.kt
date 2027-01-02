@@ -56,6 +56,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -161,7 +162,8 @@ class AutomaticNasCheckTest {
 
     @After
     fun tearDown() {
-        status.viewModelScope.cancel()
+        // Its work on other threads may still use Main, which must be over before Main is reset.
+        runBlocking { withTimeout(10_000) { status.viewModelScope.coroutineContext.job.cancelAndJoin() } }
         (AppContainer::class.java.getDeclaredField("appScope").apply { isAccessible = true }.get(container) as CoroutineScope).cancel()
         scope.cancel()
         Dispatchers.resetMain()
