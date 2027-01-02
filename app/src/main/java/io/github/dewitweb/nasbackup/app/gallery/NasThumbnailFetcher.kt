@@ -14,6 +14,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
+import io.github.dewitweb.nasbackup.core.io.readUpTo
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.SynologyThumbnails
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -89,7 +90,7 @@ class NasThumbnailFetcher(
 }
 
 /** Random access to a NAS file for [MediaMetadataRetriever], reading in blocks so small reads stay cheap. */
-private class RemoteMediaDataSource(
+internal class RemoteMediaDataSource(
     private val remote: RemoteFs,
     private val path: String,
     private val length: Long,
@@ -101,7 +102,7 @@ private class RemoteMediaDataSource(
         if (position >= length) return -1
         if (position < blockStart || position >= blockStart + block.size) {
             blockStart = position
-            block = remote.openRead(path, position).use { it.readNBytes(BLOCK_SIZE) }
+            block = remote.openRead(path, position).use { it.readUpTo(BLOCK_SIZE) }
             if (block.isEmpty()) return -1
         }
         val start = (position - blockStart).toInt()
