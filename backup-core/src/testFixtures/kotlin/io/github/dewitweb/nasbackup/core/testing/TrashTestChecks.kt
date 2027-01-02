@@ -13,6 +13,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeoutException
 
+private const val NO_BIN_FACT = "Er is geen prullenbak gevonden om te controleren."
+
 /**
  * The separate checks of [NasTrashTest], to be called in the order of this class. Each looks at the files afterwards and
  * does not trust the reply of the NAS. [pause] waits long enough for a time in whole seconds to change.
@@ -157,7 +159,7 @@ internal class TrashTestChecks(
 
     fun otherDisk(other: TrashTestFolder?): CheckOutcome {
         if (other == null) return CheckOutcome(NOT_TESTED, "Geen tweede map opgegeven.")
-        other.create(fs)
+        replyTo { other.create(fs) }?.let { return CheckOutcome(NOT_TESTED, "Geen testmap op de tweede plek, de NAS gaf $it.") }
         val from = work.makeFile(fs, source)
         val to = other.newPath(other.root)
         val reply = replyTo { fs.moveFile(from.path, to) }
@@ -185,11 +187,22 @@ internal class TrashTestChecks(
     fun fullDir(): CheckOutcome {
         val inside = work.makeFile(fs, target)
         val reply = replyTo { fs.removeEmptyDir(target) }
-        return when {
+        val full = when {
             !fs.holds(inside.path, inside) -> CheckOutcome(BAD, "De inhoud van de map is weg.", Harm.LOST)
             reply == null -> CheckOutcome(BAD, "De NAS meldde geen fout.")
             else -> CheckOutcome(GOOD, "Geweigerd, $reply. De inhoud is ongewijzigd.")
         }
+        if (full.harm != null) return full
+        if (!removesEmptyDir()) return CheckOutcome(BAD, "Een lege map van de test is na verwijderen nog te zien.")
+        return full
+    }
+
+    /** Makes an empty folder of its own and removes it; true when it is gone. */
+    private fun removesEmptyDir(): Boolean {
+        val folder = work.path("leeg")
+        work.makeDir(fs, folder)
+        fs.removeEmptyDir(folder)
+        return fs.lstat(folder) == null
     }
 
     fun recycleAfterRemove(): CheckOutcome {
@@ -199,6 +212,7 @@ internal class TrashTestChecks(
         val result = bins.search(listOf(file.path)).also { binsAfterRemove = it }
         return when {
             result.found -> CheckOutcome(GOOD, "Een verwijderd bestand komt in de prullenbak van de NAS.")
+            result.bins == 0 && result.complete -> CheckOutcome(NOT_TESTED, NO_BIN_FACT, noRecycleBin = true)
             result.complete -> CheckOutcome(GOOD, "Een verwijderd bestand komt niet in een prullenbak (${result.bins} gevonden).")
             else -> CheckOutcome(NOT_TESTED, "Niet alles in de prullenbak was te bekijken.")
         }
@@ -210,6 +224,7 @@ internal class TrashTestChecks(
         return when {
             movedFrom.isEmpty() || !moved -> notMoved()
             result.found -> CheckOutcome(BAD, "De oude naam staat in de prullenbak van de NAS.", Harm.IN_RECYCLE_BIN)
+            result.bins == 0 && result.complete -> CheckOutcome(NOT_TESTED, NO_BIN_FACT, noRecycleBin = true)
             result.complete -> CheckOutcome(GOOD, "Niet gevonden (${result.bins} prullenbakken doorzocht).")
             binsAfterRemove?.atUsualPlace == true ->
                 CheckOutcome(GOOD, "Niet gevonden op de plek waar een verwijderd bestand wel komt. De rest is niet helemaal doorzocht.")

@@ -55,7 +55,7 @@ class NasTrashTestProgram(
         password.fill(' ')
         // First log in, so that a wrong password is clear before the next questions.
         open(config).close()
-        val folder = folder(required("Bestaande testmap, bijvoorbeeld /home/test: "))
+        val folder = folder(required("Bestaande testmap in dezelfde gedeelde map als de back-up, bijvoorbeeld /home/test: "))
         val other = ask("Bestaande map op een andere schijf (Enter om over te slaan): ").ifEmpty { null }?.let(::folder)
         return NasTrashTest({ open(config) }, folder, other, show = dialog::show).run()
     }

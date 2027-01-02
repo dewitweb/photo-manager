@@ -30,8 +30,11 @@ enum class TrashCheck(val title: String, val required: Boolean = true) {
     RECYCLE_AFTER_REMOVE("Prullenbak van de NAS na verwijderen", required = false),
 }
 
-/** [fact] goes into the summary that the user shares, so it never holds a path, name or address. */
-data class CheckOutcome(val result: CheckResult, val fact: String, val harm: Harm? = null)
+/**
+ * [fact] goes into the summary that the user shares, so it never holds a path, name or address.
+ * [noRecycleBin]: no recycle bin of the NAS was found; the check is not tested for that reason and does not block a pass.
+ */
+data class CheckOutcome(val result: CheckResult, val fact: String, val harm: Harm? = null, val noRecycleBin: Boolean = false)
 
 enum class Verdict(val text: String) { PASSED("GESLAAGD"), FAILED("MISLUKT"), INCOMPLETE("NIET VOLLEDIG") }
 
@@ -45,8 +48,13 @@ class TrashTestReport(
 
     val verdict: Verdict = when {
         harms.isNotEmpty() || outcomes.values.any { it.result == CheckResult.BAD } -> Verdict.FAILED
-        TrashCheck.entries.any { it.required && outcomes[it]?.result != CheckResult.GOOD } -> Verdict.INCOMPLETE
+        TrashCheck.entries.any { blocksPass(it) } -> Verdict.INCOMPLETE
         else -> Verdict.PASSED
+    }
+
+    private fun blocksPass(check: TrashCheck): Boolean {
+        val outcome = outcomes[check] ?: return check.required
+        return check.required && outcome.result != CheckResult.GOOD && !outcome.noRecycleBin
     }
 
     fun summary(): List<String> = buildList {
@@ -55,6 +63,7 @@ class TrashTestReport(
         add("SFTP-versie: ${server.sftpVersion ?: UNKNOWN}")
         add("Uitbreidingen: ${server.extensions?.joinToString(", ") { clean(it) }?.ifEmpty { "geen" } ?: UNKNOWN}")
         outcomes.forEach { (check, outcome) -> add(line(check, outcome)) }
+        if (outcomes.values.any { it.noRecycleBin }) add(NO_RECYCLE_BIN)
         add("Testbestanden opgeruimd: ${if (left.isEmpty()) "ja" else "nee"}")
         harms.forEach { add("Let op: ${it.text}.") }
         add("Resultaat: ${verdict.text}")
@@ -63,6 +72,8 @@ class TrashTestReport(
     companion object {
         private const val UNKNOWN = "onbekend"
         private const val MAX_TEXT = 100
+
+        const val NO_RECYCLE_BIN = "Geen prullenbak van de NAS gevonden. Heeft deze NAS wel een prullenbak, dan is dit onderdeel niet bewezen."
 
         fun line(check: TrashCheck, outcome: CheckOutcome) = "${outcome.result.text}: ${check.title}. ${outcome.fact}"
 

@@ -196,6 +196,61 @@ class NasTrashTestTest {
     }
 
     @Test
+    fun `no recycle bin found gives NIET GETEST with a line, and still passes`() {
+        val report = run()
+        assertEquals(CheckResult.NOT_TESTED, report.result(TrashCheck.RECYCLE_AFTER_MOVE))
+        assertEquals(Verdict.PASSED, report.verdict, report.summary().joinToString("\n"))
+        assertTrue(TrashTestReport.NO_RECYCLE_BIN in report.summary())
+    }
+
+    @Test
+    fun `a folder in or under a recycle or system folder is refused before anything is connected`() {
+        for (trash in listOf("#recycle", ".recycle", "@eaDir", ".photo-manager-trash")) nas.put("/home/$trash/x/a.bin", byteArrayOf(1))
+        val before = contents()
+        var opened = 0
+        val connect = { opened++; Connection() }
+        for (path in listOf("/home/#recycle/x", "/home/.Recycle", "/home/@EADIR/x", "/home/.photo-manager-trash/x")) {
+            val error = assertThrows<TrashTestStopped> { NasTrashTest(connect, path).run() }
+            assertTrue("niet in of onder" in error.message, error.message)
+            assertThrows<TrashTestStopped> { NasTrashTest(connect, folder, path).run() }
+        }
+        assertEquals(0, opened)
+        assertEquals(before, contents())
+    }
+
+    @Test
+    fun `a refused test folder on the other disk is not tested, and nothing is left`() {
+        val before = contents()
+        val report = run("/disk2/map") {
+            val real = nas.connect()
+            Connection(object : RemoteFs by real {
+                override fun makeDir(path: String) {
+                    if (path.startsWith("/disk2/")) throw ChangeRefusedException("other disk")
+                    real.makeDir(path)
+                }
+            })
+        }
+        assertEquals(CheckResult.NOT_TESTED, report.result(TrashCheck.OTHER_DISK))
+        assertTrue(report.outcomes.getValue(TrashCheck.OTHER_DISK).fact.startsWith("Geen testmap"))
+        assertEquals(Verdict.PASSED, report.verdict, report.summary().joinToString("\n"))
+        assertEquals(before, contents())
+    }
+
+    @Test
+    fun `an empty folder that stays after removal is never passed`() {
+        val report = run {
+            val real = nas.connect()
+            Connection(object : RemoteFs by real {
+                override fun removeEmptyDir(path: String) {
+                    if (!path.endsWith("/leeg")) real.removeEmptyDir(path)
+                }
+            })
+        }
+        assertEquals(CheckResult.BAD, report.result(TrashCheck.FULL_DIR))
+        assertEquals(Verdict.FAILED, report.verdict)
+    }
+
+    @Test
     fun `a normal move that fails is not passed`() {
         val report = run {
             Connection(object : RemoteFs by nas.connect() {

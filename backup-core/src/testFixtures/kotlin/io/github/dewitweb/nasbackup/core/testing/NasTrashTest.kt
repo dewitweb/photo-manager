@@ -36,6 +36,9 @@ class NasTrashTest(
         if (path == "/" || !ProtectedRemoteFs.plainAbsolutePath(path)) {
             throw TrashTestStopped("Geef een volledige map op de NAS, die met / begint. De hoofdmap / zelf kan niet.")
         }
+        if (path.split('/').any { it.lowercase() in PROTECTED_FOLDERS }) {
+            throw TrashTestStopped("Kies een map die niet in of onder #recycle, .recycle, @eaDir of .photo-manager-trash ligt.")
+        }
     }
 
     private fun requireFolder(connection: TrashTestConnection, path: String) {
@@ -122,5 +125,10 @@ class NasTrashTest(
         } catch (_: Exception) {
             left
         }.map { it.root }
+    }
+
+    private companion object {
+        /** Folders of the NAS trash and of the system; a test folder may not be in or under one of them (lowercase). */
+        val PROTECTED_FOLDERS = setOf("#recycle", ".recycle", "@eadir", ".photo-manager-trash")
     }
 }

@@ -31,6 +31,7 @@ class NasTrashTestProgramTest {
         root = tmp.resolve("nas").createDirectories()
         root.resolve("share/testmap").createDirectories()
         root.resolve("share/testmap/foto.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        root.resolve("share/#recycle").createDirectories()
         root.resolve("disk2").createDirectories()
         server = TestSftpServer(root, tmp)
     }
@@ -92,6 +93,12 @@ class NasTrashTestProgramTest {
         assertEquals(before, tree())
         server.stop()
         stops("Geen verbinding", listOf("127.0.0.1", port, TestSftpServer.USER))
+    }
+
+    @Test
+    fun `the question for the test folder names the shared folder of the backup`() {
+        run()
+        assertTrue(asked.any { "dezelfde gedeelde map als de back-up" in it }, asked.joinToString("\n"))
     }
 
     @Test
