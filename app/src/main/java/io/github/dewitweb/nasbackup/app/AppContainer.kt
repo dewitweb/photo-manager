@@ -158,7 +158,6 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
 import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
-import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
@@ -173,6 +172,7 @@ import io.github.dewitweb.nasbackup.app.share.ShareCache
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
 import io.github.dewitweb.nasbackup.app.status.BackupQuestion
+import io.github.dewitweb.nasbackup.app.status.backupBlock
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -223,7 +223,7 @@ class AppContainer(private val context: Context) {
     /** Why no backup of [row] may be asked now; null when it may. */
     private suspend fun exclusionBlock(row: BackupFileEntity): MissingBlock? {
         val rules = exclusionsNow() ?: return MissingBlock.FAILED
-        return if (rules.excludes(row)) MissingBlock.EXCLUDED else null
+        return if (rules.excludes(row)) MissingBlock.EXCLUDED else row.backupBlock(settings.current(), canReadImages(), canReadVideos())
     }
 
     /** Held while the media scan is applied and while a restored photo is published and recorded. */
@@ -1281,22 +1281,30 @@ class AppContainer(private val context: Context) {
 
     /**
      * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued, or
-     * null when the exclusions cannot be read: then nothing is queued. Files the user excluded and files of a removed extra
-     * folder are left alone: queuing drops their NAS path, and no upload would follow.
+     * null when the exclusions cannot be read: then nothing is queued. Files the user excluded and files no backup would
+     * copy now ([backupBlock]) are left alone: queuing drops their NAS path, and no upload would follow.
      */
     suspend fun backUpMissingAgain(keys: List<String>): Int? = withContext(Dispatchers.IO) {
         val rules = exclusionsNow() ?: return@withContext null
-        val sources = settings.current().backupSources
+        val current = settings.current()
         keys.chunked(MAX_KEYS).sumOf { chunk ->
-            val allowed = database.files().observe(chunk).first().filter { it.source in sources && !rules.excludes(it) }
+            val allowed = database.files().observe(chunk).first()
+                .filter { it.backupBlock(current, canReadImages(), canReadVideos()) == null && !rules.excludes(it) }
             database.files().rebackup(allowed.map { it.key })
         }
+    }
+
+    /** After [backUpMissingAgain] of [keys]: why files that are still missing on the NAS were not queued ([backupBlock]). */
+    suspend fun backUpSkipped(keys: List<String>): Set<MissingBlock> = withContext(Dispatchers.IO) {
+        val current = settings.current()
+        keys.chunked(MAX_KEYS).flatMap { database.files().observe(it).first() }.filter { it.status == BackupStatus.NAS_GONE }
+            .mapNotNullTo(HashSet()) { it.backupBlock(current, canReadImages(), canReadVideos()) }
     }
 
     /** What to ask before a backup the user starts; null when no phone file it handles misses its NAS copy. */
     internal suspend fun backupQuestion(current: NasSettings): BackupQuestion? = withContext(Dispatchers.IO) {
         val rows = database.files().missingOnNas()
-        if (rows.isEmpty()) null else BackupQuestion.of(rows, current, exclusionsNow())
+        if (rows.isEmpty()) null else BackupQuestion.of(rows, exclusionsNow()) { it.backupBlock(current, canReadImages(), canReadVideos()) }
     }
 
     /**

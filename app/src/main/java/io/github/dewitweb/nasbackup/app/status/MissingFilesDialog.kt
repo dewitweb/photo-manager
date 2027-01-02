@@ -96,7 +96,7 @@ data class MissingGroups(
  * One warning for all missing files. OK only confirms that the user saw the files shown: they stay listed in the status
  * screen, except those gone from both, as nothing can be done about them. Restoring or backing up again happens only through the buttons. View opens the copies left of
  * one group ([onView]); that changes nothing and does not confirm the warning. [backUpBlocked]: backing up again was asked but
- * nothing was queued, as the exclusions cannot be read.
+ * nothing was queued, as the exclusions cannot be read. [backUpSkipped]: why some files were not queued ([backupBlock]).
  */
 @Composable
 fun MissingFilesDialog(
@@ -107,6 +107,7 @@ fun MissingFilesDialog(
     onOk: () -> Unit,
     onDismiss: () -> Unit,
     backUpBlocked: Boolean = false,
+    backUpSkipped: Set<MissingBlock> = emptySet(),
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -149,6 +150,12 @@ fun MissingFilesDialog(
                             modifier = Modifier.testTag("missingBackUpBlocked").semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
+                    backUpSkipped.sorted().mapNotNull { it.skippedText }.forEach {
+                        Text(
+                            stringResource(it), color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("missingBackUpSkipped").semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
                 Group(R.string.missing_excluded_nas, groups.excludedNas, "missingExcludedNas") {
                     Text(excludedNasExplanation())
@@ -166,6 +173,14 @@ fun MissingFilesDialog(
         confirmButton = { TextButton(onClick = onOk, modifier = Modifier.testTag("missingOk")) { Text(stringResource(R.string.delete_ok)) } },
     )
 }
+
+private val MissingBlock.skippedText: Int?
+    get() = when (this) {
+        MissingBlock.FOLDER_REMOVED -> R.string.missing_skipped_folder_removed
+        MissingBlock.VIDEOS_OFF -> R.string.missing_skipped_videos_off
+        MissingBlock.NO_ACCESS -> R.string.missing_skipped_no_access
+        else -> null
+    }
 
 @Composable
 private fun Group(title: Int, files: List<BackupFileEntity>, tag: String, action: @Composable () -> Unit = {}) {

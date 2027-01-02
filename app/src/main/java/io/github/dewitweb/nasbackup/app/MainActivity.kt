@@ -93,6 +93,7 @@ import io.github.dewitweb.nasbackup.app.source.BackupFolder
 import io.github.dewitweb.nasbackup.app.status.DifferenceGroupViewer
 import io.github.dewitweb.nasbackup.app.status.DifferencesScreen
 import io.github.dewitweb.nasbackup.app.status.DifferencesViewModel
+import io.github.dewitweb.nasbackup.app.status.MissingBlock
 import io.github.dewitweb.nasbackup.app.status.MissingFilesDialog
 import io.github.dewitweb.nasbackup.app.status.GoneFiles
 import io.github.dewitweb.nasbackup.app.status.MissingGroupViewer
@@ -745,6 +746,7 @@ class MainActivity : ComponentActivity() {
             )
         } else if (missing != null && !missing.isEmpty) {
             var backUpBlocked by remember { mutableStateOf(false) }
+            var backUpSkipped by remember { mutableStateOf(emptySet<MissingBlock>()) }
             val acknowledge = { rows: List<BackupFileEntity> -> scope.launch { container.acknowledgeMissing(rows) } }
             MissingFilesDialog(
                 groups = missing,
@@ -760,8 +762,10 @@ class MainActivity : ComponentActivity() {
                 },
                 onBackUpAgain = { rows ->
                     scope.launch {
-                        val queued = container.backUpMissingAgain(rows.map { it.key })
+                        val keys = rows.map { it.key }
+                        val queued = container.backUpMissingAgain(keys)
                         backUpBlocked = queued == null
+                        backUpSkipped = if (queued != null && queued < keys.size) container.backUpSkipped(keys) else emptySet()
                         if (queued != null && queued > 0) scheduler.runNow(container.settings.current())
                     }
                 },
@@ -782,6 +786,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onDismiss = { if (showAllMissing) showAllMissing = false },
                 backUpBlocked = backUpBlocked,
+                backUpSkipped = backUpSkipped,
             )
         }
     }

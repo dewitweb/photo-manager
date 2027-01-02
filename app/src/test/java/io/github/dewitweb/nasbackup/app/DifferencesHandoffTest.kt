@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app
 
+import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -145,6 +146,7 @@ class DifferencesHandoffTest {
         MediaProvider.denied = false
         val context = ApplicationProvider.getApplicationContext<Application>()
         Robolectric.setupContentProvider(MediaProvider::class.java, MediaStore.AUTHORITY)
+        shadowOf(context).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         db = Room.inMemoryDatabaseBuilder(context, BackupDatabase::class.java).allowMainThreadQueries().build()
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val store = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
@@ -308,11 +310,31 @@ class DifferencesHandoffTest {
         assertEquals(1, container.backUpMissingAgain(listOf("media:7", "doc")))
         assertEquals(BackupStatus.PENDING, db.files().get("media:7")!!.status)
         assertEquals(nasGone("doc", folder.source), db.files().get("doc"))
+        assertEquals(setOf(MissingBlock.FOLDER_REMOVED), container.backUpSkipped(listOf("media:7", "doc")))
+        assertEquals(MissingBlock.FOLDER_REMOVED, container.missingGroupActions.backUpAgain(nasGone("doc", folder.source)))
         assertNull(container.backupQuestion(repository.current()))
 
         repository.save(settings.copy(folderBaseDir = "/docs", folders = listOf(folder)))
         assertEquals(BackupQuestion(listOf("doc")), container.backupQuestion(repository.current()))
         assertEquals(1, container.backUpMissingAgain(listOf("doc")))
+    }
+
+    @Test
+    fun `regression - with videos off a missing video is not asked about, keeps its evidence and tells why`() = runBlocking {
+        val photo = nasGone("media:8").copy(name = "a.jpg", relativePath = "DCIM/a.jpg")
+        val video = nasGone("media:7")
+        db.files().upsert(listOf(video, photo))
+        repository.save(settings.copy(includeVideos = false))
+
+        assertEquals(BackupQuestion(listOf("media:8")), container.backupQuestion(repository.current()))
+        assertEquals(MissingBlock.VIDEOS_OFF, container.missingGroupActions.backUpAgain(video))
+        assertEquals(MissingBlock.VIDEOS_OFF, container.backupDifference(DifferenceProof(settings.deleteScope(), 1, 1, DiffSide.PHONE_ONLY, video)))
+        assertEquals(1, container.backUpMissingAgain(listOf("media:7", "media:8")))
+        assertEquals(setOf(MissingBlock.VIDEOS_OFF), container.backUpSkipped(listOf("media:7", "media:8")))
+        assertEquals(video, db.files().get("media:7"))
+
+        repository.save(settings)
+        assertEquals(BackupQuestion(listOf("media:7")), container.backupQuestion(repository.current()))
     }
 
     @Test

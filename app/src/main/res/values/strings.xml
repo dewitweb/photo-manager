@@ -324,6 +324,12 @@
     <string name="missing_block_unsupported">De app kan dit bestand hier niet verwijderen. Er is niets gedaan.</string>
     <string name="missing_block_failed">Dit is niet gelukt. Er is niets gedaan.</string>
     <string name="missing_block_excluded">Je hebt dit bestand uitgesloten van de back-up. Er is niets gedaan.</string>
+    <string name="missing_block_folder_removed">De map van dit bestand staat niet meer in de instellingen, dus er volgt geen back-up. Er is niets gedaan.</string>
+    <string name="missing_block_videos_off">Video\'s meenemen staat uit in de instellingen, dus er volgt geen back-up van dit bestand. Er is niets gedaan.</string>
+    <string name="missing_block_no_access">De app heeft geen toegang tot dit soort bestanden op de telefoon, dus er volgt geen back-up. Er is niets gedaan.</string>
+    <string name="missing_skipped_folder_removed">Niet opnieuw geback-upt: bestanden uit een map die niet meer in de instellingen staat.</string>
+    <string name="missing_skipped_videos_off">Niet opnieuw geback-upt: video\'s. Video\'s meenemen staat uit in de instellingen.</string>
+    <string name="missing_skipped_no_access">Niet opnieuw geback-upt: foto\'s of video\'s waar de app geen toegang toe heeft.</string>
     <string name="status_show_differences">Verschillen telefoon en NAS</string>
     <string name="diff_title">Verschillen telefoon en NAS</string>
     <string name="diff_close">Sluiten</string>

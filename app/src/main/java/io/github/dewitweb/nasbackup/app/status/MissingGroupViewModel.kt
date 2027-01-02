@@ -37,8 +37,10 @@ enum class MissingAction { RESTORE, BACK_UP, DELETE }
  */
 data class MissingMark(val action: MissingAction, val failed: Boolean = false, val unrecorded: Boolean = false)
 
-/** Why an action did not start; nothing was changed. EXCLUDED: the user left the file out of the backup. */
-enum class MissingBlock { BUSY, CHANGED, REAPPEARED, SURVIVOR_GONE, UNKNOWN, LOCKED, SHARED, NOT_ON_NAS, UNSUPPORTED, FAILED, EXCLUDED }
+/** Why an action did not start; nothing was changed. EXCLUDED: the user left the file out of the backup. The last three: see [backupBlock]. */
+enum class MissingBlock {
+    BUSY, CHANGED, REAPPEARED, SURVIVOR_GONE, UNKNOWN, LOCKED, SHARED, NOT_ON_NAS, UNSUPPORTED, FAILED, EXCLUDED, FOLDER_REMOVED, VIDEOS_OFF, NO_ACCESS
+}
 
 /** The NAS copy as read when the viewer first showed it: [pin] its size and time, else [block] why it is not shown. */
 data class NasPreview(val pin: NasPin? = null, val block: MissingBlock? = null)

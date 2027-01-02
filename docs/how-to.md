@@ -76,7 +76,7 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 2. The app categorizes any missing files:
    - **Deleted from phone, still on NAS**: tap **Restore** to get them back.
    - **Removed from the phone; the copy is in an earlier NAS folder and was not checked**: the app did not look for this copy. For photos and videos, tap **Restore** to try to get them back.
-   - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload.
+   - **Deleted from NAS, still on phone**: tap **Back up again** to re-upload. Files that no backup would copy are not queued: files of an extra folder that is no longer in the settings, videos while **Include videos** is off, and photos or videos the app has no access to. The app then tells why; add the folder, turn on the setting or give access, and try again.
    - **Excluded, NAS copy gone**: you excluded these photos or videos and their NAS copy is gone. They are still on the phone and are not backed up again. Tap **View on phone** to open them, then **OK, understood** for one or **OK for all**. To make a backup possible, include them again in **Settings** > **Exclusions**: the app then reports them as **Deleted from NAS, still on phone**, with **Back up again**.
    - **Deleted from both phone and NAS**: reported for awareness (the app cannot restore them; a deleted NAS file can still be in the [NAS recycle bin](#use-the-nas-recycle-bin)).
    - **Deleted from phone (custom folder)**: on NAS in the custom folder backup but no longer on phone (restore manually from the NAS using an SFTP client or browser).
@@ -94,7 +94,7 @@ When files on your phone are no longer on the NAS, **Back up now** first asks wh
 - **Only new files**: starts the normal backup. The missing files stay listed, and the app asks again the next time.
 - **Cancel**: starts nothing and changes nothing.
 
-The question does not count files that you excluded or files of an extra folder that is no longer in the settings. If the app cannot read your exclusions, it says so and queues no missing files; you can still choose **Only new files**. Automatic backups never ask and never upload these files again without your consent.
+The question does not count files that you excluded, files of an extra folder that is no longer in the settings, or videos while **Include videos** is off. If the app cannot read your exclusions, it says so and queues no missing files. The number can then include files that you excluded. You can still choose **Only new files**. Automatic backups never ask and never upload these files again without your consent.
 
 ## Browse the NAS gallery
 

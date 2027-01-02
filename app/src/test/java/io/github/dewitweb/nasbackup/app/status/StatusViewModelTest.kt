@@ -12,13 +12,10 @@ import io.github.dewitweb.nasbackup.app.backup.BackupWorker
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
-import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
-import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
-import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -473,24 +470,5 @@ class StatusViewModelTest {
         vm.retryFailedFiles()
         assertEquals(1, asked)
         assertEquals(1, started.size)
-    }
-
-    @Test
-    fun `the question is about files on the phone of a source that is backed up, also those seen before, and not excluded ones`() {
-        fun row(key: String, status: BackupStatus = BackupStatus.NAS_GONE, source: String = "media", seen: String? = null) =
-            BackupFileEntity(key, source, "u", key, "DCIM/$key/a.jpg", 1, 1, 1, status, "s", "/photo/$key", lastError = seen)
-        val rows = listOf(
-            row("new"), row("seen", seen = GONE_ACKNOWLEDGED), row("seenExcluded", seen = EXCLUDED_GONE_ACKNOWLEDGED), row("excluded"),
-            row("both", BackupStatus.BOTH_GONE), row("phone", BackupStatus.PHONE_GONE), row("folder", source = folder.source),
-        )
-        val rules = MediaExclusions(folders = setOf("DCIM/excluded"))
-
-        assertEquals(BackupQuestion(listOf("new", "seen", "seenExcluded")), BackupQuestion.of(rows, complete, rules))
-        assertEquals(
-            BackupQuestion(listOf("new", "seen", "seenExcluded", "folder")),
-            BackupQuestion.of(rows, complete.copy(folders = listOf(folder)), rules),
-        )
-        assertNull(BackupQuestion.of(rows.filter { it.key in setOf("excluded", "both", "phone", "folder") }, complete, rules))
-        assertTrue(BackupQuestion.of(rows, complete, null)!!.blocked)
     }
 }

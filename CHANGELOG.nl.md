@@ -12,6 +12,7 @@
 
 ### Status
 - Als bestanden op je telefoon niet meer op de NAS staan, vraagt "Nu back-uppen" eerst of je die ook opnieuw wilt back-uppen, of alleen de nieuwe bestanden.
+- "Opnieuw back-uppen" zet geen bestanden meer in de wachtrij die geen back-up zou kopiëren, zoals video's terwijl Video's meenemen uit staat. De app zegt waarom.
 - De app zegt nu "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app", omdat de app niet weet wie een bestand heeft verwijderd.
 - Bestanden die van de telefoon én de NAS verdwenen zijn, gaan uit de lijst nadat je op OK tikt. Als een bestand dat je eerder hebt bevestigd later van beide verdwenen is, waarschuwt de app opnieuw.
 

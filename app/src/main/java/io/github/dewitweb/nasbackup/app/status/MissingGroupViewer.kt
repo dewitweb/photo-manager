@@ -226,4 +226,7 @@ internal val MissingBlock.text: Int
         MissingBlock.UNSUPPORTED -> R.string.missing_block_unsupported
         MissingBlock.FAILED -> R.string.missing_block_failed
         MissingBlock.EXCLUDED -> R.string.missing_block_excluded
+        MissingBlock.FOLDER_REMOVED -> R.string.missing_block_folder_removed
+        MissingBlock.VIDEOS_OFF -> R.string.missing_block_videos_off
+        MissingBlock.NO_ACCESS -> R.string.missing_block_no_access
     }

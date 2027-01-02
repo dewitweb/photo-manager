@@ -324,6 +324,12 @@
     <string name="missing_block_unsupported">The app cannot delete this file here. Nothing was done.</string>
     <string name="missing_block_failed">This did not succeed. Nothing was done.</string>
     <string name="missing_block_excluded">You excluded this file from the backup. Nothing was done.</string>
+    <string name="missing_block_folder_removed">The folder of this file is no longer in the settings, so no backup follows. Nothing was done.</string>
+    <string name="missing_block_videos_off">Include videos is off in the settings, so no backup of this file follows. Nothing was done.</string>
+    <string name="missing_block_no_access">The app has no access to this type of file on the phone, so no backup follows. Nothing was done.</string>
+    <string name="missing_skipped_folder_removed">Not backed up again: files from a folder that is no longer in the settings.</string>
+    <string name="missing_skipped_videos_off">Not backed up again: videos. Include videos is off in the settings.</string>
+    <string name="missing_skipped_no_access">Not backed up again: photos or videos the app has no access to.</string>
     <string name="status_show_differences">Differences between phone and NAS</string>
     <string name="diff_title">Differences between phone and NAS</string>
     <string name="diff_close">Close</string>
