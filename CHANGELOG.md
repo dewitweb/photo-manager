@@ -13,6 +13,7 @@
 ### Fixes
 - A full-screen photo or video stays open when you rotate the phone. Before, the app went back to the list.
 - After you rotate the phone, Back closes the full-screen photo first and then the open folder.
+- In the differences, Keep stays on the same file. Before, the text above the photo was about the next file and the buttons stopped working.
 - An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
 - Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
 - Test connection reports a backup folder with `.` or `..` in its path instead of crashing.

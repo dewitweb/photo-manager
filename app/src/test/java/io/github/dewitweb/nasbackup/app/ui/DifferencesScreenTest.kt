@@ -4,6 +4,8 @@
 package io.github.dewitweb.nasbackup.app.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -37,6 +41,13 @@ import io.github.dewitweb.nasbackup.app.status.DifferenceGroupState
 import io.github.dewitweb.nasbackup.app.status.DifferenceGroupViewer
 import io.github.dewitweb.nasbackup.app.status.DifferencesScreen
 import io.github.dewitweb.nasbackup.app.status.DifferencesUiState
+import io.github.dewitweb.nasbackup.app.status.DifferencesViewModel
+import io.github.dewitweb.nasbackup.app.status.MissingRestore
+import io.github.dewitweb.nasbackup.app.status.NasPreview
+import io.github.dewitweb.nasbackup.app.delete.CancelResult
+import io.github.dewitweb.nasbackup.app.delete.CloseResult
+import io.github.dewitweb.nasbackup.app.delete.EnqueueResult
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -212,6 +223,43 @@ class DifferencesScreenTest {
         compose.onNodeWithTag("diffAct:KEEP:u").performClick()
         compose.onNodeWithTag("diffGroupBack").performClick()
         assertEquals(listOf("${DiffAction.KEEP}:u", "close"), clicks)
+    }
+
+    @Test
+    fun regression_keep_leaves_the_banner_the_page_and_its_buttons_on_the_same_file() {
+        val snapshot = DiffSnapshot(1, 1, listOf(entry("a", DiffSide.PHONE_ONLY), entry("b", DiffSide.PHONE_ONLY)), scope = "nas-1")
+        val vm = DifferencesViewModel(
+            snapshots = flowOf(snapshot), refreshes = flowOf(DiffRefresh()), startRefresh = {}, intents = flowOf(emptyList()), waits = flowOf(null),
+            enqueueNas = { EnqueueResult.Queued(emptyList()) }, cancelIntent = { CancelResult.Cancelled }, closeReview = { _, _ -> CloseResult.CLOSED },
+            confirmArm = { true }, authoritative = { _, _, _, _, _ -> true }, check = { null }, restore = { MissingRestore() },
+            backUpAgain = { clicks += "backup:${it.key}"; null }, previewNas = { _, _ -> NasPreview() }, deletePhone = {},
+        )
+        compose.setContent {
+            LaunchedEffect(Unit) { vm.watch() }
+            val group by vm.group.collectAsState()
+            group?.let {
+                DifferenceGroupViewer(
+                    it, intents = emptyList(), onSelect = vm::select, onAct = vm::act, onShowSource = vm::showSource,
+                    onConfirmQueue = vm::confirmQueue, onDismissConfirm = vm::dismissConfirm, onClose = vm::close,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { vm.open(DiffSide.PHONE_ONLY) }
+
+        compose.onNodeWithTag("diffAct:KEEP:a").performClick()
+        compose.onNodeWithTag("viewerPage:a").assertIsDisplayed()
+        compose.onNodeWithTag("diffGroupPosition").assertTextEquals("1 van 2")
+        compose.onNodeWithTag("diffGroupMark:a").assertIsDisplayed()
+        compose.onNodeWithTag("diffAct:BACK_UP:a").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("backup:a"), clicks)
+
+        compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("diffGroupPosition").assertTextEquals("2 van 2")
+        compose.onNodeWithTag("diffAct:KEEP:b").performClick()
+        compose.onNodeWithTag("viewerPage:b").assertIsDisplayed()
+        compose.onNodeWithTag("diffGroupMark:b").assertIsDisplayed()
     }
 
     @Test
