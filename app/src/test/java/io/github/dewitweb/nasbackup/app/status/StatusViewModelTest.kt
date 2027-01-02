@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -470,5 +471,23 @@ class StatusViewModelTest {
         vm.retryFailedFiles()
         assertEquals(1, asked)
         assertEquals(1, started.size)
+    }
+
+    @Test
+    fun `regression - waiting and failed videos do not count while videos are off, also next to excluded files`() = runTest {
+        fun row(id: Int, status: BackupStatus) = BackupFileEntity("media:$id", "media", "u", "$id.mp4", "$id.mp4", 1, 1, 1, status)
+        val notTaken = MutableStateFlow(listOf(row(1, BackupStatus.PENDING), row(2, BackupStatus.FAILED)))
+        val vm = StatusViewModel(
+            settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 },
+            excluded = flowOf(listOf(row(3, BackupStatus.PENDING))), notTaken = notTaken,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        counts.value = listOf(count(BackupStatus.PENDING, 5, null), count(BackupStatus.FAILED, 1, null))
+        failed.value = listOf(row(2, BackupStatus.FAILED))
+        fun shown() = vm.state.value.run { listOf(pending, this.failed, failedFiles.size) }
+
+        assertEquals(listOf(3, 0, 0), shown())
+        notTaken.value = emptyList()
+        assertEquals(listOf(4, 1, 1), shown())
     }
 }

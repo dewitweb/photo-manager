@@ -338,6 +338,23 @@ class DifferencesHandoffTest {
     }
 
     @Test
+    fun `only waiting and failed videos that are not excluded are not taken, and only while videos are off`() = runBlocking {
+        fun waiting(key: String, name: String, folder: String = "DCIM", status: BackupStatus = BackupStatus.PENDING) =
+            row.copy(key = key, name = name, relativePath = "$folder/$name", status = status, remotePath = null)
+        db.files().upsert(
+            listOf(
+                waiting("media:2", "a.mp4"), waiting("media:3", "b.mp4", status = BackupStatus.FAILED), waiting("media:4", "c.jpg"),
+                waiting("media:5", "d.mp4", folder = "Other"), nasGone("media:6"),
+            ),
+        )
+        exclusions.setFolderExcluded("Other", true)
+        assertTrue(container.videosNotTaken.first().isEmpty())
+
+        repository.save(settings.copy(includeVideos = false))
+        assertEquals(setOf("media:2", "media:3"), container.videosNotTaken.first().map { it.key }.toSet())
+    }
+
+    @Test
     fun `unreadable exclusions block the question and queue nothing`() = runBlocking {
         db.files().upsert(listOf(nasGone("media:7")))
         val broken = object : DataStore<Preferences> {

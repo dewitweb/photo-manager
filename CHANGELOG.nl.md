@@ -17,7 +17,7 @@
 - Bestanden die van de telefoon én de NAS verdwenen zijn, gaan uit de lijst nadat je op OK tikt. Als een bestand dat je eerder hebt bevestigd later van beide verdwenen is, waarschuwt de app opnieuw.
 
 ### Oplossingen
-- Wachtende en mislukte bestanden van een extra map die je uit de instellingen hebt verwijderd, blijven niet meer meetellen op de Status-tab.
+- Wachtende en mislukte bestanden van een extra map die je uit de instellingen hebt verwijderd, en video's terwijl Video's meenemen uit staat, blijven niet meer meetellen op de Status-tab.
 - Een onderbroken terugzetactie kan verdergaan op Android 13 of ouder; eerder stopte die zonder melding.
 - Miniaturen van NAS-video's zonder Synology-miniatuur kunnen laden op Android 11 en 12.
 - Verbindingstest meldt een back-upmap met `.` of `..` in het pad in plaats van te sluiten.

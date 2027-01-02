@@ -17,7 +17,7 @@
 - Files gone from both the phone and the NAS leave the list after you tap OK. If a file you confirmed earlier is later gone from both, the app warns you again.
 
 ### Fixes
-- Pending and failed files of an extra folder you removed from the settings no longer stay in the counts of the Status tab.
+- Pending and failed files of an extra folder you removed from the settings, and videos while Include videos is off, no longer stay in the counts of the Status tab.
 - An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
 - Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
 - Test connection reports a backup folder with `.` or `..` in its path instead of crashing.

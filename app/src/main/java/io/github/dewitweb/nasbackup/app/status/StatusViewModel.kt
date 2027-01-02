@@ -89,6 +89,8 @@ class StatusViewModel(
     private val askFirst: suspend (NasSettings) -> BackupQuestion? = { null },
     /** Queues files whose NAS copy is missing for the next backup; null when nothing was queued as the exclusions cannot be read. */
     private val backUpAgain: suspend (List<String>) -> Int? = { 0 },
+    /** Waiting and failed files no backup takes with the settings now, other than the [excluded] ones: videos while they are off. */
+    notTaken: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
 ) : ViewModel() {
     private val _question = MutableStateFlow<BackupQuestion?>(null)
     val question: StateFlow<BackupQuestion?> = _question.asStateFlow()
@@ -154,6 +156,7 @@ class StatusViewModel(
         val reasons = if (state.waiting && queued != null) missingConditions(queued.constraints, device) else emptyList()
         state.copy(indexedNasPaths = count?.takeIf { it.first == settings?.scope }?.second, waitingReasons = reasons) to settings?.settings
     }.combine(excluded) { (state, settings), rows -> state.without(rows, settings) }
+        .combine(notTaken) { state, rows -> state.withoutNotTaken(rows) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0), StatusUiState(pending = null, failed = null))
 
     /** Takes the excluded [rows] out of the counts and the list; the counts can be a moment older than the rows. */
@@ -173,6 +176,17 @@ class StatusViewModel(
             excluded = left(noBackup.size, BackupStatus.NAS_GONE),
             excludedNasGone = byStatus[BackupStatus.NAS_GONE] ?: 0,
             excludedInOtherFolder = elsewhere,
+            failedFiles = failedFiles.filterNot { it.key in keys },
+        )
+    }
+
+    private fun StatusUiState.withoutNotTaken(rows: List<BackupFileEntity>): StatusUiState {
+        if (rows.isEmpty()) return this
+        val keys = rows.mapTo(HashSet()) { it.key }
+        fun left(count: Int?, status: BackupStatus) = count?.let { (it - rows.count { row -> row.status == status }).coerceAtLeast(0) }
+        return copy(
+            pending = left(pending, BackupStatus.PENDING),
+            failed = left(failed, BackupStatus.FAILED),
             failedFiles = failedFiles.filterNot { it.key in keys },
         )
     }

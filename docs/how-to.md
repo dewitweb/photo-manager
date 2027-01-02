@@ -60,7 +60,7 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 4. Automatic and started backups also wait while the battery is low; Android decides when the battery is low. While a backup you started waits, the Status tab shows the reason, such as a low battery, missing Wi-Fi or missing charging.
 
 ### Monitor progress
-- **Status** tab shows how many files are pending, in progress, done, or failed. Pending and failed files of an extra folder that you removed from the settings do not count, because no backup handles them. They count again when you add the folder again.
+- **Status** tab shows how many files are pending, in progress, done, or failed. Pending and failed files of an extra folder that you removed from the settings do not count, because no backup handles them. The same applies to videos while **Include videos** is off. They count again when you add the folder again or turn on the setting.
 - Notifications show backup progress in the background.
 - If backup needs attention, check the notification **Backup needs attention** for details (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable).
 

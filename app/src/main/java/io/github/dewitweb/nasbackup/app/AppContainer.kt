@@ -89,6 +89,8 @@ import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import io.github.dewitweb.nasbackup.app.update.UpdatePlatform
 import io.github.dewitweb.nasbackup.app.update.UpdatePrefs
 import io.github.dewitweb.nasbackup.core.backup.Sha256
+import io.github.dewitweb.nasbackup.core.media.MediaKind
+import io.github.dewitweb.nasbackup.core.media.MediaTypes
 import io.github.dewitweb.nasbackup.core.media.NasBrowser
 import io.github.dewitweb.nasbackup.core.media.NasDeleter
 import io.github.dewitweb.nasbackup.core.media.NasTreeWalker
@@ -1301,6 +1303,16 @@ class AppContainer(private val context: Context) {
             .mapNotNullTo(HashSet()) { it.backupBlock(current, canReadImages(), canReadVideos()) }
     }
 
+    /** Videos waiting for a backup, or failed, while videos are off in the settings; not the excluded ones. The rows are only read then. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal val videosNotTaken: Flow<List<BackupFileEntity>>
+        get() = settings.settings.map { it.includeVideos }.distinctUntilChanged().flatMapLatest { include ->
+            if (include) flowOf(emptyList())
+            else combine(database.files().withoutBackup(MediaStoreScanner.SOURCE), shownExclusions) { rows, rules ->
+                rows.filter { it.status != BackupStatus.NAS_GONE && MediaTypes.kindOf(it.name) == MediaKind.VIDEO && !rules.excludes(it) }
+            }
+        }.flowOn(Dispatchers.Default)
+
     /** What to ask before a backup the user starts; null when no phone file it handles misses its NAS copy. */
     internal suspend fun backupQuestion(current: NasSettings): BackupQuestion? = withContext(Dispatchers.IO) {
         val rows = database.files().missingOnNas()
@@ -1725,6 +1737,7 @@ class AppContainer(private val context: Context) {
             conditions = DeviceConditionsMonitor(context).observe(),
             askFirst = ::backupQuestion,
             backUpAgain = ::backUpMissingAgain,
+            notTaken = videosNotTaken,
         )
     }
 
