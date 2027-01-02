@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.core.testing
 
+import io.github.dewitweb.nasbackup.core.remote.ChangeFailedException
 import io.github.dewitweb.nasbackup.core.remote.ChangeRefusedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -224,11 +225,11 @@ class FakeNas {
             change(Change.MOVE_FILE) {
                 val source = follow(from, last = false)
                 val target = follow(to, last = false)
-                if (parent(target) !in dirs) throw RemoteFsException("no such directory: $to")
+                if (parent(target) !in dirs) throw ChangeFailedException("no such directory: $to")
                 val data = files.remove(source)
                 // Like a real server this moves a link itself. Moving a folder is not supported here.
                 if (data != null) files[target] = data
-                else links[target] = links.remove(source) ?: throw RemoteFsException("no such file: $from")
+                else links[target] = links.remove(source) ?: throw ChangeFailedException("no such file: $from")
                 times.remove(source)?.let { times[target] = it }
                 touch(parent(source))
                 touch(parent(target))
@@ -237,8 +238,8 @@ class FakeNas {
 
         override fun makeDir(path: String) = change(Change.MAKE_DIR) {
             val real = follow(path, last = false)
-            if (exists(real)) throw RemoteFsException("already exists: $path")
-            if (parent(real) !in dirs) throw RemoteFsException("no such directory: $path")
+            if (exists(real)) throw ChangeFailedException("already exists: $path")
+            if (parent(real) !in dirs) throw ChangeFailedException("no such directory: $path")
             dirs += real
             touch(real)
             touch(parent(real))
@@ -246,8 +247,8 @@ class FakeNas {
 
         override fun removeEmptyDir(path: String) = change(Change.REMOVE_EMPTY_DIR) {
             val real = follow(path, last = false)
-            if (real !in dirs) throw RemoteFsException("not a folder: $path")
-            if ((files.keys + dirs + links.keys).any { it.startsWith("$real/") }) throw RemoteFsException("not empty: $path")
+            if (real !in dirs) throw ChangeFailedException("not a folder: $path")
+            if ((files.keys + dirs + links.keys).any { it.startsWith("$real/") }) throw ChangeFailedException("not empty: $path")
             dirs -= real
             times.remove(real)
             touch(parent(real))

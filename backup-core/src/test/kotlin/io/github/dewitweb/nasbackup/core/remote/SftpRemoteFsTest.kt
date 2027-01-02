@@ -329,6 +329,21 @@ class SftpRemoteFsTest {
     }
 
     @Test
+    fun `an error that the NAS answered is told apart from no answer`() {
+        write("/a.jpg", byteArrayOf(1))
+        val answered = listOf(2, 3, 4, 5, 6, 7, 8, 11, 18, 99).filter { status ->
+            server.moveStatus = status
+            failure { fs.moveFile("/a.jpg", "/b.jpg") } is ChangeFailedException
+        }
+        assertEquals(listOf(2, 3, 4, 11), answered)
+        server.moveStatus = null
+        assertTrue(failure { fs.moveFile("/none.jpg", "/b.jpg") } is ChangeFailedException)
+        assertTrue(failure { fs.moveFile("/a.jpg", "/none/a.jpg") } is ChangeFailedException)
+        server.close()
+        assertFalse(failure { fs.moveFile("/a.jpg", "/b.jpg") } is ChangeFailedException)
+    }
+
+    @Test
     fun `a lost connection is unknown, before and after the change`() {
         for (drop in TestSftpServer.Drop.entries) {
             val dir = root.resolve(drop.name).createDirectories()
@@ -337,7 +352,8 @@ class SftpRemoteFsTest {
             val done = drop == TestSftpServer.Drop.AFTER
             fun lost(request: (SftpRemoteFs) -> Unit) = SftpRemoteFs.connect(server.config()).use { connection ->
                 server.dropOnChange = drop
-                assertFalse(failure { request(connection) } is ChangeRefusedException)
+                val error = failure { request(connection) }
+                assertFalse(error is ChangeRefusedException || error is ChangeFailedException)
                 server.dropOnChange = null
             }
             lost { it.moveFile("/$drop/a.jpg", "/$drop/b.jpg") }

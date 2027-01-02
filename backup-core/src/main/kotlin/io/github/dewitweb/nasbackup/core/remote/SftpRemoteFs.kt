@@ -111,8 +111,9 @@ class SftpRemoteFs internal constructor(
         try {
             request()
         } catch (e: SFTPException) {
-            if (e.statusCode !in refusals) throw e
-            throw ChangeRefusedException("SFTP $operation refused: ${e.statusCode} ${e.message}", e)
+            if (e.statusCode in refusals) throw ChangeRefusedException("SFTP $operation refused: ${e.statusCode} ${e.message}", e)
+            if (e.statusCode !in ANSWERS) throw e
+            throw ChangeFailedException("SFTP $operation failed: ${e.statusCode} ${e.message}", e)
         }
     }
 
@@ -189,6 +190,17 @@ class SftpRemoteFs internal constructor(
          * second step can leave both names, so those replies prove nothing here.
          */
         private val MOVE_REFUSALS = setOf(Response.StatusCode.OP_UNSUPPORTED)
+
+        /**
+         * Errors that only the NAS gives, after it handled the request. Not UNKNOWN: sshj also uses that for a timeout and a
+         * lost connection.
+         */
+        private val ANSWERS = setOf(
+            Response.StatusCode.FAILURE,
+            Response.StatusCode.NO_SUCH_FILE,
+            Response.StatusCode.PERMISSION_DENIED,
+            Response.StatusCode.FILE_ALREADY_EXISTS,
+        )
 
         private inline fun <T> wrap(operation: String, block: () -> T): T = try {
             block()

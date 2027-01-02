@@ -69,7 +69,7 @@ interface RemoteFs : AutoCloseable {
      * Never overwrites, copies, makes folders or removes anything as a fallback. Something already at [to], also a link,
      * is refused before the request. The caller must check with [lstat] that [from] is a normal file: a folder or a link
      * would be moved too. Only [ChangeRefusedException] tells that nothing changed; after any other failure the file can
-     * be at [from], at [to] or at both.
+     * be at [from], at [to] or at both. After [ChangeFailedException] a look at both places tells which.
      */
     fun moveFile(from: String, to: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a move")
 
@@ -96,6 +96,12 @@ class RemoveRefusedException(message: String, cause: Throwable? = null) : Remote
  * proves it, or the target of a move already existed and no request was sent.
  */
 class ChangeRefusedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
+
+/**
+ * The NAS answered a move, new folder or folder remove with an error that does not prove that nothing changed. But the
+ * request is over: what the same connection shows after this is the result, and the NAS changes nothing later.
+ */
+class ChangeFailedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 
 class AuthenticationFailedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 
