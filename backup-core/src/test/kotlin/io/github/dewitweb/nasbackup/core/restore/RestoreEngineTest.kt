@@ -9,6 +9,7 @@ import io.github.dewitweb.nasbackup.core.backup.VerificationFailedException
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import io.github.dewitweb.nasbackup.core.testing.OldAndroidInputStream
 import io.github.dewitweb.nasbackup.core.testing.TestSftpServer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -64,6 +65,25 @@ class RestoreEngineTest {
         assertTrue(result.resumedFrom > 0)
         assertEquals(data.size - result.resumedFrom, result.bytesReceived)
         assertArrayEquals(data, target.destination.readBytes())
+    }
+
+    @Test
+    fun `regression - resumes on an Android version without the newer methods of InputStream`() {
+        nas.put(remotePath, data)
+        assertThrows<IllegalStateException> { restore(target()) { received, _ -> check(received < 100_000) { "abort" } } }
+        val real = target()
+        val target = object : RestoreTarget by real {
+            override fun openRead(): InputStream = OldAndroidInputStream(real.openRead())
+        }
+        val base = nas.connect()
+        val old = object : RemoteFs by base {
+            override fun openRead(path: String, offset: Long): InputStream = OldAndroidInputStream(base.openRead(path, offset))
+        }
+
+        val result = restore(target, expected = Sha256.of(data), fs = old)
+
+        assertTrue(result.resumedFrom > 0)
+        assertArrayEquals(data, real.destination.readBytes())
     }
 
     @Test
