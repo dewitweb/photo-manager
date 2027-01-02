@@ -48,9 +48,10 @@ data class BackupQuestion(val keys: List<String>, val blocked: Boolean = false) 
 @Composable
 fun BackupQuestionDialog(question: BackupQuestion, onAnswer: (BackupAnswer) -> Unit) {
     val count = question.keys.size
+    val text = if (question.blocked) R.plurals.backup_question_text_blocked else R.plurals.backup_question_text
     ChoiceDialog(
         title = pluralStringResource(R.plurals.backup_question_title, count, count),
-        message = pluralStringResource(R.plurals.backup_question_text, count, count),
+        message = pluralStringResource(text, count, count),
         choices = listOf(
             DialogChoice(
                 pluralStringResource(R.plurals.backup_question_everything, count, count), "backupEverything",

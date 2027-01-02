@@ -278,6 +278,10 @@
         <item quantity="one">Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
         <item quantity="other">Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
     </plurals>
+    <plurals name="backup_question_text_blocked">
+        <item quantity="one">Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen?</item>
+        <item quantity="other">Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen?</item>
+    </plurals>
     <plurals name="backup_question_everything">
         <item quantity="one">Ook dit bestand back-uppen</item>
         <item quantity="other">Ook deze %1$d back-uppen</item>

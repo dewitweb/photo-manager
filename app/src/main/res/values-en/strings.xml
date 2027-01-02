@@ -278,6 +278,10 @@
         <item quantity="one">It is still on your phone. Do you want to back it up again? New files are backed up in both cases.</item>
         <item quantity="other">They are still on your phone. Do you want to back them up again? New files are backed up in both cases.</item>
     </plurals>
+    <plurals name="backup_question_text_blocked">
+        <item quantity="one">It is still on your phone. Do you want to back it up again?</item>
+        <item quantity="other">They are still on your phone. Do you want to back them up again?</item>
+    </plurals>
     <plurals name="backup_question_everything">
         <item quantity="one">Also back up this file</item>
         <item quantity="other">Also back up these %1$d</item>
