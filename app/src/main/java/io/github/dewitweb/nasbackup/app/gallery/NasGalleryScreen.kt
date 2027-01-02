@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,7 +36,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QuestionMark
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,9 +49,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +64,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.indexing.NasIndexProgress
@@ -67,6 +75,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreState
 import io.github.dewitweb.nasbackup.app.restore.RestoreStatus
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.core.media.NasMedia
+import kotlinx.coroutines.launch
 
 @Composable
 fun NasGalleryScreen(
@@ -102,10 +111,43 @@ fun NasGalleryScreen(
     onDiscardIndex: (String, Long) -> Unit = { _, _ -> },
     /** Off while a full-screen viewer covers the gallery: after a recreation the gallery would get Back before the viewer. */
     backEnabled: Boolean = true,
+    /** Reads the NAS again; unlike [onRetry], which goes on where loading failed. */
+    onRefresh: () -> Unit = {},
+    /** Whether the list is at its top; null when this screen is no longer shown. */
+    onPlace: (Boolean?) -> Unit = {},
+    /** Whether a full-screen viewer covers the gallery. */
+    onCovered: (Boolean) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmIndex by remember { mutableStateOf<String?>(null) }
     var discardIndex by remember { mutableStateOf<NasIndexRun?>(null) }
+    // A list that is loaded as a whole starts at the top, as does another view or folder.
+    val gridState = key(state.continuous, state.path, state.loading) { rememberLazyGridState() }
+    val scope = rememberCoroutineScope()
+    var scrollAfterRefresh by remember { mutableStateOf(false) }
+    var refreshesSeen by remember { mutableIntStateOf(state.refreshCount) }
+    var autoRefreshesSeen by remember { mutableIntStateOf(state.autoRefreshCount) }
+    LaunchedEffect(gridState) { scrollAfterRefresh = false }
+    LaunchedEffect(state.refreshCount, state.autoRefreshCount) {
+        val refreshed = state.refreshCount != refreshesSeen
+        // New items come above the first one shown, so the top is scrolled to once they are in.
+        val toTop = refreshed && scrollAfterRefresh || state.autoRefreshCount != autoRefreshesSeen
+        if (refreshed) scrollAfterRefresh = false
+        refreshesSeen = state.refreshCount
+        autoRefreshesSeen = state.autoRefreshCount
+        if (toTop) gridState.scrollToItem(0)
+    }
+    LaunchedEffect(backEnabled) { onCovered(!backEnabled) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(gridState, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                snapshotFlow { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 }.collect { onPlace(it) }
+            } finally {
+                onPlace(null)
+            }
+        }
+    }
     BackHandler(enabled = backEnabled && state.canGoUp, onBack = onUp)
     BackHandler(enabled = backEnabled && state.selection.active, onBack = onCancelSelection)
     val tiles = NasTileActions(
@@ -138,7 +180,14 @@ fun NasGalleryScreen(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp),
             )
-            IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, stringResource(R.string.gallery_nas_refresh)) }
+            // A refresh ends the selection.
+            if (!state.selection.active) {
+                RefreshButton(state.refreshing, "nas", R.string.gallery_nas_refresh) {
+                    scrollAfterRefresh = true
+                    scope.launch { gridState.scrollToItem(0) }
+                    onRefresh()
+                }
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.nas_index_menu)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -196,16 +245,18 @@ fun NasGalleryScreen(
         restore?.let { RestoreStatus(it, onDismissRestoreFinished) }
         NasRestoreMessage(state.restore, onDismissRestore)
         state.restore.confirm?.let { RestoreConfirmDialog(it, onConfirmRestore, onDismissRestore) }
+        state.refreshError?.takeIf { !state.selection.active }?.let { NasErrorMessage(it, onRefresh, onOpenSettings) }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, tiles, onLoadMore, onRetry, onOpenSettings)
+            state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, tiles, gridState, onLoadMore, onRetry, onOpenSettings) { scrollAfterRefresh = false }
             state.error != null -> NasErrorMessage(state.error, onRetry, onOpenSettings)
             state.continuous -> Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null && state.folder.folders.isEmpty() && state.folder.media.isEmpty() ->
                 Text(stringResource(R.string.gallery_nas_empty), Modifier.padding(16.dp))
             state.folder != null -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(96.dp),
-                modifier = Modifier.fillMaxSize().testTag("nasGrid"),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().onUserDrag { scrollAfterRefresh = false }.testTag("nasGrid"),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -226,13 +277,16 @@ fun NasGalleryScreen(
 private fun ContinuousGrid(
     state: NasGalleryState,
     tiles: NasTileActions,
+    gridState: LazyGridState,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onDrag: () -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(96.dp),
-        modifier = Modifier.fillMaxSize().testTag("nasGrid"),
+        state = gridState,
+        modifier = Modifier.fillMaxSize().onUserDrag(onDrag).testTag("nasGrid"),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -249,7 +303,8 @@ private fun ContinuousGrid(
         when {
             state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) { NasErrorMessage(state.error, onRetry, onOpenSettings) }
             !state.endReached -> item(key = "more:${state.sections.size}", span = { GridItemSpan(maxLineSpan) }) {
-                LaunchedEffect(state.sections.size) { onLoadMore() }
+                // A renewed list can have as many months as the old one.
+                LaunchedEffect(state.sections.size, state.refreshCount, state.autoRefreshCount) { onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(16.dp).testTag("nasLoadingMore"), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }

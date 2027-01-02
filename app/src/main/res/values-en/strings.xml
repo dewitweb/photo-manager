@@ -245,6 +245,8 @@
         <item quantity="one">The backed up file is still on the NAS.</item>
         <item quantity="other">All %1$d backed up files are still on the NAS.</item>
     </plurals>
+    <string name="status_verified_today">Checked at %1$s.</string>
+    <string name="status_verified_on">Checked on %1$s at %2$s.</string>
     <string name="status_verify_nothing">There are no backed up files to check.</string>
     <plurals name="status_verify_missing">
         <item quantity="one">1 file is missing on the NAS. It will only be backed up again if you choose.</item>

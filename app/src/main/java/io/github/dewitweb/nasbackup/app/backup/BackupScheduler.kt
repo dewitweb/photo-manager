@@ -15,6 +15,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import java.util.concurrent.TimeUnit
@@ -80,6 +81,10 @@ class BackupScheduler(private val workManager: WorkManager) {
 
         /** Scheduling, refreshing and cancelling the periodic backup one at a time, also from different screens. */
         private val lock = Any()
+
+        /** Whether a backup runs, or an on-demand one waits for its conditions; a planned one always waits for its next time. */
+        fun busy(works: List<WorkInfo>): Boolean =
+            works.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED && TAG_NOW in it.tags }
 
         fun constraints(settings: NasSettings): Constraints = Constraints.Builder()
             .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

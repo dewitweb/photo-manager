@@ -320,11 +320,17 @@ class DbBackupService(
     ): ConfigImportResult {
         val ticket = operations?.let { it.tryEnter() ?: throw UpdatePendingException() }
         try {
-            if (!runLock.tryLock()) {
-                onWaiting()
-                withTimeoutOrNull(IMPORT_WAIT_MS) { runLock.lock() } ?: throw ConfigImportBusyException()
-            }
+            var locked = runLock.tryLock()
             try {
+                if (!locked) {
+                    onWaiting()
+                    // Set inside the time limit, which can end right after the lock was obtained.
+                    withTimeoutOrNull(IMPORT_WAIT_MS) {
+                        runLock.lock()
+                        locked = true
+                    }
+                    if (!locked) throw ConfigImportBusyException()
+                }
                 val before = settings.current()
                 val oldLanguage = language()
                 val applied = settings.applyConfig(saved, groups, expectedGeneration)
@@ -355,7 +361,7 @@ class DbBackupService(
                     languageFailed = languageFailed,
                 )
             } finally {
-                runLock.unlock()
+                if (locked) runLock.unlock()
             }
         } finally {
             ticket?.close()

@@ -60,11 +60,15 @@ class BackupWorker(
             if (!conditionsMet(container.settings.current())) return@withContext conditionsNotMet()
             setForeground(foregroundInfo(0, 0, null))
             val dbBackup = container.dbBackup
-            val result = runForCurrentTarget(
-                dbBackup.runLock, container.settings.settings,
-                // The progress of the stopped run says nothing about the new target.
-                onRestart = { showProgress(0, 0, null) },
-            ) { settings -> backUp(dbBackup, settings) }
+            val result = try {
+                runForCurrentTarget(
+                    dbBackup.runLock, container.settings.settings,
+                    // The progress of the stopped run says nothing about the new target.
+                    onRestart = { showProgress(0, 0, null) },
+                ) { settings -> backUp(dbBackup, settings) }
+            } finally {
+                container.nasPhotoChanges.onRunEnded()
+            }
             // The NAS was reachable: queued NAS deletes may go on now (nothing starts when none is queued).
             if (result is Result.Success) container.kickNasDeletes()
             result
@@ -106,7 +110,7 @@ class BackupWorker(
         }
         // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
         if (outcome is BackupOutcome.Finished) {
-            container.nasVerifier().verify(settings)
+            container.checkNas(settings)
             val db = dbBackup.backupIfDueLocked(settings)
             if (db is DbBackupResult.Failed) notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_backup_failed_notification))
             if (db is DbBackupResult.ConfigFailed || db is DbBackupResult.PublishedWithoutConfig) {

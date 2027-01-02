@@ -3,6 +3,7 @@
 
 package io.github.dewitweb.nasbackup.app.status
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,14 +18,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.dewitweb.nasbackup.app.R
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun StatusScreen(
@@ -151,7 +167,12 @@ fun StatusScreen(
             ) { Text(stringResource(if (state.verifying) R.string.status_verifying else R.string.status_verify_nas)) }
         }
         if (verifyLine.isNotEmpty()) {
-            item { Text(verifyLine, Modifier.testTag("verifyResult")) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(verifyLine, Modifier.testTag("verifyResult"))
+                    state.verifiedAt?.let { Text(verifiedAtText(it), Modifier.testTag("verifiedAt"), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
         }
         item {
             OutlinedButton(onClick = onShowDifferences, modifier = Modifier.testTag("showDifferences")) {
@@ -197,6 +218,38 @@ internal fun verifyText(result: VerifyResult, losses: VerifyLosses = VerifyLosse
     }
     VerifyResult.Unreachable -> stringResource(R.string.status_verify_unreachable)
     VerifyResult.NeedsUser -> stringResource(R.string.status_verify_needs_user)
+}
+
+/** When a check ended: the time, and the date when that was not today. Read again when the user comes back to the app and when a new day starts. */
+@Composable
+internal fun verifiedAtText(millis: Long, clock: () -> Long = System::currentTimeMillis): String {
+    var now by remember(millis) { mutableLongStateOf(clock()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { now = clock() }
+    val zone = ZoneId.systemDefault()
+    LaunchedEffect(now, zone) {
+        delay(millisToNextDay(now, zone))
+        now = clock()
+    }
+    return verifiedAtText(
+        Instant.ofEpochMilli(millis).atZone(zone).toLocalDateTime(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate(),
+        hours24 = DateFormat.is24HourFormat(LocalContext.current),
+    )
+}
+
+/** From [now] to the start of the next day in [zone]; a day is not always 24 hours and does not always start at 0:00. */
+internal fun millisToNextDay(now: Long, zone: ZoneId): Long =
+    Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - now
+
+@Composable
+internal fun verifiedAtText(at: LocalDateTime, today: LocalDate, hours24: Boolean): String {
+    fun format(pattern: String) = at.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+    // The sentence has its own full stop, also after "p.m.".
+    val time = format(if (hours24) "HH:mm" else "h:mm a").removeSuffix(".")
+    return if (at.toLocalDate() == today) {
+        stringResource(R.string.status_verified_today, time)
+    } else {
+        stringResource(R.string.status_verified_on, format("d MMMM"), time)
+    }
 }
 
 @Composable

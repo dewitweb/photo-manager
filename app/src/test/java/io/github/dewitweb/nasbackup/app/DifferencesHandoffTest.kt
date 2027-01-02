@@ -75,6 +75,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -409,7 +410,8 @@ class DifferencesHandoffTest {
             until(VerifyLosses(missing = 1, excluded = 1, unnamed = 1))
         } finally {
             watching.cancelAndJoin()
-            vm.viewModelScope.cancel()
+            // Its work on other threads may still use Main, which must be over before Main is reset.
+            withTimeout(10_000) { vm.viewModelScope.coroutineContext.job.cancelAndJoin() }
             Dispatchers.resetMain()
         }
     }

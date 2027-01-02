@@ -10,11 +10,13 @@ import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
 import io.github.dewitweb.nasbackup.app.backup.NasCheck
+import io.github.dewitweb.nasbackup.app.backup.CompleteNasCheck
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.StatusCount
+import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
@@ -605,5 +607,80 @@ class StatusViewModelTest {
         assertEquals(listOf(3, 0, 0), shown())
         notTaken.value = emptyList()
         assertEquals(listOf(4, 1, 1), shown())
+    }
+
+    private val shared = MutableStateFlow<CompleteNasCheck?>(null)
+
+    private fun complete(checked: Int, number: Long, of: NasSettings = complete) =
+        CompleteNasCheck(NasCheck(VerifyResult.Checked(checked, 0)), of.deleteScope(), number, endedAt = number * 1_000)
+
+    private fun sharing(verify: suspend (NasSettings) -> NasCheck) =
+        StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, verify, computeDispatcher = UnconfinedTestDispatcher(), checks = shared)
+
+    @Test
+    fun `a check started by anything is shown, also one from before the screen opened, but not for other settings`() = runTest {
+        shared.value = complete(5, 1)
+        settings.value = complete
+        val vm = sharing { error("not asked") }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertEquals(5, vm.state.value.onNasAtVerification)
+
+        shared.value = complete(6, 2)
+        assertEquals(6, vm.state.value.onNasAtVerification)
+        assertEquals(VerifyResult.Checked(6, 0), vm.state.value.verifyResult)
+
+        val other = complete.copy(photoBaseDir = "/other")
+        shared.value = complete(7, 3, other)
+        assertEquals(6, vm.state.value.onNasAtVerification)
+        shared.value = complete(8, 4)
+        settings.value = other
+        assertNull(vm.state.value.onNasAtVerification)
+        settings.value = complete
+        assertNull(vm.state.value.verifyResult)
+    }
+
+    @Test
+    fun `regression - a complete check is shown with the time it ended, a failure without a time`() = runTest {
+        shared.value = complete(5, 1)
+        settings.value = complete
+        var next: () -> NasCheck = { NasCheck(VerifyResult.Unreachable) }
+        val vm = sharing { next() }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertEquals(1_000L, vm.state.value.verifiedAt)
+
+        vm.verifyNas()
+        assertEquals(VerifyResult.Unreachable, vm.state.value.verifyResult)
+        assertNull(vm.state.value.verifiedAt)
+
+        next = { complete(6, 2).also { shared.value = it }.check }
+        vm.verifyNas()
+        assertEquals(VerifyResult.Checked(6, 0), vm.state.value.verifyResult)
+        assertEquals(2_000L, vm.state.value.verifiedAt)
+        shared.value = complete(7, 3)
+        assertEquals(3_000L, vm.state.value.verifiedAt)
+        settings.value = complete.copy(photoBaseDir = "/other")
+        assertNull(vm.state.value.verifiedAt)
+    }
+
+    @Test
+    fun `a failure of the button is told until the next complete check, and no older one replaces the newest`() = runTest {
+        settings.value = complete
+        val answers = ArrayDeque<CompletableDeferred<NasCheck>>()
+        val vm = sharing { CompletableDeferred<NasCheck>().also(answers::add).await() }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        vm.verifyNas()
+        shared.value = complete(5, 1)
+        assertNull(vm.state.value.verifyResult)
+        answers.removeFirst().complete(NasCheck(VerifyResult.Unreachable))
+        assertEquals(VerifyResult.Unreachable, vm.state.value.verifyResult)
+        assertNull(vm.state.value.onNasAtVerification)
+        shared.value = complete(6, 3)
+        assertEquals(VerifyResult.Checked(6, 0), vm.state.value.verifyResult)
+
+        vm.verifyNas()
+        shared.value = complete(9, 5)
+        answers.removeFirst().complete(NasCheck(VerifyResult.Checked(8, 0)))
+        assertEquals(9, vm.state.value.onNasAtVerification)
+        assertFalse(vm.state.value.verifying)
     }
 }

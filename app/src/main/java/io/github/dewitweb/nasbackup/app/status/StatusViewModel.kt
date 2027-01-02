@@ -8,13 +8,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import io.github.dewitweb.nasbackup.app.backup.BackupWorker
+import io.github.dewitweb.nasbackup.app.backup.CompleteNasCheck
 import io.github.dewitweb.nasbackup.app.backup.NasCheck
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
+import io.github.dewitweb.nasbackup.app.backup.checkScope
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.IMPORT_UNSETTLED
 import io.github.dewitweb.nasbackup.app.data.StatusCount
-import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
@@ -62,8 +63,10 @@ data class StatusUiState(
     val waitingReasons: List<WaitingReason> = emptyList(),
     val failedFiles: List<BackupFileEntity> = emptyList(),
     val verifying: Boolean = false,
-    /** Result of the last "check NAS", until the next check. */
+    /** Result of the last complete NAS check or of the last tap on "check NAS", until the next one. */
     val verifyResult: VerifyResult? = null,
+    /** When the complete check of [verifyResult] ended; null without one, also when [verifyResult] is a failure. */
+    val verifiedAt: Long? = null,
     /** What the files that [verifyResult] did not find on the NAS are now. */
     val verifyLosses: VerifyLosses = VerifyLosses(),
     /** False when a file [verifyResult] did not find was only gone from the NAS; then no result is told when none is left. */
@@ -121,6 +124,8 @@ class StatusViewModel(
     gone: Flow<GoneFiles> = flowOf(GoneFiles()),
     /** Maps the missing files of a check to [VerifyLosses]; off the main thread. */
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** The newest complete NAS check, whatever started it; one that [verifyNas] runs is in it before that returns. */
+    private val checks: StateFlow<CompleteNasCheck?> = MutableStateFlow(null),
 ) : ViewModel() {
     private val _question = MutableStateFlow<BackupQuestion?>(null)
     val question: StateFlow<BackupQuestion?> = _question.asStateFlow()
@@ -129,26 +134,22 @@ class StatusViewModel(
     private var starting = false
 
     private val verification = MutableStateFlow(Verification())
+
+    /** The last one of [checks] that was shown, or that ended before a result of the button. Main thread only. */
+    private var taken: CompleteNasCheck? = null
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
 
     init {
         viewModelScope.launch {
             settings.collect { settings ->
-                val scope = if (settings.problems().isEmpty()) {
-                    try {
-                        settings.deleteScope()
-                    } catch (_: IllegalArgumentException) {
-                        null
-                    }
-                } else {
-                    null
-                }
+                val scope = settings.checkScope()
                 val previous = currentSettings.value
                 val changed = previous != null && previous.scope != scope
                 if (changed) verification.value = verification.value.copy(onNasAtVerification = null, check = null)
                 currentSettings.value = SettingsSnapshot(settings, scope, (previous?.generation ?: 0L) + if (changed) 1L else 0L)
             }
         }
+        viewModelScope.launch { combine(checks, currentSettings) { _, _ -> }.collect { takeNewest() } }
     }
 
     /** The queued on-demand backup, if any; its constraints decide which conditions it waits for. */
@@ -189,6 +190,7 @@ class StatusViewModel(
             failedFiles = failed.filter { sources != null && it.source in sources },
             verifying = v.running,
             verifyResult = v.check?.result,
+            verifiedAt = v.endedAt.takeIf { v.check?.result is VerifyResult.Checked },
             verifyLosses = losses,
             verifyAllBothGone = v.check?.facts.orEmpty().filterNot { it.present }.all { it.status == BackupStatus.BOTH_GONE },
         )
@@ -297,11 +299,29 @@ class StatusViewModel(
             // A check that ends after the NAS scope changed stores no result; running still ends.
             if (current == null || current.scope != snapshot.scope || current.generation != snapshot.generation) {
                 verification.value = Verification()
+                takeNewest()
                 return@launch
             }
-            val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
-            verification.value = Verification(check = check, onNasAtVerification = count, generation = snapshot.generation)
+            val newest = checks.value?.takeIf { it.scope == snapshot.scope }
+            taken = newest
+            // A failure is told; a newer check than this one may be complete by now.
+            if (result is VerifyResult.Checked && newest != null) show(newest.check, snapshot.generation, newest.endedAt) else show(check, snapshot.generation)
         }
+    }
+
+    /** Shows the newest complete check of the NAS set up now, once; while the button's check runs, that one comes first. */
+    private fun takeNewest() {
+        val newest = checks.value ?: return
+        val current = currentSettings.value ?: return
+        if (newest === taken || newest.scope != current.scope || verification.value.running) return
+        taken = newest
+        show(newest.check, current.generation, newest.endedAt)
+    }
+
+    private fun show(check: NasCheck, generation: Long, endedAt: Long? = null) {
+        val result = check.result
+        val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
+        verification.value = Verification(check = check, onNasAtVerification = count, generation = generation, endedAt = endedAt)
     }
 
     private data class SettingsSnapshot(val settings: NasSettings, val scope: String?, val generation: Long)
@@ -311,6 +331,7 @@ class StatusViewModel(
         val check: NasCheck? = null,
         val onNasAtVerification: Int? = null,
         val generation: Long? = null,
+        val endedAt: Long? = null,
     )
 
     private companion object {

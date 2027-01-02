@@ -4,6 +4,7 @@
 package io.github.dewitweb.nasbackup.app.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,7 +143,7 @@ fun PhoneGalleryScreen(
         } else {
             ViewModeBar(state.byFolder, onViewChange, state.folderSortDescending, onToggleSort) {
                 if (hasMediaPermission && !state.noPermission) {
-                    RefreshButton(state.refreshing) {
+                    RefreshButton(state.refreshing, "phone", R.string.gallery_phone_refresh) {
                         // Items come first, so the top is scrolled to again once the scan has put them in.
                         scrollAfterScan = true
                         scope.launch { scrollToTop(listShown, gridState, listState) }
@@ -179,7 +180,7 @@ private suspend fun scrollToTop(list: Boolean, grid: LazyGridState, listState: L
 }
 
 /** Calls [onDrag] when the finger moves over the content; only observes, so scrolling is not affected. */
-private fun Modifier.onUserDrag(onDrag: () -> Unit): Modifier = pointerInput(Unit) {
+internal fun Modifier.onUserDrag(onDrag: () -> Unit): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -189,14 +190,14 @@ private fun Modifier.onUserDrag(onDrag: () -> Unit): Modifier = pointerInput(Uni
 }
 
 @Composable
-private fun RefreshButton(refreshing: Boolean, onRefresh: () -> Unit) {
+internal fun RefreshButton(refreshing: Boolean, tag: String, @StringRes label: Int, onRefresh: () -> Unit) {
     if (refreshing) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(24.dp).testTag("phoneRefreshing"), strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.size(24.dp).testTag("${tag}Refreshing"), strokeWidth = 2.dp)
         }
     } else {
-        IconButton(onClick = onRefresh, modifier = Modifier.testTag("phoneRefresh")) {
-            Icon(Icons.Default.Refresh, stringResource(R.string.gallery_phone_refresh))
+        IconButton(onClick = onRefresh, modifier = Modifier.testTag("${tag}Refresh")) {
+            Icon(Icons.Default.Refresh, stringResource(label))
         }
     }
 }
