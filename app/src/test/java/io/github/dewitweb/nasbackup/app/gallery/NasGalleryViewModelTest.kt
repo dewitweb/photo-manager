@@ -870,6 +870,46 @@ class NasGalleryViewModelTest {
     }
 
     @Test
+    fun `regression - a user who scrolls down while selecting during their refresh gets the new list at the top, without a spinner`() = runTest {
+        val vm = timeline()
+        vm.onPlace(true)
+        nas.put(jan, byteArrayOf(1))
+        val gate = gate()
+        vm.refresh()
+        vm.startSelection(dec)
+        gate.complete(Unit)
+        readGate = null
+        assertTrue(vm.state.value.refreshing)
+
+        vm.onPlace(false)
+        assertFalse(vm.state.value.refreshing)
+        vm.clearSelection()
+        assertEquals(listOf("a.jpg", "b.jpg"), names(vm))
+        assertFalse(vm.state.value.refreshing)
+
+        vm.onPlace(true)
+        assertEquals(listOf("new.jpg"), names(vm))
+        // The new month comes above the first shown item, so the screen must go to the top.
+        assertEquals(1, vm.state.value.autoRefreshCount)
+    }
+
+    @Test
+    fun `a folder refreshed while selecting further down keeps its place`() = runTest {
+        nas.put(dec, byteArrayOf(1))
+        val vm = vm()
+        vm.open("/photo/Phone/Camera/2026/12")
+        nas.put("/photo/Phone/Camera/2026/12/b.jpg", byteArrayOf(1))
+        val gate = gate()
+        vm.refresh()
+        vm.startSelection(dec)
+        gate.complete(Unit)
+        vm.onPlace(false)
+        vm.clearSelection()
+        assertEquals(setOf("a.jpg", "b.jpg"), names(vm).toSet())
+        assertEquals(0, vm.state.value.autoRefreshCount)
+    }
+
+    @Test
     fun `a folder is read as a whole, so its refresh does not wait for the top`() = runTest {
         nas.put(dec, byteArrayOf(1))
         val vm = vm()

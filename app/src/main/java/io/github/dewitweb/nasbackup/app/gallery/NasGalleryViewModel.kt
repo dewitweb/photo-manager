@@ -523,14 +523,16 @@ class NasGalleryViewModel(
                 val folder = if (newWalker == null) browse(path) else null
                 ensureActive()
                 var waitedForTop = false
-                fun mustWait() = inUse() || (newWalker?.isDone == false && scrolledDown.value)
+                fun belowTop() = newWalker?.isDone == false && scrolledDown.value
+                fun mustWait() = inUse() || belowTop()
                 while (asked && mustWait()) {
-                    if (scrolledDown.value) {
+                    if (belowTop()) {
                         waitedForTop = true
                         // Not busy any more: the button can be used to go to the top and read again.
                         _state.update { it.copy(refreshing = false) }
                     }
-                    combine(inUseFlow(), scrolledDown) { _, _ -> mustWait() }.first { !it }
+                    // Scrolling down while the list is in use must be seen too.
+                    combine(inUseFlow(), scrolledDown) { _, _ -> !mustWait() || !waitedForTop && belowTop() }.first { it }
                 }
                 if (asked || (atTop.value == true && !inUse())) {
                     // A part of the old list that still loads must not be added to the new one.
