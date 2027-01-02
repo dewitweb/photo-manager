@@ -109,6 +109,8 @@ class ViewerRecreationTest {
         setLocked = { key, _ -> locks += key },
         byFolder = byFolder,
         hidden = deletions.hidden,
+        // On the main thread, so waitForIdle also waits for the list: a check that something is not shown cannot come too early.
+        computeDispatcher = Dispatchers.Main,
     )
 
     private fun nasModel() = NasGalleryViewModel(
@@ -222,8 +224,9 @@ class ViewerRecreationTest {
             back(scenario)
             assertFalse(exists("viewer"))
             assertTrue(exists("tile:media:1"))
+            assertFalse(exists("phoneFolder:DCIM"))
             back(scenario)
-            assertTrue(exists("phoneFolder:DCIM"))
+            waitForTag("phoneFolder:DCIM")
         }
     }
 
@@ -259,7 +262,7 @@ class ViewerRecreationTest {
         assertFalse(exists("viewer"))
         assertTrue(exists("blockScreenCapture"))
         back(scenario)
-        assertTrue(exists("menu:PRIVACY"))
+        waitForTag("menu:PRIVACY")
     }
 
     @Test
@@ -272,7 +275,7 @@ class ViewerRecreationTest {
         waitForTag("exclusionsBack")
         back(scenario)
         assertFalse(exists("exclusionsBack"))
-        assertTrue(exists("menu:EXCLUSIONS"))
+        waitForTag("menu:EXCLUSIONS")
     }
 
     @Test
