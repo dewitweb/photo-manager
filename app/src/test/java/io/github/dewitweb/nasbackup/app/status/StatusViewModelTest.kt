@@ -58,7 +58,9 @@ class StatusViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { NasCheck(verifyResult) })
+    private fun vm() = StatusViewModel(
+        settings, counts, failed, works, { started += it }, { retried++ }, { NasCheck(verifyResult) }, computeDispatcher = UnconfinedTestDispatcher(),
+    )
 
     private fun count(status: BackupStatus, count: Int, path: String? = "/photo/2026/a.jpg", source: String = "media") =
         StatusCount(status, source, path, count)
@@ -235,6 +237,7 @@ class StatusViewModelTest {
         val vm = StatusViewModel(
             settings, counts, failed, works, { started += it }, { retried++ }, { nasCheck(9, row(3, BackupStatus.NAS_GONE), row(5, BackupStatus.NAS_GONE), row(6, BackupStatus.NAS_GONE)) },
             excluded = excluded, gone = flowOf(GoneFiles(listOf(3, 5, 6).map { row(it, BackupStatus.NAS_GONE) }, excluded = setOf("media:3"))),
+            computeDispatcher = UnconfinedTestDispatcher(),
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         counts.value = listOf(
@@ -258,7 +261,7 @@ class StatusViewModelTest {
     fun `regression - an excluded file in an earlier NAS folder is not counted as one the next backup copies`() = runTest {
         fun row(id: Int, path: String) = BackupFileEntity("media:$id", "media", "u", "$id.jpg", "$id.jpg", 1, 1, 1, BackupStatus.DONE, "s", path)
         val excluded = MutableStateFlow(listOf(row(1, "/old/2026/1.jpg"), row(2, "/photo/2026/2.jpg")))
-        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { NasCheck(verifyResult) }, excluded = excluded)
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { NasCheck(verifyResult) }, excluded = excluded, computeDispatcher = UnconfinedTestDispatcher())
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         counts.value = listOf(count(BackupStatus.DONE, 5), count(BackupStatus.DONE, 3, "/old/2026/1.jpg"))
         fun shown() = vm.state.value.run { listOf(done, inOtherFolder, excludedInOtherFolder, this.excluded) }
@@ -281,7 +284,7 @@ class StatusViewModelTest {
     private val gone = MutableStateFlow(GoneFiles())
 
     private fun checking(check: NasCheck) =
-        StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { check }, gone = gone)
+        StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { check }, gone = gone, computeDispatcher = UnconfinedTestDispatcher())
 
     @Test
     fun `only files this check did not find count, by what they are now`() {
@@ -348,10 +351,39 @@ class StatusViewModelTest {
     }
 
     @Test
+    fun `regression - a check that found none of its files says nothing once its missing files are queued again`() = runTest {
+        val rows = List(3) { goneRow(it, BackupStatus.NAS_GONE) }
+        val vm = checking(nasCheck(3, *rows.toTypedArray()))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        gone.value = GoneFiles(rows)
+        vm.verifyNas()
+        assertEquals(VerifyLosses(missing = 3), vm.state.value.verifyLosses)
+
+        // The user queues all three again: they are no longer lost, so nothing is left to tell about them.
+        gone.value = GoneFiles()
+        assertEquals(VerifyResult.Checked(checked = 3, missing = 3), vm.state.value.verifyResult)
+        assertTrue(vm.state.value.verifyLosses.isEmpty)
+        assertFalse(vm.state.value.verifyAllBothGone)
+    }
+
+    @Test
+    fun `a check of files gone from both that the user confirmed still says there is nothing to check`() = runTest {
+        val rows = List(3) { goneRow(it, BackupStatus.BOTH_GONE) }
+        val vm = checking(nasCheck(3, *rows.toTypedArray()))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        gone.value = GoneFiles(rows)
+        vm.verifyNas()
+
+        gone.value = GoneFiles()
+        assertTrue(vm.state.value.verifyLosses.isEmpty)
+        assertTrue(vm.state.value.verifyAllBothGone)
+    }
+
+    @Test
     fun `the result is not shown before the missing files are read`() = runTest {
         val read = MutableSharedFlow<GoneFiles>()
         val lost = goneRow(1, BackupStatus.NAS_GONE)
-        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { nasCheck(5, lost) }, gone = read)
+        val vm = StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { nasCheck(5, lost) }, gone = read, computeDispatcher = UnconfinedTestDispatcher())
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         vm.verifyNas()
         assertNull(vm.state.value.verifyResult)

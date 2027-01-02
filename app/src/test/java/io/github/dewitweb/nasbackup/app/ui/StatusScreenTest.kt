@@ -278,6 +278,18 @@ class StatusScreenTest {
     }
 
     @Test
+    fun regression_a_check_that_found_none_of_its_files_shows_no_result_once_they_are_queued_again() {
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 3, missing = 3), verifyAllBothGone = false))
+        compose.onNodeWithTag("verifyResult").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_check_of_files_gone_from_both_that_the_user_confirmed_still_says_there_is_nothing_to_check() {
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 3, missing = 3), verifyAllBothGone = true))
+        compose.onNodeWithTag("verifyResult").assertTextEquals("Er zijn geen geback-upte bestanden om te controleren.")
+    }
+
+    @Test
     fun a_loss_that_is_not_named_keeps_the_found_ones_from_being_called_all() {
         var result by mutableStateOf(VerifyResult.Checked(checked = 10, missing = 3))
         compose.setContent { Text(verifyText(result, VerifyLosses(unnamed = 3)), Modifier.testTag("text")) }

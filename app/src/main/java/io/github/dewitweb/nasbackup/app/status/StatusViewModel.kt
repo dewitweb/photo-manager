@@ -18,6 +18,8 @@ import io.github.dewitweb.nasbackup.app.delete.deleteScope
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -63,6 +66,8 @@ data class StatusUiState(
     val verifyResult: VerifyResult? = null,
     /** What the files that [verifyResult] did not find on the NAS are now. */
     val verifyLosses: VerifyLosses = VerifyLosses(),
+    /** False when a file [verifyResult] did not find was only gone from the NAS; then no result is told when none is left. */
+    val verifyAllBothGone: Boolean = true,
 ) {
     val total: Int get() = done + (pending ?: 0) + (failed ?: 0)
 }
@@ -114,6 +119,8 @@ class StatusViewModel(
     notTaken: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
     /** The listed missing files, also those not compared with the phone yet ([IMPORT_UNSETTLED]). Each collection starts with the rows at that time. */
     gone: Flow<GoneFiles> = flowOf(GoneFiles()),
+    /** Maps the missing files of a check to [VerifyLosses]; off the main thread. */
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val _question = MutableStateFlow<BackupQuestion?>(null)
     val question: StateFlow<BackupQuestion?> = _question.asStateFlow()
@@ -153,7 +160,11 @@ class StatusViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val verified: Flow<Pair<Verification, VerifyLosses>> = verification.flatMapLatest { v ->
         val result = v.check?.result
-        if (result is VerifyResult.Checked && result.missing > 0) gone.map { v to VerifyLosses.of(v.check, it) } else flowOf(v to VerifyLosses())
+        if (result is VerifyResult.Checked && result.missing > 0) {
+            gone.map { v to VerifyLosses.of(v.check, it) }.flowOn(computeDispatcher)
+        } else {
+            flowOf(v to VerifyLosses())
+        }
     }
 
     private val base = combine(currentSettings, counts, failedFiles, workInfos, verified) { snapshot, c, failed, works, (v, losses) ->
@@ -179,6 +190,7 @@ class StatusViewModel(
             verifying = v.running,
             verifyResult = v.check?.result,
             verifyLosses = losses,
+            verifyAllBothGone = v.check?.facts.orEmpty().filterNot { it.present }.all { it.status == BackupStatus.BOTH_GONE },
         )
     }
 

@@ -47,6 +47,7 @@ fun StatusScreen(
     onAnswer: (BackupAnswer) -> Unit = {},
 ) {
     question?.let { BackupQuestionDialog(it, onAnswer) }
+    val verifyLine = state.verifyResult?.let { verifyText(it, state.verifyLosses, state.verifyAllBothGone) }.orEmpty()
     LazyColumn(modifier.padding(16.dp).testTag("statusList"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
             item {
@@ -149,10 +150,8 @@ fun StatusScreen(
                 modifier = Modifier.testTag("verifyNas"),
             ) { Text(stringResource(if (state.verifying) R.string.status_verifying else R.string.status_verify_nas)) }
         }
-        state.verifyResult?.let { result ->
-            item {
-                Text(verifyText(result, state.verifyLosses), Modifier.testTag("verifyResult"))
-            }
+        if (verifyLine.isNotEmpty()) {
+            item { Text(verifyLine, Modifier.testTag("verifyResult")) }
         }
         item {
             OutlinedButton(onClick = onShowDifferences, modifier = Modifier.testTag("showDifferences")) {
@@ -171,16 +170,23 @@ fun StatusScreen(
     }
 }
 
-/** [losses]: what the files that were not found are now. Confirmed ones are not told and not counted as checked. */
+/**
+ * [losses]: what the files that were not found are now. Confirmed ones are not told and not counted as checked. [allBothGone]:
+ * all files the check did not find were gone from the phone and the NAS; only then an empty result says there is nothing to check.
+ */
 @Composable
-internal fun verifyText(result: VerifyResult, losses: VerifyLosses = VerifyLosses()): String = when (result) {
+internal fun verifyText(result: VerifyResult, losses: VerifyLosses = VerifyLosses(), allBothGone: Boolean = true): String = when (result) {
     is VerifyResult.Checked -> {
         val (missing, excluded, bothGone) = losses
         val found = result.checked - result.missing
         val checked = when {
             missing > 0 -> pluralStringResource(R.plurals.status_verify_missing, missing, missing)
             result.notChecked == 0 && losses.isEmpty ->
-                if (found == 0) stringResource(R.string.status_verify_nothing) else pluralStringResource(R.plurals.status_verify_ok, found, found)
+                when {
+                    found > 0 -> pluralStringResource(R.plurals.status_verify_ok, found, found)
+                    allBothGone -> stringResource(R.string.status_verify_nothing)
+                    else -> null
+                }
             found > 0 || result.notChecked == 0 && excluded == 0 && bothGone == 0 -> pluralStringResource(R.plurals.status_verify_present, found, found)
             else -> null
         }
