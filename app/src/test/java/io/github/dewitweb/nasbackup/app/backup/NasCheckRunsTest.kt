@@ -29,8 +29,10 @@ class NasCheckRunsTest {
     private val good = NasCheck(VerifyResult.Checked(5, 0))
     private var answer: suspend () -> NasCheck = { good }
 
+    private var now = 1_000L
+
     private fun TestScope.runs() =
-        NasCheckRuns(settings, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))) { answer() }
+        NasCheckRuns(settings, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)), clock = { now }) { answer() }
 
     @Test
     fun `a failed check goes to its caller only and keeps the last complete one`() = runTest {
@@ -63,6 +65,18 @@ class NasCheckRunsTest {
         assertSame(good, runs.latest.value!!.check)
         settings.value = other
         assertNull(runs.latest.value)
+    }
+
+    @Test
+    fun `a complete check keeps the time it ended, also after a later one that failed`() = runTest {
+        val runs = runs()
+        answer = { now = 5_000; good }
+        runs.run(home)
+        assertEquals(5_000L, runs.latest.value!!.endedAt)
+
+        answer = { now = 9_000; NasCheck(VerifyResult.Unreachable) }
+        runs.run(home)
+        assertEquals(5_000L, runs.latest.value!!.endedAt)
     }
 
     @Test

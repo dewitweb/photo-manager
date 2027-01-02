@@ -27,8 +27,8 @@ internal fun NasSettings.checkScope(): String? = if (problems().isEmpty()) {
     null
 }
 
-/** A complete NAS check ([VerifyResult.Checked]) of [scope]; [number] is its place among all started checks. */
-class CompleteNasCheck(val check: NasCheck, val scope: String, val number: Long)
+/** A complete NAS check ([VerifyResult.Checked]) of [scope] that ended at [endedAt]; [number] is its place among all started checks. */
+class CompleteNasCheck(val check: NasCheck, val scope: String, val number: Long, val endedAt: Long)
 
 /**
  * Every NAS check of the process, whatever started it. Checks run one at a time, so a complete one is never replaced by
@@ -38,6 +38,7 @@ class CompleteNasCheck(val check: NasCheck, val scope: String, val number: Long)
 class NasCheckRuns(
     settings: Flow<NasSettings>,
     scope: CoroutineScope,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val verify: suspend (NasSettings) -> NasCheck,
 ) {
     private data class Target(val scope: String?, val changes: Long)
@@ -74,10 +75,11 @@ class NasCheckRuns(
         val before = target.filterNotNull().first()
         val number = ++started
         val check = verify(settings)
+        val endedAt = clock()
         val checked = settings.checkScope()
         if (check.result is VerifyResult.Checked && checked != null) {
             synchronized(lock) {
-                if (before.scope == checked && target.value == before) _latest.value = CompleteNasCheck(check, checked, number)
+                if (before.scope == checked && target.value == before) _latest.value = CompleteNasCheck(check, checked, number, endedAt)
             }
         }
         check

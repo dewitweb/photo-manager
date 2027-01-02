@@ -432,7 +432,7 @@ class MainActivity : ComponentActivity() {
             if (!hasMediaPermission || target == null || target == BackupTargetState.NONE) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { container.watchMissing() }
         }
-        LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.checkMissing(nas = true) }
+        LaunchedEffect(shownTab) { if (shownTab == Tab.NAS) container.nasTabOpened() }
         val gone by container.goneFiles.collectAsStateWithLifecycle(initialValue = GoneFiles())
         val nasSettings by container.settings.settings.collectAsStateWithLifecycle<NasSettings?>(initialValue = null)
         val updates = container.updates

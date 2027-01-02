@@ -612,7 +612,7 @@ class StatusViewModelTest {
     private val shared = MutableStateFlow<CompleteNasCheck?>(null)
 
     private fun complete(checked: Int, number: Long, of: NasSettings = complete) =
-        CompleteNasCheck(NasCheck(VerifyResult.Checked(checked, 0)), of.deleteScope(), number)
+        CompleteNasCheck(NasCheck(VerifyResult.Checked(checked, 0)), of.deleteScope(), number, endedAt = number * 1_000)
 
     private fun sharing(verify: suspend (NasSettings) -> NasCheck) =
         StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, verify, computeDispatcher = UnconfinedTestDispatcher(), checks = shared)
@@ -637,6 +637,29 @@ class StatusViewModelTest {
         assertNull(vm.state.value.onNasAtVerification)
         settings.value = complete
         assertNull(vm.state.value.verifyResult)
+    }
+
+    @Test
+    fun `regression - a complete check is shown with the time it ended, a failure without a time`() = runTest {
+        shared.value = complete(5, 1)
+        settings.value = complete
+        var next: () -> NasCheck = { NasCheck(VerifyResult.Unreachable) }
+        val vm = sharing { next() }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        assertEquals(1_000L, vm.state.value.verifiedAt)
+
+        vm.verifyNas()
+        assertEquals(VerifyResult.Unreachable, vm.state.value.verifyResult)
+        assertNull(vm.state.value.verifiedAt)
+
+        next = { complete(6, 2).also { shared.value = it }.check }
+        vm.verifyNas()
+        assertEquals(VerifyResult.Checked(6, 0), vm.state.value.verifyResult)
+        assertEquals(2_000L, vm.state.value.verifiedAt)
+        shared.value = complete(7, 3)
+        assertEquals(3_000L, vm.state.value.verifiedAt)
+        settings.value = complete.copy(photoBaseDir = "/other")
+        assertNull(vm.state.value.verifiedAt)
     }
 
     @Test

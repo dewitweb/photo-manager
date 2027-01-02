@@ -65,6 +65,8 @@ data class StatusUiState(
     val verifying: Boolean = false,
     /** Result of the last complete NAS check or of the last tap on "check NAS", until the next one. */
     val verifyResult: VerifyResult? = null,
+    /** When the complete check of [verifyResult] ended; null without one, also when [verifyResult] is a failure. */
+    val verifiedAt: Long? = null,
     /** What the files that [verifyResult] did not find on the NAS are now. */
     val verifyLosses: VerifyLosses = VerifyLosses(),
     /** False when a file [verifyResult] did not find was only gone from the NAS; then no result is told when none is left. */
@@ -188,6 +190,7 @@ class StatusViewModel(
             failedFiles = failed.filter { sources != null && it.source in sources },
             verifying = v.running,
             verifyResult = v.check?.result,
+            verifiedAt = v.endedAt.takeIf { v.check?.result is VerifyResult.Checked },
             verifyLosses = losses,
             verifyAllBothGone = v.check?.facts.orEmpty().filterNot { it.present }.all { it.status == BackupStatus.BOTH_GONE },
         )
@@ -302,7 +305,7 @@ class StatusViewModel(
             val newest = checks.value?.takeIf { it.scope == snapshot.scope }
             taken = newest
             // A failure is told; a newer check than this one may be complete by now.
-            show(if (result is VerifyResult.Checked && newest != null) newest.check else check, snapshot.generation)
+            if (result is VerifyResult.Checked && newest != null) show(newest.check, snapshot.generation, newest.endedAt) else show(check, snapshot.generation)
         }
     }
 
@@ -312,13 +315,13 @@ class StatusViewModel(
         val current = currentSettings.value ?: return
         if (newest === taken || newest.scope != current.scope || verification.value.running) return
         taken = newest
-        show(newest.check, current.generation)
+        show(newest.check, current.generation, newest.endedAt)
     }
 
-    private fun show(check: NasCheck, generation: Long) {
+    private fun show(check: NasCheck, generation: Long, endedAt: Long? = null) {
         val result = check.result
         val count = if (result is VerifyResult.Checked) result.checked - result.missing else null
-        verification.value = Verification(check = check, onNasAtVerification = count, generation = generation)
+        verification.value = Verification(check = check, onNasAtVerification = count, generation = generation, endedAt = endedAt)
     }
 
     private data class SettingsSnapshot(val settings: NasSettings, val scope: String?, val generation: Long)
@@ -328,6 +331,7 @@ class StatusViewModel(
         val check: NasCheck? = null,
         val onNasAtVerification: Int? = null,
         val generation: Long? = null,
+        val endedAt: Long? = null,
     )
 
     private companion object {

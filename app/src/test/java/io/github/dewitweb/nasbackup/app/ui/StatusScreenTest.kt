@@ -3,6 +3,8 @@
 
 package io.github.dewitweb.nasbackup.app.ui
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,12 +36,18 @@ import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.VerifyLosses
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
+import io.github.dewitweb.nasbackup.app.status.verifiedAtText
 import io.github.dewitweb.nasbackup.app.status.verifyText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "nl")
@@ -162,6 +170,68 @@ class StatusScreenTest {
         compose.onNodeWithTag("verifyNas").performClick()
         assertEquals(listOf("verify"), clicks)
         compose.onNodeWithTag("verifyResult").assertTextEquals("2 bestanden ontbreken op de NAS. Ze worden alleen opnieuw geback-upt als je dat kiest.")
+    }
+
+    private val checked = VerifyResult.Checked(checked = 10, missing = 0)
+    private val twoPm = LocalDateTime.of(2027, 1, 2, 14, 5)
+
+    @Test
+    fun regression_the_result_tells_when_the_check_ended() {
+        val locale = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("nl"))
+        Settings.System.putString(ApplicationProvider.getApplicationContext<Context>().contentResolver, Settings.System.TIME_12_24, "24")
+        try {
+            val at = ZonedDateTime.now().minusDays(1).withHour(14).withMinute(5)
+            show(StatusUiState(configured = true, verifyResult = checked, verifiedAt = at.toInstant().toEpochMilli()))
+            compose.onNodeWithTag("statusList").performScrollToNode(hasTestTag("verifiedAt"))
+            compose.onNodeWithTag("verifyResult").assertTextEquals("Alle 10 geback-upte bestanden staan nog op de NAS.")
+            val day = at.format(DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("nl")))
+            compose.onNodeWithTag("verifiedAt").assertTextEquals("Gecontroleerd op $day om 14:05.")
+        } finally {
+            Locale.setDefault(locale)
+        }
+    }
+
+    private fun timesIn(language: String): List<String> {
+        val locale = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag(language))
+        try {
+            val texts = mutableListOf<String>()
+            compose.setContent {
+                texts.clear()
+                for (today in listOf(twoPm.toLocalDate(), twoPm.toLocalDate().plusDays(1))) {
+                    for (hours24 in listOf(true, false)) texts += verifiedAtText(twoPm, today, hours24)
+                }
+            }
+            compose.waitForIdle()
+            return texts
+        } finally {
+            Locale.setDefault(locale)
+        }
+    }
+
+    @Test
+    fun the_time_of_a_check_has_the_date_only_when_it_was_not_today() {
+        val (today, today12, later, later12) = timesIn("nl")
+        assertEquals("Gecontroleerd om 14:05.", today)
+        assertEquals("Gecontroleerd op 2 januari om 14:05.", later)
+        assertTrue(today12, Regex("Gecontroleerd om 2:05\\W[pP]\\.?[mM]\\.").matches(today12))
+        assertTrue(later12, Regex("Gecontroleerd op 2 januari om 2:05\\W[pP]\\.?[mM]\\.").matches(later12))
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun the_time_of_a_check_in_English() {
+        val (today, today12, later, _) = timesIn("en")
+        assertEquals("Checked at 14:05.", today)
+        assertEquals("Checked on 2 January at 14:05.", later)
+        assertTrue(today12, Regex("Checked at 2:05\\W[pP][mM]\\.").matches(today12))
+    }
+
+    @Test
+    fun a_result_that_says_nothing_has_no_time() {
+        show(StatusUiState(configured = true, verifyResult = VerifyResult.Checked(checked = 3, missing = 3), verifyAllBothGone = false, verifiedAt = 1_000))
+        compose.onNodeWithTag("verifiedAt").assertDoesNotExist()
     }
 
     @Test

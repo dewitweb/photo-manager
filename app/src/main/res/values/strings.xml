@@ -245,6 +245,8 @@
         <item quantity="one">Het geback-upte bestand staat nog op de NAS.</item>
         <item quantity="other">Alle %1$d geback-upte bestanden staan nog op de NAS.</item>
     </plurals>
+    <string name="status_verified_today">Gecontroleerd om %1$s.</string>
+    <string name="status_verified_on">Gecontroleerd op %1$s om %2$s.</string>
     <string name="status_verify_nothing">Er zijn geen geback-upte bestanden om te controleren.</string>
     <plurals name="status_verify_missing">
         <item quantity="one">1 bestand ontbreekt op de NAS. Het wordt alleen opnieuw geback-upt als je dat kiest.</item>

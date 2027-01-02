@@ -123,6 +123,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
+import io.github.dewitweb.nasbackup.app.backup.ConflatedRuns
 import io.github.dewitweb.nasbackup.app.backup.NasCheck
 import io.github.dewitweb.nasbackup.app.backup.NasCheckRuns
 import io.github.dewitweb.nasbackup.app.backup.NasCheckTrigger
@@ -1055,6 +1056,13 @@ class AppContainer(private val context: Context) {
             if (result is VerifyResult.Checked) kickNasDeletes() else Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
         }
     }
+
+    private val nasTabChecks: ConflatedRuns by lazy {
+        ConflatedRuns(appScope, onFailed = { Log.w(MISSING_TAG, "NAS check of the NAS tab failed", it) }) { checkMissing(nas = true) }
+    }
+
+    /** The NAS tab was opened: [checkMissing] with the NAS, which goes on when the user leaves the tab or the activity closes. */
+    fun nasTabOpened() = nasTabChecks.request()
 
     /** Phone presence of NAS files after the last phone scan, for the NAS tab; null when that scan failed (all unknown). */
     val phonePresence = MutableStateFlow<PhonePresenceIndex?>(null)

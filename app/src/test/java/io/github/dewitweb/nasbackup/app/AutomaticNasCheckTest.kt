@@ -45,11 +45,13 @@ import io.github.dewitweb.nasbackup.app.status.StatusViewModel
 import io.github.dewitweb.nasbackup.app.update.UpdateHold
 import io.github.dewitweb.nasbackup.core.backup.Sha256
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -74,6 +76,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import javax.crypto.KeyGenerator
 
 /** NAS checks that start by themselves, through the real container, to the Status tab. */
@@ -195,6 +198,28 @@ class AutomaticNasCheckTest {
         assertEquals(0, nas.failConnects)
         assertEquals(12, status.state.value.onNasAtVerification)
         assertEquals(VerifyResult.Checked(checked = 12, missing = 0), status.state.value.verifyResult)
+    }
+
+    @Test
+    fun `regression - the check of the NAS tab goes on when the user leaves it, and quick switching gives one more`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val answer = CountDownLatch(1)
+        container.openNas = {
+            started.complete(Unit)
+            answer.await()
+            nas.connect()
+        }
+        val tab = scope.launch { container.nasTabOpened() }
+        withTimeout(10_000) { started.await() }
+        tab.cancel()
+        repeat(5) { scope.launch { container.nasTabOpened() }.cancelAndJoin() }
+        answer.countDown()
+
+        val shown = until(onNas = 12)
+        assertEquals(VerifyResult.Checked(checked = 12, missing = 0), shown.verifyResult)
+        assertNotNull(shown.verifiedAt)
+        delay(5_000)
+        assertTrue("${nas.connects}", nas.connects in 1..2)
     }
 
     @Test

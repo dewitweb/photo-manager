@@ -6,6 +6,7 @@ package io.github.dewitweb.nasbackup.app.backup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
@@ -15,7 +16,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Starts one NAS check after deletes, once none was reported for [quietMs] and nothing it waits for is [busy]. Requests
+ * Starts one NAS check after deletes, once none was reported for [quietMs] and nothing it waits for is [busy]. After a
+ * check it pauses for [pauseMs], so deletes that go on do not each give one; the last request then still counts. Requests
  * only live in memory in [scope], and only a delete makes one: what a check itself changes never starts another check.
  */
 @OptIn(FlowPreview::class)
@@ -32,6 +34,7 @@ class NasCheckTrigger(
     private val check: suspend () -> Unit,
     private val onFailed: (Exception) -> Unit = {},
     quietMs: Long = QUIET_MS,
+    private val pauseMs: Long = PAUSE_MS,
 ) {
     private class Request(val started: Long)
 
@@ -49,7 +52,10 @@ class NasCheckTrigger(
             busy.first { !it }
             // A newer request has its own quiet time, and its check covers this one.
             if (last.value !== request || completeAfter(request.started)) return
-            if (allowed()) check()
+            if (!allowed()) return
+            check()
+            // Requests made meanwhile wait in [last].
+            delay(pauseMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -59,5 +65,6 @@ class NasCheckTrigger(
 
     companion object {
         const val QUIET_MS = 3_000L
+        const val PAUSE_MS = 60_000L
     }
 }

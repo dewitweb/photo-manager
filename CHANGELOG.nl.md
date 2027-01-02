@@ -6,8 +6,8 @@
 - Nieuwe foto's en video's, zoals de eerste van een nieuw jaar, verschijnen nu op de NAS-tab: vanzelf na een back-up, en als je op Vernieuwen tikt. Eerder las Vernieuwen de nieuwste maanden niet opnieuw.
 
 ### Status
-- De app controleert de NAS nu vanzelf kort nadat je foto's of video's hebt verwijderd, één keer voor verwijderingen kort na elkaar. Dit volgt "Alleen via wifi".
-- Het resultaat van elke volledige NAS-controle staat nu op de Status-tab: ook van de controle na een back-up, na verwijderen en als je de NAS-tab opent. Eerder gaf alleen een tik op "NAS controleren" een resultaat.
+- De app controleert de NAS nu vanzelf kort nadat je foto's of video's hebt verwijderd, één keer voor verwijderingen kort na elkaar en hooguit ongeveer één keer per minuut als je doorgaat met verwijderen. Dit volgt "Alleen via wifi".
+- Het resultaat van elke volledige NAS-controle staat nu op de Status-tab: ook van de controle na een back-up, na verwijderen en als je de NAS-tab opent. Eerder gaf alleen een tik op "NAS controleren" een resultaat. Bij het resultaat staat nu wanneer die controle klaar was.
 
 ## [0.2.0] - 2027-01-02
 

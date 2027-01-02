@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -24,7 +25,7 @@ class NasCheckTriggerTest {
     private val failures = mutableListOf<Exception>()
     private var check: suspend () -> Unit = {}
 
-    private fun TestScope.trigger() = NasCheckTrigger(
+    private fun TestScope.trigger(pauseMs: Long = 0) = NasCheckTrigger(
         backgroundScope, busy, started = { started }, completeAfter = { complete > it }, allowed = { allowed },
         check = {
             val number = ++started
@@ -32,7 +33,7 @@ class NasCheckTriggerTest {
             check()
             complete = number
         },
-        onFailed = { failures += it }, quietMs = 3_000,
+        onFailed = { failures += it }, quietMs = 3_000, pauseMs = pauseMs,
     ).also { runCurrent() }
 
     @Test
@@ -47,6 +48,25 @@ class NasCheckTriggerTest {
         assertEquals(1, checks)
         advanceTimeBy(600_000)
         assertEquals(1, checks)
+    }
+
+    @Test
+    fun `a delete every 15 seconds does not give a check each, and the last one is still checked`() = runTest {
+        val trigger = trigger(pauseMs = 60_000)
+        trigger.request()
+        advanceTimeBy(3_001)
+        assertEquals(1, checks)
+        repeat(12) {
+            advanceTimeBy(15_000)
+            trigger.request()
+        }
+        assertTrue("$checks", checks in 3..4)
+
+        val before = checks
+        advanceTimeBy(63_001)
+        assertEquals(before + 1, checks)
+        advanceTimeBy(600_000)
+        assertEquals(before + 1, checks)
     }
 
     @Test
