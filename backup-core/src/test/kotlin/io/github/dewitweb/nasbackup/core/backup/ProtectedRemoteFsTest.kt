@@ -4,8 +4,6 @@
 package io.github.dewitweb.nasbackup.core.backup
 
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
-import io.github.dewitweb.nasbackup.core.remote.RemoteNode
-import io.github.dewitweb.nasbackup.core.remote.RemoteNodeType
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import io.github.dewitweb.nasbackup.core.testing.TestFile
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -21,13 +19,7 @@ class ProtectedRemoteFsTest {
     private val bytes = byteArrayOf(1, 2, 3)
 
     private fun guarded(): RemoteFs {
-        val connection = nas.connect()
-        val noFollow = object : RemoteFs by connection {
-            override fun lstat(path: String): RemoteNode? = connection.stat(path)?.let {
-                RemoteNode(if (it.isDirectory) RemoteNodeType.DIRECTORY else RemoteNodeType.FILE, it.size, it.modifiedAt)
-            }
-        }
-        return ProtectedRemoteFs(noFollow) { path, descendants ->
+        return ProtectedRemoteFs(nas.connect()) { path, descendants ->
             ProtectedRemoteFs.atOrUnder(path, original) ||
                 descendants && ProtectedRemoteFs.atOrUnder(original, path)
         }
@@ -74,5 +66,33 @@ class ProtectedRemoteFsTest {
         nas.put("/photo/original.jpg2", byteArrayOf(7))
         guarded().use { remote -> remote.delete("/photo/original.jpg2") }
         assertArrayEquals(bytes, nas.files[original])
+    }
+
+    @Test
+    fun `move, new folder and folder remove never touch a protected path`() {
+        nas.put(original, bytes)
+        nas.put("/photo/managed.jpg", byteArrayOf(4))
+        nas.dirs += "/photo/empty"
+        nas.links["/alias"] = "/photo"
+        val before = nas.files.keys.toSet() to nas.dirs.toSet()
+        guarded().use { remote ->
+            assertThrows<ProtectedOriginalException> { remote.moveFile(original, "/photo/b.jpg") }
+            assertThrows<ProtectedOriginalException> { remote.moveFile("/photo/managed.jpg", original) }
+            assertThrows<ProtectedOriginalException> { remote.moveFile("/photo", "/moved") }
+            assertThrows<ProtectedOriginalException> { remote.moveFile("/alias/managed.jpg", "/photo/b.jpg") }
+            assertThrows<ProtectedOriginalException> { remote.moveFile("/photo/managed.jpg", "/alias/b.jpg") }
+            assertThrows<ProtectedOriginalException> { remote.moveFile("/photo/../photo/managed.jpg", "/photo/b.jpg") }
+            assertThrows<ProtectedOriginalException> { remote.makeDir("$original/sub") }
+            assertThrows<ProtectedOriginalException> { remote.makeDir("/alias/new") }
+            assertThrows<ProtectedOriginalException> { remote.removeEmptyDir("/photo") }
+            assertThrows<ProtectedOriginalException> { remote.removeEmptyDir("/alias/empty") }
+            assertEquals(before, nas.files.keys.toSet() to nas.dirs.toSet())
+
+            remote.makeDir("/photo/new")
+            remote.moveFile("/photo/managed.jpg", "/photo/new/managed.jpg")
+            remote.removeEmptyDir("/photo/empty")
+        }
+        assertEquals(setOf(original, "/photo/new/managed.jpg"), nas.files.keys)
+        assertEquals(setOf("/", "/photo", "/photo/new"), nas.dirs)
     }
 }

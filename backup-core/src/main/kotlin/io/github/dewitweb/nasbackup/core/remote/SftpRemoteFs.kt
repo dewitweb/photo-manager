@@ -25,8 +25,8 @@ import java.util.EnumSet
 
 /** [RemoteFs] over SFTP (DSM File Services → SFTP). Not thread-safe; use one instance per worker. */
 class SftpRemoteFs internal constructor(
-    private val ssh: SSHClient,
-    private val sftp: SFTPClient,
+    internal val ssh: SSHClient,
+    internal val sftp: SFTPClient,
 ) : RemoteFs {
 
     override fun stat(path: String): RemoteEntry? = io("stat $path") {
@@ -96,6 +96,26 @@ class SftpRemoteFs internal constructor(
         }
     }
 
+    override fun moveFile(from: String, to: String) = change("moveFile $from -> $to", MOVE_REFUSALS) {
+        // Extra guard for a server that overwrites. lstat, so that a broken link at the target counts as well.
+        if (lstat(to) != null) throw ChangeRefusedException("Target already exists: $to")
+        // Without flags this is always the plain SFTP rename, never the overwriting posix-rename extension.
+        sftp.rename(from, to)
+    }
+
+    override fun makeDir(path: String) = change("makeDir $path", DIR_REFUSALS) { sftp.mkdir(path) }
+
+    override fun removeEmptyDir(path: String) = change("removeEmptyDir $path", DIR_REFUSALS) { sftp.rmdir(path) }
+
+    private inline fun change(operation: String, refusals: Set<Response.StatusCode>, request: () -> Unit) = io(operation) {
+        try {
+            request()
+        } catch (e: SFTPException) {
+            if (e.statusCode !in refusals) throw e
+            throw ChangeRefusedException("SFTP $operation refused: ${e.statusCode} ${e.message}", e)
+        }
+    }
+
     override fun close() {
         closeQuietly { sftp.close() }
         closeQuietly { ssh.disconnect() }
@@ -160,6 +180,15 @@ class SftpRemoteFs internal constructor(
     companion object {
         private const val PIPELINED_REQUESTS = 16
         private const val MAX_WRITE_CHUNK = 32 * 1024
+
+        /** A folder request is one step on the NAS, so these replies prove that it was not done. FAILURE can mean anything. */
+        private val DIR_REFUSALS = setOf(Response.StatusCode.PERMISSION_DENIED, Response.StatusCode.OP_UNSUPPORTED)
+
+        /**
+         * A server can move in two steps: link the new name, then remove the old one. No permission or a missing file in the
+         * second step can leave both names, so those replies prove nothing here.
+         */
+        private val MOVE_REFUSALS = setOf(Response.StatusCode.OP_UNSUPPORTED)
 
         private inline fun <T> wrap(operation: String, block: () -> T): T = try {
             block()

@@ -28,6 +28,7 @@ dependencies {
     // Fake NAS, test files and an embedded SFTP server, shared with the app's tests.
     testFixturesImplementation(libs.sshd.sftp)
     testFixturesImplementation(libs.sshd.core)
+    testFixturesImplementation(libs.sshj)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -51,4 +52,14 @@ tasks.register<JavaExec>("runTestNas") {
     mainClass.set("io.github.dewitweb.nasbackup.core.testing.TestNasMainKt")
     workingDir = layout.buildDirectory.dir("test-nas").get().asFile.also { it.mkdirs() }
     args = listOf("root", "2222")
+}
+
+// Manual test of the NAS trash on a real NAS: collects the program, so that it runs in a terminal with a hidden password.
+// Then run: java -cp "backup-core/build/nas-trash-test/lib/*" io.github.dewitweb.nasbackup.core.testing.NasTrashTestMainKt
+tasks.register<Sync>("nasTrashTest") {
+    group = "verification"
+    description = "Prepares the NAS trash test program in build/nas-trash-test/lib."
+    from(tasks.jar, tasks.named("testFixturesJar"), configurations["testFixturesRuntimeClasspath"])
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    into(layout.buildDirectory.dir("nas-trash-test/lib"))
 }

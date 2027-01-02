@@ -46,6 +46,22 @@ class ProtectedRemoteFs(
         delegate.removeFile(path)
     }
 
+    override fun moveFile(from: String, to: String) {
+        checkPath(from, descendants = true)
+        checkPath(to, descendants = true)
+        delegate.moveFile(from, to)
+    }
+
+    override fun makeDir(path: String) {
+        checkPath(path, descendants = false)
+        delegate.makeDir(path)
+    }
+
+    override fun removeEmptyDir(path: String) {
+        checkPath(path, descendants = true)
+        delegate.removeEmptyDir(path)
+    }
+
     private fun checkPath(path: String, descendants: Boolean) {
         if (!plainAbsolutePath(path) || blocked(path, descendants)) throw ProtectedOriginalException(path)
         // A lexical ledger cannot protect aliases reached through links. Missing suffixes may be created later.

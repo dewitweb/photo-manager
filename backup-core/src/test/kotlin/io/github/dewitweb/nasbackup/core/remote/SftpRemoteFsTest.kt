@@ -234,6 +234,122 @@ class SftpRemoteFsTest {
         assertFalse(assertThrows<RemoteFsException> { fs.removeFile("/a.jpg") } is RemoveRefusedException)
     }
 
+    // --- one confirmed change: move, new folder, remove an empty folder ---
+
+    private val lstat = 7
+    private val mkdir = 14
+    private val rmdir = 15
+    private val rename = 18
+
+    private fun requestsOf(block: () -> Unit): List<Int> {
+        server.requests.clear()
+        block()
+        return server.requests.toList()
+    }
+
+    private fun failure(block: () -> Unit): RemoteFsException = assertThrows<RemoteFsException> { block() }
+
+    @Test
+    fun `moveFile sends one plain rename, also when the server offers posix-rename`() {
+        assertTrue(fs.sftp.sftpEngine.supportsServerExtension("posix-rename", "openssh.com"))
+        write("/a.jpg", byteArrayOf(1, 2))
+        fs.mkdirs("/t")
+        val time = fs.lstat("/a.jpg")!!.modifiedAt
+        assertEquals(listOf(lstat, rename), requestsOf { fs.moveFile("/a.jpg", "/t/a.jpg") })
+        assertNull(fs.lstat("/a.jpg"))
+        assertArrayEquals(byteArrayOf(1, 2), root.resolve("t/a.jpg").readBytes())
+        assertEquals(time, fs.lstat("/t/a.jpg")!!.modifiedAt)
+    }
+
+    @Test
+    fun `moveFile sends no move when the target is a file, a folder or a link`() {
+        write("/a.jpg", byteArrayOf(1))
+        write("/file", byteArrayOf(2))
+        fs.mkdirs("/folder")
+        Files.createSymbolicLink(root.resolve("link"), root.resolve("file"))
+        Files.createSymbolicLink(root.resolve("broken"), root.resolve("missing"))
+        for (target in listOf("/file", "/folder", "/link", "/broken")) {
+            assertEquals(listOf(lstat), requestsOf { assertTrue(failure { fs.moveFile("/a.jpg", target) } is ChangeRefusedException) })
+        }
+        assertArrayEquals(byteArrayOf(1), root.resolve("a.jpg").readBytes())
+        assertArrayEquals(byteArrayOf(2), root.resolve("file").readBytes())
+        assertTrue(Files.isSymbolicLink(root.resolve("broken")))
+        assertFalse(root.resolve("missing").exists())
+    }
+
+    @Test
+    fun `moveFile without a source or parent folder fails without a fallback`() {
+        write("/a.jpg", byteArrayOf(1))
+        assertEquals(listOf(lstat, rename), requestsOf { failure { fs.moveFile("/none.jpg", "/b.jpg") } })
+        assertEquals(listOf(lstat, rename), requestsOf { failure { fs.moveFile("/a.jpg", "/none/a.jpg") } })
+        assertTrue(root.resolve("a.jpg").exists())
+        assertFalse(root.resolve("none").exists())
+    }
+
+    @Test
+    fun `makeDir makes one folder and never its parents`() {
+        assertEquals(listOf(mkdir), requestsOf { fs.makeDir("/new") })
+        assertTrue(Files.isDirectory(root.resolve("new")))
+        write("/file", byteArrayOf(1))
+        for (path in listOf("/new", "/file", "/none/sub")) assertEquals(listOf(mkdir), requestsOf { failure { fs.makeDir(path) } })
+        assertFalse(root.resolve("none").exists())
+    }
+
+    @Test
+    fun `removeEmptyDir removes only an empty folder`() {
+        fs.mkdirs("/empty")
+        write("/file", byteArrayOf(1))
+        fs.mkdirs("/full")
+        write("/full/a.jpg", byteArrayOf(2))
+        fs.mkdirs("/target")
+        Files.createSymbolicLink(root.resolve("link"), root.resolve("target"))
+        for (path in listOf("/file", "/full", "/link", "/none")) {
+            assertEquals(listOf(rmdir), requestsOf { failure { fs.removeEmptyDir(path) } })
+        }
+        assertTrue(root.resolve("file").exists() && root.resolve("full/a.jpg").exists() && root.resolve("target").exists())
+        assertTrue(Files.isSymbolicLink(root.resolve("link")))
+        assertEquals(listOf(rmdir), requestsOf { fs.removeEmptyDir("/empty") })
+        assertFalse(root.resolve("empty").exists())
+    }
+
+    @Test
+    fun `only replies that prove that nothing changed count as a refusal`() {
+        write("/a.jpg", byteArrayOf(1))
+        fs.mkdirs("/empty")
+        // The same statuses as for a remove, and 11 already exists, 18 not empty.
+        val statuses = listOf(2, 3, 4, 5, 6, 7, 8, 11, 18, 99)
+        fun refusals(set: (Int) -> Unit, request: () -> Unit) = statuses.filter { status ->
+            set(status)
+            failure(request) is ChangeRefusedException
+        }
+        assertEquals(listOf(8), refusals({ server.moveStatus = it }) { fs.moveFile("/a.jpg", "/b.jpg") })
+        assertEquals(listOf(3, 8), refusals({ server.makeDirStatus = it }) { fs.makeDir("/new") })
+        assertEquals(listOf(3, 8), refusals({ server.removeStatus = it }) { fs.removeEmptyDir("/empty") })
+        assertTrue(root.resolve("a.jpg").exists() && root.resolve("empty").exists())
+    }
+
+    @Test
+    fun `a lost connection is unknown, before and after the change`() {
+        for (drop in TestSftpServer.Drop.entries) {
+            val dir = root.resolve(drop.name).createDirectories()
+            dir.resolve("a.jpg").writeBytes(byteArrayOf(1))
+            dir.resolve("empty").createDirectories()
+            val done = drop == TestSftpServer.Drop.AFTER
+            fun lost(request: (SftpRemoteFs) -> Unit) = SftpRemoteFs.connect(server.config()).use { connection ->
+                server.dropOnChange = drop
+                assertFalse(failure { request(connection) } is ChangeRefusedException)
+                server.dropOnChange = null
+            }
+            lost { it.moveFile("/$drop/a.jpg", "/$drop/b.jpg") }
+            assertEquals(done, dir.resolve("b.jpg").exists())
+            assertEquals(!done, dir.resolve("a.jpg").exists())
+            lost { it.makeDir("/$drop/new") }
+            assertEquals(done, dir.resolve("new").exists())
+            lost { it.removeEmptyDir("/$drop/empty") }
+            assertEquals(!done, dir.resolve("empty").exists())
+        }
+    }
+
     @Test
     fun `reading a missing file raises RemoteFsException`() {
         assertThrows<RemoteFsException> { fs.openRead("/nope.jpg") }

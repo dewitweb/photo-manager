@@ -63,12 +63,39 @@ interface RemoteFs : AutoCloseable {
      * [RemoveRefusedException] tells that nothing was removed; after any other failure the NAS may still have done it.
      */
     fun removeFile(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a remove")
+
+    /**
+     * Moves the file [from] to the new path [to] with one rename request, and returns only when the NAS acknowledged it.
+     * Never overwrites, copies, makes folders or removes anything as a fallback. Something already at [to], also a link,
+     * is refused before the request. The caller must check with [lstat] that [from] is a normal file: a folder or a link
+     * would be moved too. Only [ChangeRefusedException] tells that nothing changed; after any other failure the file can
+     * be at [from], at [to] or at both.
+     */
+    fun moveFile(from: String, to: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a move")
+
+    /**
+     * Makes the one folder [path] and returns only when the NAS acknowledged it. Throws when anything is already there or
+     * the parent is missing. Only [ChangeRefusedException] tells that nothing changed.
+     */
+    fun makeDir(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a new folder")
+
+    /**
+     * Removes the empty folder [path] and returns only when the NAS acknowledged it. Throws for a folder with anything in
+     * it, a file, a link or a missing path. Only [ChangeRefusedException] tells that nothing changed.
+     */
+    fun removeEmptyDir(path: String): Unit = throw UnsupportedOperationException("This NAS connection cannot confirm a folder remove")
 }
 
 open class RemoteFsException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** The NAS answered the remove itself with a refusal that proves nothing was removed: no permission, or not supported. */
 class RemoveRefusedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
+
+/**
+ * A move, new folder or folder remove that certainly changed nothing: the NAS answered the request with a refusal that
+ * proves it, or the target of a move already existed and no request was sent.
+ */
+class ChangeRefusedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 
 class AuthenticationFailedException(message: String, cause: Throwable? = null) : RemoteFsException(message, cause)
 
