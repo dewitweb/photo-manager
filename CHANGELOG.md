@@ -5,6 +5,10 @@
 ### Fixes
 - New photos and videos, such as the first ones of a new year, now show in the NAS tab: by itself after a backup, and when you tap Refresh. Before, Refresh did not read the newest months again.
 
+### Status
+- The app now checks the NAS by itself shortly after you deleted photos or videos, once for deletes shortly after each other. This follows "Only over wifi".
+- The result of every complete NAS check now shows in the Status tab: also of the check after a backup, after deletes and when you open the NAS tab. Before, only a tap on "Verify NAS" showed a result.
+
 ## [0.2.0] - 2027-01-02
 
 ### Exclusions

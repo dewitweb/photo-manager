@@ -76,12 +76,14 @@ Without a NAS the app works as a phone gallery: view, lock, share and delete to 
 
 ### Status and verification
 - **Backup status per file**: pending, in progress, done, failed, or excluded.
-- **On NAS (last verification)**: tracked backup records found in reachable configured base folders at the last successful NAS check, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before a check, after a failed check, or when the NAS scope changes; it is kept only while this Status view model exists.
+- **On NAS (last verification)**: tracked backup records found in reachable configured base folders at the last successful NAS check, including records whose phone files are gone. It is not a count of distinct NAS files or a full NAS inventory. The count is unknown before the first complete check, after **Verify NAS** failed, or when the NAS scope changes; it is kept only until the app process ends. A check that the app starts by itself and that fails changes nothing.
 - **In an earlier NAS folder**: files backed up to a NAS folder that is not set now. They have their own count, shown only when there are any, and do not count as safely on the NAS until the next backup copied them to the folder that is set now.
 - **Indexed NAS inventory**: a separate count of distinct physical NAS paths in the current photo root. It can be partial or historical and is not the tracked backup count or proof that a file is safe now.
 - **Notifications**: when backup needs attention (wrong password, unknown or changed host key, no media permission, not configured, media unreadable, or folder unreadable), a notification shows "Backup needs attention".
 - **Offline waits**: if wifi or charging conditions are not met, backup status shows "Waiting for wifi or charging...".
 - **Failed files list**: appears automatically in Status when any files fail to back up.
+- **Checks by itself**: the app also checks the NAS at the end of a backup, when you open the NAS tab, when you refresh the differences, and shortly after you deleted photos or videos in the app. The result shows in the Status tab, as after a tap on **Verify NAS**.
+  - **After deletes**: one check for deletes shortly after each other, once the undo time ended, no delete runs and no queued NAS delete is active. A backup that runs or waits goes first; when it checked the NAS, no other check follows. The check needs the accepted risk warning and a complete NAS setup, follows **Only over wifi**, and does not start while an app update is installed. If it cannot run or the app process ends first, it is not planned again; the next backup, opened NAS tab or delete checks.
 - **Verify NAS**: check that files backed up are still there. The result also tells how many files were not checked, because they belong to another NAS folder or their folder is not there. The app categorizes missing files:
   - **On NAS, gone from phone**: can be restored to phone
   - **Gone from phone, copy in an earlier NAS folder**: not checked; photos and videos can be restored if that copy is still there

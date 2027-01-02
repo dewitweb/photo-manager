@@ -124,6 +124,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.dewitweb.nasbackup.app.backup.BackupCoordinator
 import io.github.dewitweb.nasbackup.app.backup.NasCheck
+import io.github.dewitweb.nasbackup.app.backup.NasCheckRuns
+import io.github.dewitweb.nasbackup.app.backup.NasCheckTrigger
+import io.github.dewitweb.nasbackup.app.backup.checkScope
 import io.github.dewitweb.nasbackup.app.backup.NasVerifier
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
@@ -181,6 +184,7 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFs
 import io.github.dewitweb.nasbackup.core.remote.SftpConfig
 import io.github.dewitweb.nasbackup.core.remote.SftpRemoteFs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -412,8 +416,10 @@ class AppContainer(private val context: Context) {
     /** Every NAS connection of the app is made here, so none is made before the risk warning is accepted. */
     private fun nasConnector(configs: List<SftpConfig>): () -> RemoteFs = {
         requireRiskAccepted()
-        FallbackConnector(configs).connect()
+        openNas(configs)
     }
+
+    internal var openNas: (List<SftpConfig>) -> RemoteFs = { FallbackConnector(it).connect() }
 
     fun nasIndexWorkerDependencies(): io.github.dewitweb.nasbackup.app.indexing.NasIndexWorker.Dependencies =
         object : io.github.dewitweb.nasbackup.app.indexing.NasIndexWorker.Dependencies {
@@ -653,7 +659,7 @@ class AppContainer(private val context: Context) {
                 var nas: NasEvidence? = null
                 val scope = current.diffScope()
                 if (current.targetState != BackupTargetState.NONE && current.canConnect && scope != null) {
-                    val (result, facts, outside) = nasVerifier().verifyWithFacts(current)
+                    val (result, facts, outside) = checkNas(current)
                     if (result is VerifyResult.Checked) {
                         val checked = NasEvidence(scope, System.currentTimeMillis(), facts.associateBy { it.key }, outside)
                         nas = checked
@@ -822,7 +828,10 @@ class AppContainer(private val context: Context) {
         mediaScanLock = mediaScanLock,
         nasLock = nasLock,
         phoneStates = phoneTrash::state,
-        nasRemoved = { path -> nasRemovedPaths.tryEmit(path) },
+        nasRemoved = { path ->
+            nasRemovedPaths.tryEmit(path)
+            nasCheckTrigger.request()
+        },
     )
 
     /**
@@ -902,7 +911,11 @@ class AppContainer(private val context: Context) {
             executeBatch = { plan -> deleteExecutor.executeBatch(plan) { operations.tryEnter() } },
             visible = phoneTrash.visible,
             phoneState = phoneTrash::state,
-        )
+        ).also { controller ->
+            appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                controller.executed.collect { if (it.phoneTrashed || it.nasDeleted) nasCheckTrigger.request() }
+            }
+        }
     }
 
     /** A delete does not start while an app update is being installed; the items show again and the user can retry. */
@@ -980,6 +993,41 @@ class AppContainer(private val context: Context) {
 
     fun nasVerifier() = NasVerifier(database.files(), connector = ::nasConnector, nasLock = nasLock)
 
+    /** All NAS checks of the app, with the newest complete one for the Status tab. */
+    val nasChecks: NasCheckRuns by lazy { NasCheckRuns(settings.settings, appScope) { nasVerifier().verifyWithFacts(it) } }
+
+    suspend fun checkNas(current: NasSettings): NasCheck = nasChecks.run(current)
+
+    /**
+     * Checks the NAS after deletes. It waits for deletes that can still be undone or run, for the queued NAS deletes and
+     * for a backup, which checks the NAS at its end. It goes on when the activity closes, but not after the process ended.
+     */
+    private val nasCheckTrigger: NasCheckTrigger by lazy {
+        val works = WorkManager.getInstance(context)
+        NasCheckTrigger(
+            appScope,
+            busy = combine(
+                deletions.hidden, NasDeleteWorker.active(works), works.getWorkInfosByTagFlow(BackupScheduler.TAG),
+            ) { deleting, queueRuns, backups -> deleting.isNotEmpty() || queueRuns || BackupScheduler.busy(backups) },
+            started = { nasChecks.started },
+            completeAfter = nasChecks::completeAfter,
+            allowed = ::mayCheckNas,
+            check = {
+                val result = checkNas(settings.current()).result
+                // A queued delete may have waited for this check.
+                if (result is VerifyResult.Checked) kickNasDeletes() else Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
+            },
+            onFailed = { Log.w(MISSING_TAG, "NAS check after a delete failed", it) },
+        )
+    }
+
+    /** Whether the app may check the NAS by itself: the Wi-Fi rule also holds here, charging is only for backups. */
+    internal suspend fun mayCheckNas(): Boolean = withContext(Dispatchers.IO) {
+        val current = settings.current()
+        awaitRiskAccepted() && current.checkScope() != null && operations.current() == null &&
+            BackupScheduler.conditionsMet(context, current.copy(chargingOnly = false))
+    }
+
     /** Files missing on the phone, the NAS or both, for the grouped warning; see [BackupStatus] and [GoneFiles]. */
     val goneFiles: Flow<GoneFiles> by lazy { listedGone { it.lastError != IMPORT_UNSETTLED } }
 
@@ -1003,7 +1051,7 @@ class AppContainer(private val context: Context) {
         // Rows from a restored database backup: compared again now that access or storage may have changed.
         if (dbBackup.reconcileIfIdle(current) != null && scanned != null) updatePresence(scanned.keys, current.includeVideos)
         if ((nas || dao.countNewPhoneGone() > 0) && current.canConnect) {
-            val result = nasVerifier().verify(current)
+            val result = checkNas(current).result
             if (result is VerifyResult.Checked) kickNasDeletes() else Log.w(MISSING_TAG, "NAS check skipped: ${result.javaClass.simpleName}")
         }
     }
@@ -1708,7 +1756,7 @@ class AppContainer(private val context: Context) {
 
     fun statusViewModel(
         scheduler: BackupScheduler,
-        verifyNas: suspend (NasSettings) -> NasCheck = { nasVerifier().verifyWithFacts(it) },
+        verifyNas: suspend (NasSettings) -> NasCheck = ::checkNas,
     ): StatusViewModel {
         val dao = database.files()
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -1740,6 +1788,7 @@ class AppContainer(private val context: Context) {
             startBackup = scheduler::runNow,
             retryFailed = dao::retryFailed,
             verifyNas = verifyNas,
+            checks = nasChecks.latest,
             inventory = inventory,
             excluded = excluded,
             conditions = DeviceConditionsMonitor(context).observe(),

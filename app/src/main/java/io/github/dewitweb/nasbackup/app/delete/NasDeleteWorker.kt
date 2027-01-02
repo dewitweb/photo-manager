@@ -21,6 +21,8 @@ import io.github.dewitweb.nasbackup.app.backup.BackupNotifications
 import io.github.dewitweb.nasbackup.app.backup.BackupScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -151,6 +153,10 @@ class NasDeleteWorker(context: Context, params: WorkerParameters, private val de
                 .build()
             workManager.enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
+
+        /** Whether a run is going on or queued; not one that is only planned for later ([later]). */
+        fun active(workManager: WorkManager): Flow<Boolean> =
+            workManager.getWorkInfosForUniqueWorkFlow(UNIQUE_WORK).map { works -> works.any { !it.state.isFinished } }
 
         /** Plans one later start; a newer plan replaces it. It only queues a run, so it never touches a running one. */
         fun later(workManager: WorkManager, attempt: Int) {

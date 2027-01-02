@@ -110,7 +110,7 @@ class BackupWorker(
         }
         // Looks for NAS copies removed by another app; it only records them, nothing is uploaded without the user's consent.
         if (outcome is BackupOutcome.Finished) {
-            container.nasVerifier().verify(settings)
+            container.checkNas(settings)
             val db = dbBackup.backupIfDueLocked(settings)
             if (db is DbBackupResult.Failed) notify(BackupNotifications.ID_DB_BACKUP, applicationContext.getString(R.string.db_backup_failed_notification))
             if (db is DbBackupResult.ConfigFailed || db is DbBackupResult.PublishedWithoutConfig) {
