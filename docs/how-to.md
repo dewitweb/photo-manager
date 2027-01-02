@@ -90,11 +90,11 @@ When a file in such a folder changes on the phone, the next backup replaces its 
 The app sees that a backed-up file is missing on the NAS, not who removed it. It reports the file as missing and does not upload it again by itself: you may have deleted it on purpose, and then the app would undo your choice at every backup.
 
 When files on your phone are no longer on the NAS, **Back up now** first asks what to do. This also applies to files that you confirmed with **OK** before. No backup starts before you answer.
-- **Back up everything**: queues these files again and starts one backup, for these and the new files.
-- **Only new files**: starts the normal backup. The missing files stay listed, and the app asks again the next time.
+- **Also back up these 3**: queues these files again and starts one backup, for these and the new files. With one missing file the button says **Also back up this file**.
+- **Skip these 3**: starts the normal backup. The missing files stay listed, and the app asks again the next time. With one missing file the button says **Skip this file**.
 - **Cancel**: starts nothing and changes nothing.
 
-The question does not count files that you excluded, files of an extra folder that is no longer in the settings, or videos while **Include videos** is off. If the app cannot read your exclusions, it says so and queues no missing files. The number can then include files that you excluded. You can still choose **Only new files**. Automatic backups never ask and never upload these files again without your consent.
+The question does not count files that you excluded, files of an extra folder that is no longer in the settings, or videos while **Include videos** is off. If the app cannot read your exclusions, it says so and queues no missing files. The number can then include files that you excluded. You can still choose **Skip these 3**. Automatic backups never ask and never upload these files again without your consent.
 
 ## Browse the NAS gallery
 

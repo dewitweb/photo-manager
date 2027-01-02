@@ -47,15 +47,16 @@ data class BackupQuestion(val keys: List<String>, val blocked: Boolean = false) 
 
 @Composable
 fun BackupQuestionDialog(question: BackupQuestion, onAnswer: (BackupAnswer) -> Unit) {
+    val count = question.keys.size
     ChoiceDialog(
-        title = stringResource(R.string.backup_question_title),
-        message = pluralStringResource(R.plurals.backup_question_text, question.keys.size, question.keys.size),
+        title = pluralStringResource(R.plurals.backup_question_title, count, count),
+        message = pluralStringResource(R.plurals.backup_question_text, count, count),
         choices = listOf(
             DialogChoice(
-                stringResource(R.string.backup_question_everything), "backupEverything",
+                pluralStringResource(R.plurals.backup_question_everything, count, count), "backupEverything",
                 hint = if (question.blocked) stringResource(R.string.missing_exclusions_unreadable) else null,
             ) { onAnswer(BackupAnswer.EVERYTHING) },
-            DialogChoice(stringResource(R.string.backup_question_only_new), "backupOnlyNew") { onAnswer(BackupAnswer.ONLY_NEW) },
+            DialogChoice(pluralStringResource(R.plurals.backup_question_only_new, count, count), "backupOnlyNew") { onAnswer(BackupAnswer.ONLY_NEW) },
         ),
         onDismiss = { onAnswer(BackupAnswer.CANCEL) },
     )

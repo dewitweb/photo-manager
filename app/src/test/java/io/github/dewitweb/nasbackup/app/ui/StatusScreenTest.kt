@@ -313,16 +313,35 @@ class StatusScreenTest {
     @Test
     fun the_question_about_files_missing_on_the_nas_gives_each_answer_and_starts_nothing_itself() {
         val answers = ask(BackupQuestion(listOf("a", "b")))
-        compose.onNodeWithText("Bestanden ontbreken op de NAS").assertIsDisplayed()
-        compose.onNodeWithText("2 bestanden op je telefoon staan niet meer op de NAS. Wil je die ook opnieuw back-uppen?").assertIsDisplayed()
+        compose.onNodeWithText("2 bestanden ontbreken op de NAS").assertIsDisplayed()
+        compose.onNodeWithText("Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.")
+            .assertIsDisplayed()
         compose.onNodeWithText("De app kan niet lezen", substring = true).assertDoesNotExist()
         assertEquals(emptyList<BackupAnswer>(), answers)
 
-        compose.onNodeWithText("Alles back-uppen").performClick()
-        compose.onNodeWithText("Alleen nieuwe bestanden").performClick()
+        compose.onNodeWithText("Ook deze 2 back-uppen").performClick()
+        compose.onNodeWithText("Deze 2 overslaan").performClick()
         compose.onNodeWithText("Annuleren").performClick()
         assertEquals(listOf(BackupAnswer.EVERYTHING, BackupAnswer.ONLY_NEW, BackupAnswer.CANCEL), answers)
         assertEquals(emptyList<String>(), clicks)
+    }
+
+    @Test
+    fun the_question_about_one_file_on_the_nas_names_that_one_file() {
+        ask(BackupQuestion(listOf("a")))
+        compose.onNodeWithText("1 bestand ontbreekt op de NAS").assertIsDisplayed()
+        compose.onNodeWithText("Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("Ook dit bestand back-uppen").assertIsDisplayed()
+        compose.onNodeWithText("Dit bestand overslaan").assertIsDisplayed()
+    }
+
+    @Test
+    fun the_question_about_three_files_on_the_nas_counts_them_in_the_buttons() {
+        ask(BackupQuestion(listOf("a", "b", "c")))
+        compose.onNodeWithText("3 bestanden ontbreken op de NAS").assertIsDisplayed()
+        compose.onNodeWithText("Ook deze 3 back-uppen").assertIsDisplayed()
+        compose.onNodeWithText("Deze 3 overslaan").assertIsDisplayed()
     }
 
     @Test

@@ -11,7 +11,7 @@
 - If a photo cannot be opened full screen, the app now says so instead of showing a black page.
 
 ### Status
-- If files on your phone are no longer on the NAS, "Back up now" first asks whether to back them up again too, or only the new files.
+- If files on your phone are no longer on the NAS, "Back up now" first asks whether to back them up again too, with the buttons "Also back up these 3" and "Skip these 3" (the count is the number of missing files).
 - "Back up again" no longer queues files that no backup would copy, such as videos while Include videos is off. The app tells why.
 - The app now says "Missing files" instead of "Deleted by another app", because it does not know who removed a file.
 - Files gone from both the phone and the NAS leave the list after you tap OK. If a file you confirmed earlier is later gone from both, the app warns you again.

@@ -270,13 +270,22 @@
     <string name="status_phone_gone">Verwijderd van de telefoon</string>
     <string name="status_nas_gone">Ontbreekt op de NAS</string>
     <string name="missing_title">Ontbrekende bestanden</string>
-    <string name="backup_question_title">Bestanden ontbreken op de NAS</string>
-    <plurals name="backup_question_text">
-        <item quantity="one">%1$d bestand op je telefoon staat niet meer op de NAS. Wil je dat ook opnieuw back-uppen?</item>
-        <item quantity="other">%1$d bestanden op je telefoon staan niet meer op de NAS. Wil je die ook opnieuw back-uppen?</item>
+    <plurals name="backup_question_title">
+        <item quantity="one">1 bestand ontbreekt op de NAS</item>
+        <item quantity="other">%1$d bestanden ontbreken op de NAS</item>
     </plurals>
-    <string name="backup_question_everything">Alles back-uppen</string>
-    <string name="backup_question_only_new">Alleen nieuwe bestanden</string>
+    <plurals name="backup_question_text">
+        <item quantity="one">Het staat nog wel op je telefoon. Wil je het opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
+        <item quantity="other">Ze staan nog wel op je telefoon. Wil je ze opnieuw back-uppen? Nieuwe bestanden worden in beide gevallen geback-upt.</item>
+    </plurals>
+    <plurals name="backup_question_everything">
+        <item quantity="one">Ook dit bestand back-uppen</item>
+        <item quantity="other">Ook deze %1$d back-uppen</item>
+    </plurals>
+    <plurals name="backup_question_only_new">
+        <item quantity="one">Dit bestand overslaan</item>
+        <item quantity="other">Deze %1$d overslaan</item>
+    </plurals>
     <string name="missing_phone">Verwijderd van de telefoon, nog op de NAS:</string>
     <string name="missing_phone_folder">Verwijderd van de telefoon, nog op de NAS (alleen te herstellen via de NAS):</string>
     <string name="missing_phone_outside">Verwijderd van de telefoon; de kopie staat in een eerdere NAS-map en is niet gecontroleerd:</string>
