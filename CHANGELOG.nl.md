@@ -10,6 +10,12 @@
 - Zoom een foto op volledig scherm met twee vingers of dubbeltikken, en sleep om hem te verschuiven. Zolang hij is ingezoomd, zal vegen de foto niet verwijderen, vergrendelen of wisselen.
 - Als een foto niet op volledig scherm kan worden geopend, zegt de app dat nu in plaats van een zwarte pagina te tonen.
 
+### Oplossingen
+- Een onderbroken terugzetactie kan verdergaan op Android 13 of ouder; eerder stopte die zonder melding.
+- Miniaturen van NAS-video's zonder Synology-miniatuur kunnen laden op Android 11 en 12.
+- Verbindingstest meldt een back-upmap met `.` of `..` in het pad in plaats van te sluiten.
+- De updatecontrole accepteert ook de toekomstige bestandsnaam `photo-manager-<versie>-<versiecode>.apk`.
+
 ## [0.1.1] - 2026-12-30
 
 ### Testversie

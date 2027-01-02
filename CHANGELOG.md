@@ -10,6 +10,12 @@
 - Zoom a full-screen photo with two fingers or a double tap, and drag to move it. While it is zoomed, a swipe does not delete, lock or change the photo.
 - If a photo cannot be opened full screen, the app now says so instead of showing a black page.
 
+### Fixes
+- An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
+- Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
+- Test connection reports a backup folder with `.` or `..` in its path instead of crashing.
+- The update check also accepts the future file name `photo-manager-<version>-<versionCode>.apk`.
+
 ## [0.1.1] - 2026-12-30
 
 ### Test version
