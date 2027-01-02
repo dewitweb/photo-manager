@@ -42,6 +42,7 @@ import io.github.dewitweb.nasbackup.app.status.MissingPhotoGroupKind
 import io.github.dewitweb.nasbackup.app.status.NasPreview
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,9 +70,14 @@ class ViewerPhotoFailedTest {
     private val bad get() = CompletableDeferred<Bitmap?>(null as Bitmap?)
     private val deleted = mutableListOf<String>()
 
+    /**
+     * Loads on the main thread: under the compose rule Coil calls back on the thread of the fetcher, where the app always
+     * gets the main thread. A callback on a worker thread can change the zoom state while the semantics are read, and that
+     * change is then never seen.
+     */
     @Before
     fun setLoader() = SingletonImageLoader.setUnsafe(
-        ImageLoader.Builder(ApplicationProvider.getApplicationContext()).components {
+        ImageLoader.Builder(ApplicationProvider.getApplicationContext()).coroutineContext(Dispatchers.Main).components {
             add(
                 Fetcher.Factory<Photo> { photo, _, _ ->
                     Fetcher { ImageFetchResult((photo.answers[photo.loads++].await() ?: error("No photo")).asImage(), false, DataSource.DISK) }
@@ -91,6 +97,13 @@ class ViewerPhotoFailedTest {
 
     private fun failed(id: String) = compose.onNodeWithTag("viewerFailed:$id", useUnmergedTree = true)
     private fun isFailed(id: String) = runCatching { failed(id).assertIsDisplayed() }.isSuccess
+
+    /** Goes idle each time, as only that runs the loads on the main thread. */
+    private fun waitForLoads(photo: Photo, count: Int) = compose.waitUntil(5_000) {
+        compose.waitForIdle()
+        photo.loads == count
+    }
+
     private fun canZoom(id: String) = compose.onNodeWithContentDescription("$id.jpg", useUnmergedTree = true).fetchSemanticsNode()
         .config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.isNotEmpty()
 
@@ -134,7 +147,7 @@ class ViewerPhotoFailedTest {
         show { items }
         compose.waitUntil(5_000) { canZoom("a") }
         compose.onNodeWithTag("viewerPage:a").performTouchInput { doubleClick() }
-        compose.waitUntil(5_000) { photo.loads == 2 }
+        waitForLoads(photo, 2)
         compose.waitForIdle()
         failed("a").assertDoesNotExist()
         assertEquals(true, canZoom("a"))
@@ -145,7 +158,7 @@ class ViewerPhotoFailedTest {
         val photo = Photo(bad)
         val items = listOf(item("v", photo, MediaKind.VIDEO))
         show { items }
-        compose.waitUntil(5_000) { photo.loads == 1 }
+        waitForLoads(photo, 1)
         compose.waitForIdle()
         failed("v").assertDoesNotExist()
         compose.onNodeWithTag("viewerPlay", useUnmergedTree = true).assertIsDisplayed()
