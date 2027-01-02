@@ -7,6 +7,8 @@ import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -258,6 +260,20 @@ class ViewerRecreationTest {
         scenario.moveToState(Lifecycle.State.RESUMED)
         assertShown("media:3")
         previous()
+        assertShown("media:2")
+        assertEquals(emptyList<DeletePlan>(), executed)
+    }
+
+    @Test
+    fun `regression - a delete scheduled before a recreation can still be undone in the viewer`() = onScreen { scenario ->
+        openPhone()
+        deletions.schedule(DeletePlan(phone = listOf(PhoneTarget("media:1", "content://media/1"))))
+        assertShown("media:2")
+        scenario.recreate()
+        assertShown("media:2")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ongedaan maken").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Ongedaan maken").onLast().performClick()
+        compose.waitUntil(5_000) { deletions.hidden.value.isEmpty() }
         assertShown("media:2")
         assertEquals(emptyList<DeletePlan>(), executed)
     }

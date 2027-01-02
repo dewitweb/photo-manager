@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -189,11 +189,59 @@ class DeletionController(
     private val _hidden = MutableStateFlow(emptySet<String>())
     val hidden: StateFlow<Set<String>> = _hidden.asStateFlow()
 
-    private val _notices = Channel<DeletionNotice>(Channel.UNLIMITED)
-    val notices: Flow<DeletionNotice> = _notices.receiveAsFlow()
+    private val _undoableTickets = MutableStateFlow(emptySet<Long>())
+    /** The tickets [undo] can still cancel; a message that offers undo goes away with its ticket. */
+    val undoableTickets: StateFlow<Set<Long>> = _undoableTickets.asStateFlow()
 
-    private val _batchNotices = Channel<BatchNotice>(Channel.UNLIMITED)
-    val batchNotices: Flow<BatchNotice> = _batchNotices.receiveAsFlow()
+    /** The last announcement of each ticket that can still be undone, in the order of announcing. */
+    private val announced = LinkedHashMap<Long, Any>()
+
+    /** The newest notice when it tells a result that was not shown to its end yet; see [seen]. */
+    private var unseen: Any? = null
+
+    private val singleOutbox = Outbox { it as? DeletionNotice }
+    val notices: Flow<DeletionNotice> = singleOutbox.notices
+
+    private val batchOutbox = Outbox { it as? BatchNotice }
+    val batchNotices: Flow<BatchNotice> = batchOutbox.notices
+
+    /**
+     * Notices for the one screen that collects them. A new collector, such as a recreated screen, first gets the message
+     * that was on the screen or came while there was none. That is the newest one of both kinds, as the screen shows one
+     * message at a time: the result not shown to its end yet, else the last announced delete that can still be undone.
+     */
+    private inner class Outbox<T : Any>(private val own: (Any?) -> T?) {
+        private var screen: Channel<T>? = null
+
+        val notices: Flow<T> = flow {
+            val live = Channel<T>(Channel.UNLIMITED)
+            val missed = synchronized(lock) {
+                screen = live
+                own(unseen ?: announced.values.lastOrNull())
+            }
+            try {
+                missed?.let { emit(it) }
+                for (notice in live) emit(notice)
+            } finally {
+                synchronized(lock) { if (screen === live) screen = null }
+            }
+        }
+
+        fun announce(ticket: Long, notice: T) = synchronized(lock) {
+            announced.remove(ticket)
+            announced[ticket] = notice
+            unseen = null
+            screen?.trySend(notice)
+        }
+
+        fun finished(notice: T) = synchronized(lock) {
+            unseen = notice
+            screen?.trySend(notice)
+        }
+    }
+
+    /** The user saw the result [notice] to its end, so a recreated screen does not show it again. */
+    fun seen(notice: Any) = synchronized(lock) { if (unseen === notice) unseen = null }
 
     private val _executed = MutableSharedFlow<DeleteResult>(extraBufferCapacity = 64)
     /** Every deletion that ran, so the galleries can drop what was deleted. */
@@ -203,13 +251,12 @@ class DeletionController(
         val ticket = ++lastTicket
         plans[ticket] = plan
         updateHidden()
-        _notices.trySend(DeletionNotice.Scheduled(ticket, plan))
         undoable[ticket] = scope.launch {
             try {
                 val run = awaitEnd(
                     ticket,
                     plan.phone,
-                    announce = { _notices.trySend(DeletionNotice.Scheduled(ticket, plan)) },
+                    announce = { singleOutbox.announce(ticket, DeletionNotice.Scheduled(ticket, plan)) },
                     changed = { finish(ticket, plan, DeleteOutcome.Failed(phoneTrashed = false, cause = ChangedWhileWaiting())) },
                 )
                 if (!run) return@launch
@@ -225,6 +272,8 @@ class DeletionController(
                 drop(ticket)
             }
         }
+        updateUndoable()
+        singleOutbox.announce(ticket, DeletionNotice.Scheduled(ticket, plan))
         ticket
     }
 
@@ -232,7 +281,7 @@ class DeletionController(
         if (outcome is DeleteOutcome.Failed) onFailed(outcome.cause)
         val result = DeleteResult(plan, outcome)
         _executed.emit(result)
-        if (outcome !is DeleteOutcome.Done || outcome.nasKept != plan.nasKept) _notices.trySend(DeletionNotice.Finished(result))
+        if (outcome !is DeleteOutcome.Done || outcome.nasKept != plan.nasKept) singleOutbox.finished(DeletionNotice.Finished(result))
         drop(ticket)
     }
 
@@ -248,13 +297,12 @@ class DeletionController(
             val ticket = ++lastTicket
             batches[ticket] = plan
             updateHidden()
-            _batchNotices.trySend(BatchNotice.Scheduled(ticket, plan))
             undoable[ticket] = scope.launch {
                 try {
                     val go = awaitEnd(
                         ticket,
                         plan.plans.flatMap { it.phone },
-                        announce = { _batchNotices.trySend(BatchNotice.Scheduled(ticket, plan)) },
+                        announce = { batchOutbox.announce(ticket, BatchNotice.Scheduled(ticket, plan)) },
                         changed = { finish(ticket, plan, BatchReport.none(plan, PhoneFate.NOT_RUN, BatchNote.CHANGED, ChangedWhileWaiting())) },
                     )
                     if (!go) return@launch
@@ -271,6 +319,8 @@ class DeletionController(
                     drop(ticket)
                 }
             }
+            updateUndoable()
+            batchOutbox.announce(ticket, BatchNotice.Scheduled(ticket, plan))
             ticket
         }
     }
@@ -278,13 +328,13 @@ class DeletionController(
     private suspend fun finish(ticket: Long, plan: BatchPlan, report: BatchReport) {
         report.causes.forEach(onFailed)
         report.results.forEach { _executed.emit(it) }
-        if (!report.complete) _batchNotices.trySend(BatchNotice.Finished(plan, report))
+        if (!report.complete) batchOutbox.finished(BatchNotice.Finished(plan, report))
         drop(ticket)
     }
 
     /** Forgets [ticket] and shows its items again. Only this ticket: another delete keeps its own items hidden. */
     private fun drop(ticket: Long) = synchronized(lock) {
-        undoable.remove(ticket)
+        endUndo(ticket)
         plans.remove(ticket)
         batches.remove(ticket)
         updateHidden()
@@ -340,7 +390,7 @@ class DeletionController(
     }
 
     /** Ends the undo of [ticket]; exactly one of this and [undo] wins. */
-    private fun claim(ticket: Long): Boolean = synchronized(lock) { undoable.remove(ticket) } != null
+    private fun claim(ticket: Long): Boolean = synchronized(lock) { endUndo(ticket) } != null
 
     private fun unchanged(before: PhoneItemState?, now: PhoneItemState?): Boolean =
         before != null && now != null && !before.trashed && !now.trashed && before.sameContent(now)
@@ -363,12 +413,21 @@ class DeletionController(
 
     /** Returns false when the deletion already ran (or is running). */
     fun undo(ticket: Long): Boolean = synchronized(lock) {
-        val job = undoable.remove(ticket) ?: return false
+        val job = endUndo(ticket) ?: return false
         job.cancel()
         plans.remove(ticket)
         batches.remove(ticket)
         updateHidden()
         true
+    }
+
+    private fun endUndo(ticket: Long): Job? {
+        announced.remove(ticket)
+        return undoable.remove(ticket).also { updateUndoable() }
+    }
+
+    private fun updateUndoable() {
+        _undoableTickets.value = undoable.keys.toSet()
     }
 
     private fun updateHidden() {

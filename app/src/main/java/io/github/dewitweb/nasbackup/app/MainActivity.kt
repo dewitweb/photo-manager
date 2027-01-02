@@ -418,10 +418,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) {
-            showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
+            showDeletionNotices(container.deletions, snackbar, resources)
         }
         LaunchedEffect(Unit) {
-            showBatchNotices(container.deletions.batchNotices, snackbar, resources) { container.deletions.undo(it) }
+            showBatchNotices(container.deletions, snackbar, resources)
         }
         LaunchedEffect(phoneVm) {
             showExcludeNotices(phoneVm.excludeNotices, snackbar, resources) { phoneVm.undoExclude(it) }

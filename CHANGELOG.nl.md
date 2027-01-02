@@ -14,6 +14,7 @@
 - Een foto of video op volledig scherm blijft open als je de telefoon draait. Eerder ging de app terug naar de lijst.
 - Nadat je de telefoon draait, sluit Terug eerst de foto op volledig scherm en daarna de open map.
 - Bij de verschillen blijft Bewaren bij hetzelfde bestand. Eerder ging de tekst boven de foto over het volgende bestand en werkten de knoppen niet meer.
+- Nadat je de telefoon draait, blijft de melding na het verwijderen staan, met Ongedaan maken zolang dat kan. Eerder was de melding weg, maar ging het verwijderen door.
 - Een onderbroken terugzetactie kan verdergaan op Android 13 of ouder; eerder stopte die zonder melding.
 - Miniaturen van NAS-video's zonder Synology-miniatuur kunnen laden op Android 11 en 12.
 - Verbindingstest meldt een back-upmap met `.` of `..` in het pad in plaats van te sluiten.
