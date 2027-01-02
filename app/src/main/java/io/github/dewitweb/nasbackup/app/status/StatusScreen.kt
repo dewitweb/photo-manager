@@ -42,7 +42,11 @@ fun StatusScreen(
     onShowDifferences: () -> Unit = {},
     /** [BackupTargetState.NONE] shows an invitation to set up a NAS instead of the backup counts. */
     target: BackupTargetState = BackupTargetState.READY,
+    /** Asked after [onBackupNow], before any backup starts. */
+    question: BackupQuestion? = null,
+    onAnswer: (BackupAnswer) -> Unit = {},
 ) {
+    question?.let { BackupQuestionDialog(it, onAnswer) }
     LazyColumn(modifier.padding(16.dp).testTag("statusList"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!hasMediaPermission) {
             item {

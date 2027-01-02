@@ -266,6 +266,13 @@
     <string name="status_phone_gone">Deleted from phone</string>
     <string name="status_nas_gone">Missing on NAS</string>
     <string name="missing_title">Missing files</string>
+    <string name="backup_question_title">Files are missing on the NAS</string>
+    <plurals name="backup_question_text">
+        <item quantity="one">%1$d file on your phone is no longer on the NAS. Do you want to back it up again too?</item>
+        <item quantity="other">%1$d files on your phone are no longer on the NAS. Do you want to back them up again too?</item>
+    </plurals>
+    <string name="backup_question_everything">Back up everything</string>
+    <string name="backup_question_only_new">Only new files</string>
     <string name="missing_phone">Deleted from phone, still on NAS:</string>
     <string name="missing_phone_folder">Deleted from phone, still on NAS (can only be restored via NAS):</string>
     <string name="missing_phone_outside">Removed from the phone; the copy is in an earlier NAS folder and was not checked:</string>

@@ -24,6 +24,7 @@ import io.github.dewitweb.nasbackup.app.data.BackupDatabase
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.LockEntity
 import io.github.dewitweb.nasbackup.app.data.LockScope
 import io.github.dewitweb.nasbackup.app.data.RoomUploadIndex
@@ -39,6 +40,8 @@ import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.status.BackupQuestion
 import io.github.dewitweb.nasbackup.app.status.DiffSide
 import io.github.dewitweb.nasbackup.app.status.DifferenceProof
 import io.github.dewitweb.nasbackup.app.status.DifferencesCache
@@ -291,6 +294,39 @@ class DifferencesHandoffTest {
         assertNull(db.files().get("media:9"))
         assertEquals(BackupStatus.DONE, db.files().get("media:2")!!.status)
         assertEquals(listOf("media:2"), db.locks().locked(LockScope.PHONE).first())
+    }
+
+    private fun nasGone(key: String, source: String = "media") =
+        row.copy(key = key, source = source, status = BackupStatus.NAS_GONE, remotePath = "/photo/$key", lastError = GONE_ACKNOWLEDGED)
+
+    @Test
+    fun `regression - a missing file of a removed folder is not asked about and keeps its evidence`() = runBlocking {
+        val folder = BackupFolder("content://tree/docs", "Docs")
+        db.files().upsert(listOf(nasGone("media:7"), nasGone("doc", folder.source)))
+
+        assertEquals(BackupQuestion(listOf("media:7")), container.backupQuestion(repository.current()))
+        assertEquals(1, container.backUpMissingAgain(listOf("media:7", "doc")))
+        assertEquals(BackupStatus.PENDING, db.files().get("media:7")!!.status)
+        assertEquals(nasGone("doc", folder.source), db.files().get("doc"))
+        assertNull(container.backupQuestion(repository.current()))
+
+        repository.save(settings.copy(folderBaseDir = "/docs", folders = listOf(folder)))
+        assertEquals(BackupQuestion(listOf("doc")), container.backupQuestion(repository.current()))
+        assertEquals(1, container.backUpMissingAgain(listOf("doc")))
+    }
+
+    @Test
+    fun `unreadable exclusions block the question and queue nothing`() = runBlocking {
+        db.files().upsert(listOf(nasGone("media:7")))
+        val broken = object : DataStore<Preferences> {
+            override val data = flow<Preferences> { throw IOException("disk") }
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = throw IOException("disk")
+        }
+        setField("exclusionStore\$delegate", lazyOf(ExclusionStore(broken)))
+
+        assertEquals(BackupQuestion(listOf("media:7"), blocked = true), container.backupQuestion(repository.current()))
+        assertNull(container.backUpMissingAgain(listOf("media:7")))
+        assertEquals(nasGone("media:7"), db.files().get("media:7"))
     }
 
     @Test

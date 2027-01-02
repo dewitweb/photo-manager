@@ -214,6 +214,10 @@ interface BackupFileDao {
     )
     fun gone(): Flow<List<BackupFileEntity>>
 
+    /** Files on the phone whose NAS copy is missing, also when the user saw that already. */
+    @Query("SELECT * FROM backup_files WHERE status = 'NAS_GONE'")
+    suspend fun missingOnNas(): List<BackupFileEntity>
+
     /** The current rows of [keys] (at most 500), e.g. the items of one missing-file group; a forgotten key has no row. */
     @Query("SELECT * FROM backup_files WHERE `key` IN (:keys)")
     fun observe(keys: List<String>): Flow<List<BackupFileEntity>>

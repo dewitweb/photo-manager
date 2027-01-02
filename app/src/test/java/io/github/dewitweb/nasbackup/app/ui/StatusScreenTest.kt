@@ -27,6 +27,8 @@ import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
 import io.github.dewitweb.nasbackup.app.settings.BackupTargetState
+import io.github.dewitweb.nasbackup.app.status.BackupAnswer
+import io.github.dewitweb.nasbackup.app.status.BackupQuestion
 import io.github.dewitweb.nasbackup.app.status.StatusScreen
 import io.github.dewitweb.nasbackup.app.status.StatusUiState
 import io.github.dewitweb.nasbackup.app.status.WaitingReason
@@ -262,6 +264,35 @@ class StatusScreenTest {
         show(StatusUiState(configured = true, waiting = true))
         compose.onNodeWithTag("waiting").assertIsDisplayed()
         compose.onNodeWithTag("waitingNeutral").assertTextEquals("De back-up staat klaar en start vanzelf.")
+    }
+
+    private fun ask(question: BackupQuestion): List<BackupAnswer> {
+        val answers = mutableListOf<BackupAnswer>()
+        compose.setContent {
+            StatusScreen(StatusUiState(configured = true), true, {}, {}, { clicks += "backup" }, {}, {}, question = question, onAnswer = { answers += it })
+        }
+        return answers
+    }
+
+    @Test
+    fun the_question_about_files_missing_on_the_nas_gives_each_answer_and_starts_nothing_itself() {
+        val answers = ask(BackupQuestion(listOf("a", "b")))
+        compose.onNodeWithText("Bestanden ontbreken op de NAS").assertIsDisplayed()
+        compose.onNodeWithText("2 bestanden op je telefoon staan niet meer op de NAS. Wil je die ook opnieuw back-uppen?").assertIsDisplayed()
+        compose.onNodeWithText("De app kan niet lezen", substring = true).assertDoesNotExist()
+        assertEquals(emptyList<BackupAnswer>(), answers)
+
+        compose.onNodeWithText("Alles back-uppen").performClick()
+        compose.onNodeWithText("Alleen nieuwe bestanden").performClick()
+        compose.onNodeWithText("Annuleren").performClick()
+        assertEquals(listOf(BackupAnswer.EVERYTHING, BackupAnswer.ONLY_NEW, BackupAnswer.CANCEL), answers)
+        assertEquals(emptyList<String>(), clicks)
+    }
+
+    @Test
+    fun the_question_tells_that_the_exclusions_cannot_be_read() {
+        ask(BackupQuestion(listOf("a"), blocked = true))
+        compose.onNodeWithText("De app kan niet lezen", substring = true).assertIsDisplayed()
     }
 
     @Test

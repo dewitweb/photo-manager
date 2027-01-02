@@ -158,6 +158,7 @@ import io.github.dewitweb.nasbackup.app.restore.RestoreWorker
 import io.github.dewitweb.nasbackup.app.settings.RiskNotAcceptedException
 import io.github.dewitweb.nasbackup.app.settings.SecretCipher
 import io.github.dewitweb.nasbackup.app.settings.SettingsRepository
+import io.github.dewitweb.nasbackup.app.settings.backupSources
 import io.github.dewitweb.nasbackup.app.settings.isInNasRoot
 import io.github.dewitweb.nasbackup.app.source.ContentLocalFile
 import io.github.dewitweb.nasbackup.app.source.AndroidPhoneMedia
@@ -171,6 +172,7 @@ import io.github.dewitweb.nasbackup.app.share.NasShareDownloader
 import io.github.dewitweb.nasbackup.app.share.ShareCache
 import io.github.dewitweb.nasbackup.app.share.ShareController
 import io.github.dewitweb.nasbackup.app.share.Sharer
+import io.github.dewitweb.nasbackup.app.status.BackupQuestion
 import io.github.dewitweb.nasbackup.core.remote.FallbackConnector
 import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.RemoteFs
@@ -1279,15 +1281,22 @@ class AppContainer(private val context: Context) {
 
     /**
      * With the user's consent: back up again phone files whose NAS copy is missing. Returns how many were queued, or
-     * null when the exclusions cannot be read: then nothing is queued. Files the user excluded are left alone: queuing drops
-     * their NAS path, and no upload would follow.
+     * null when the exclusions cannot be read: then nothing is queued. Files the user excluded and files of a removed extra
+     * folder are left alone: queuing drops their NAS path, and no upload would follow.
      */
     suspend fun backUpMissingAgain(keys: List<String>): Int? = withContext(Dispatchers.IO) {
         val rules = exclusionsNow() ?: return@withContext null
+        val sources = settings.current().backupSources
         keys.chunked(MAX_KEYS).sumOf { chunk ->
-            val allowed = if (rules.isEmpty) chunk else chunk.filterNot { key -> database.files().get(key)?.let(rules::excludes) == true }
-            database.files().rebackup(allowed)
+            val allowed = database.files().observe(chunk).first().filter { it.source in sources && !rules.excludes(it) }
+            database.files().rebackup(allowed.map { it.key })
         }
+    }
+
+    /** What to ask before a backup the user starts; null when no phone file it handles misses its NAS copy. */
+    internal suspend fun backupQuestion(current: NasSettings): BackupQuestion? = withContext(Dispatchers.IO) {
+        val rows = database.files().missingOnNas()
+        if (rows.isEmpty()) null else BackupQuestion.of(rows, current, exclusionsNow())
     }
 
     /**
@@ -1706,6 +1715,8 @@ class AppContainer(private val context: Context) {
             inventory = inventory,
             excluded = excluded,
             conditions = DeviceConditionsMonitor(context).observe(),
+            askFirst = ::backupQuestion,
+            backUpAgain = ::backUpMissingAgain,
         )
     }
 

@@ -555,6 +555,8 @@ class MainActivity : ComponentActivity() {
                         onShowMissing = { showAllMissing = true },
                         onShowDifferences = { showDifferences = true },
                         target = target ?: BackupTargetState.NONE,
+                        question = statusVm.question.collectAsStateWithLifecycle().value,
+                        onAnswer = statusVm::answer,
                     )
                     Tab.SETTINGS -> SettingsScreen(
                         state = settingsVm.state.collectAsStateWithLifecycle().value,

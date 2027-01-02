@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -84,7 +85,17 @@ class StatusViewModel(
     /** The excluded phone files that are on the phone, with or without a backup; backed-up ones only matter in an earlier NAS folder. */
     excluded: Flow<List<BackupFileEntity>> = flowOf(emptyList()),
     conditions: Flow<DeviceConditions> = flowOf(DeviceConditions()),
+    /** What to ask before a backup the user starts; null when there is nothing to ask. */
+    private val askFirst: suspend (NasSettings) -> BackupQuestion? = { null },
+    /** Queues files whose NAS copy is missing for the next backup; null when nothing was queued as the exclusions cannot be read. */
+    private val backUpAgain: suspend (List<String>) -> Int? = { 0 },
 ) : ViewModel() {
+    private val _question = MutableStateFlow<BackupQuestion?>(null)
+    val question: StateFlow<BackupQuestion?> = _question.asStateFlow()
+
+    /** A tap is being handled; the next one is ignored. Main thread only. */
+    private var starting = false
+
     private val verification = MutableStateFlow(Verification())
     private val currentSettings = MutableStateFlow<SettingsSnapshot?>(null)
 
@@ -166,14 +177,55 @@ class StatusViewModel(
         )
     }
 
+    /** Starts a backup, or first asks about files whose NAS copy is missing ([question]); then nothing starts before [answer]. */
     fun backupNow() {
-        currentSettings.value?.settings?.takeIf { it.problems().isEmpty() }?.let(startBackup)
+        val settings = usableSettings() ?: return
+        if (starting || _question.value != null) return
+        starting = true
+        viewModelScope.launch {
+            try {
+                val question = askFirst(settings)
+                if (question == null) start() else _question.value = question
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    /** Queues and starts at most once per question. The files are queued first: a start during a backup is ignored. */
+    fun answer(answer: BackupAnswer) {
+        val asked = _question.value ?: return
+        if (starting) return
+        if (answer != BackupAnswer.EVERYTHING || usableSettings() == null) {
+            _question.value = null
+            if (answer != BackupAnswer.CANCEL) start()
+            return
+        }
+        starting = true
+        viewModelScope.launch {
+            try {
+                if (backUpAgain(asked.keys) == null) {
+                    _question.value = asked.copy(blocked = true)
+                } else {
+                    _question.value = null
+                    start()
+                }
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    private fun usableSettings(): NasSettings? = currentSettings.value?.settings?.takeIf { it.problems().isEmpty() }
+
+    private fun start() {
+        usableSettings()?.let(startBackup)
     }
 
     fun retryFailedFiles() {
         viewModelScope.launch {
             retryFailed()
-            backupNow()
+            start()
         }
     }
 

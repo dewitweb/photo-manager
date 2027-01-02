@@ -12,15 +12,19 @@ import io.github.dewitweb.nasbackup.app.backup.BackupWorker
 import io.github.dewitweb.nasbackup.app.backup.VerifyResult
 import io.github.dewitweb.nasbackup.app.data.BackupFileEntity
 import io.github.dewitweb.nasbackup.app.data.BackupStatus
+import io.github.dewitweb.nasbackup.app.data.EXCLUDED_GONE_ACKNOWLEDGED
+import io.github.dewitweb.nasbackup.app.data.GONE_ACKNOWLEDGED
 import io.github.dewitweb.nasbackup.app.data.StatusCount
 import io.github.dewitweb.nasbackup.app.settings.NasAddress
 import io.github.dewitweb.nasbackup.app.settings.NasSettings
 import io.github.dewitweb.nasbackup.app.source.BackupFolder
+import io.github.dewitweb.nasbackup.app.source.MediaExclusions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -392,5 +396,101 @@ class StatusViewModelTest {
         assertEquals(listOf(null, null), vm.state.value.run { listOf(pending, this.failed) })
         read.emit(complete)
         assertEquals(listOf(3, 2), vm.state.value.run { listOf(pending, this.failed) })
+    }
+
+    private val queued = mutableListOf<List<String>>()
+
+    private fun asking(ask: suspend (NasSettings) -> BackupQuestion?, queue: suspend (List<String>) -> Int? = { queued += it; it.size }) =
+        StatusViewModel(settings, counts, failed, works, { started += it }, { retried++ }, { verifyResult to 0 }, askFirst = ask, backUpAgain = queue)
+
+    private val question = BackupQuestion(listOf("media:1", "media:2"))
+
+    @Test
+    fun `back up now asks first and a recreated screen shows the same question without starting`() = runTest {
+        val vm = asking({ question })
+        vm.backupNow()
+        vm.backupNow()
+        repeat(2) { assertEquals(question, vm.question.first()) }
+        assertTrue(started.isEmpty() && queued.isEmpty())
+
+        vm.answer(BackupAnswer.CANCEL)
+        assertNull(vm.question.value)
+        assertTrue(started.isEmpty() && queued.isEmpty())
+    }
+
+    @Test
+    fun `back up everything queues the files before it starts one backup, also after a double tap`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val vm = asking({ question }, { keys -> release.await(); assertTrue(started.isEmpty()); queued += keys; keys.size })
+        vm.backupNow()
+        vm.answer(BackupAnswer.EVERYTHING)
+        BackupAnswer.entries.forEach(vm::answer)
+        vm.backupNow()
+        assertTrue(started.isEmpty())
+
+        release.complete(Unit)
+        BackupAnswer.entries.forEach(vm::answer)
+        assertEquals(listOf(question.keys), queued)
+        assertEquals(listOf(complete), started)
+        assertNull(vm.question.value)
+    }
+
+    @Test
+    fun `only new files starts one backup and queues nothing`() = runTest {
+        val vm = asking({ question })
+        vm.backupNow()
+        repeat(2) { vm.answer(BackupAnswer.ONLY_NEW) }
+        assertEquals(listOf(complete), started)
+        assertTrue(queued.isEmpty())
+    }
+
+    @Test
+    fun `unreadable exclusions keep the question open and start nothing by itself`() = runTest {
+        var readable = false
+        val vm = asking({ question }, { keys -> if (readable) { queued += keys; keys.size } else null })
+        vm.backupNow()
+        vm.answer(BackupAnswer.EVERYTHING)
+        assertEquals(question.copy(blocked = true), vm.question.value)
+        assertTrue(started.isEmpty())
+
+        readable = true
+        vm.answer(BackupAnswer.EVERYTHING)
+        assertEquals(listOf(question.keys), queued)
+        assertEquals(1, started.size)
+    }
+
+    @Test
+    fun `a double tap while the app looks for missing files asks once, and retry failed does not ask`() = runTest {
+        val found = CompletableDeferred<BackupQuestion?>()
+        var asked = 0
+        val vm = asking({ asked++; found.await() })
+        repeat(2) { vm.backupNow() }
+        found.complete(question)
+        assertEquals(1, asked)
+        assertEquals(question, vm.question.value)
+
+        vm.answer(BackupAnswer.CANCEL)
+        vm.retryFailedFiles()
+        assertEquals(1, asked)
+        assertEquals(1, started.size)
+    }
+
+    @Test
+    fun `the question is about files on the phone of a source that is backed up, also those seen before, and not excluded ones`() {
+        fun row(key: String, status: BackupStatus = BackupStatus.NAS_GONE, source: String = "media", seen: String? = null) =
+            BackupFileEntity(key, source, "u", key, "DCIM/$key/a.jpg", 1, 1, 1, status, "s", "/photo/$key", lastError = seen)
+        val rows = listOf(
+            row("new"), row("seen", seen = GONE_ACKNOWLEDGED), row("seenExcluded", seen = EXCLUDED_GONE_ACKNOWLEDGED), row("excluded"),
+            row("both", BackupStatus.BOTH_GONE), row("phone", BackupStatus.PHONE_GONE), row("folder", source = folder.source),
+        )
+        val rules = MediaExclusions(folders = setOf("DCIM/excluded"))
+
+        assertEquals(BackupQuestion(listOf("new", "seen", "seenExcluded")), BackupQuestion.of(rows, complete, rules))
+        assertEquals(
+            BackupQuestion(listOf("new", "seen", "seenExcluded", "folder")),
+            BackupQuestion.of(rows, complete.copy(folders = listOf(folder)), rules),
+        )
+        assertNull(BackupQuestion.of(rows.filter { it.key in setOf("excluded", "both", "phone", "folder") }, complete, rules))
+        assertTrue(BackupQuestion.of(rows, complete, null)!!.blocked)
     }
 }
