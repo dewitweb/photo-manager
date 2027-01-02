@@ -78,6 +78,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import javax.crypto.KeyGenerator
 
@@ -284,6 +285,27 @@ class AutomaticNasCheckTest {
         assertTrue(container.deleteExecutor.execute(kept) is DeleteOutcome.Failed)
         withTimeout(10_000) { NasDeleteWorker.active(works).first { it } }
         assertTrue("/photo/3.mp4" in nas.files)
+    }
+
+    @Test
+    fun `regression - the NAS delete queue starts again only after the last of several deletes of a last NAS copy`() = runBlocking {
+        val works = WorkManager.getInstance(context)
+        db.files().upsert((3..4).map { backedUp(it).copy(status = BackupStatus.PHONE_GONE) })
+        queueDelete()
+        withTimeout(10_000) { NasDeleteWorker.active(works).first { it } }
+        works.cancelAllWork().result.get()
+        withTimeout(10_000) { NasDeleteWorker.active(works).first { !it } }
+        val ended = CopyOnWriteArrayList<String?>()
+        scope.launch(Dispatchers.Unconfined) { container.deletions.executed.collect { ended += it.plan.nasPath } }
+
+        // Not the files the user saw: both are kept, so no NAS check follows that could start the queue.
+        fun delete(id: Int) = container.deletions.schedule(DeletePlan(nasPath = "/photo/$id.mp4", soleRef = "media:$id", nasPin = NasPin(1, 1)))
+        delete(3)
+        delay(3_000)
+        delete(4)
+        withTimeout(20_000) { NasDeleteWorker.active(works).first { it } }
+
+        assertEquals(listOf("/photo/3.mp4", "/photo/4.mp4"), ended)
     }
 
     @Test

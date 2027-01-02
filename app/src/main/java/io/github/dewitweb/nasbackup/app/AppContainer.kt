@@ -535,8 +535,19 @@ class AppContainer(private val context: Context) {
             queue = nasDeletes,
             originalContent = ::readOriginalForApproval,
             excluded = { row -> exclusionsNow()?.excludes(row) },
-            soleCopyEnded = ::kickNasDeletes,
+            soleCopyEnded = { soleCopyQueueStarts.request() },
         )
+    }
+
+    /**
+     * Starts the queued NAS deletes after a delete of a last NAS copy, once no other delete is pending or runs: a run of
+     * the queue holds the locks such a delete does not wait for.
+     */
+    private val soleCopyQueueStarts: ConflatedRuns by lazy {
+        ConflatedRuns(appScope, onFailed = { Log.w(NasDeleteRunner.TAG, "Queued NAS deletes not started", it) }) {
+            deletions.hidden.first { it.isEmpty() }
+            kickNasDeletes()
+        }
     }
 
     private suspend fun readOriginalForApproval(path: String): io.github.dewitweb.nasbackup.app.delete.OriginalContent? {
