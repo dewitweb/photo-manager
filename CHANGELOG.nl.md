@@ -10,7 +10,13 @@
 - Zoom een foto op volledig scherm met twee vingers of dubbeltikken, en sleep om hem te verschuiven. Zolang hij is ingezoomd, zal vegen de foto niet verwijderen, vergrendelen of wisselen.
 - Als een foto niet op volledig scherm kan worden geopend, zegt de app dat nu in plaats van een zwarte pagina te tonen.
 
+### Status
+- Als bestanden op je telefoon niet meer op de NAS staan, vraagt "Nu back-uppen" eerst of je die ook opnieuw wilt back-uppen, of alleen de nieuwe bestanden.
+- De app zegt nu "Ontbrekende bestanden" in plaats van "Verwijderd door een andere app", omdat de app niet weet wie een bestand heeft verwijderd.
+- Bestanden die van de telefoon én de NAS verdwenen zijn, gaan uit de lijst nadat je op OK tikt. Als een bestand dat je eerder hebt bevestigd later van beide verdwenen is, waarschuwt de app opnieuw.
+
 ### Oplossingen
+- Wachtende en mislukte bestanden van een extra map die je uit de instellingen hebt verwijderd, blijven niet meer meetellen op de Status-tab.
 - Een onderbroken terugzetactie kan verdergaan op Android 13 of ouder; eerder stopte die zonder melding.
 - Miniaturen van NAS-video's zonder Synology-miniatuur kunnen laden op Android 11 en 12.
 - Verbindingstest meldt een back-upmap met `.` of `..` in het pad in plaats van te sluiten.
