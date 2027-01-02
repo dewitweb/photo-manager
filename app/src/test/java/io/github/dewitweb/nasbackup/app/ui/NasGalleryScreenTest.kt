@@ -374,4 +374,15 @@ class NasGalleryScreenTest {
         compose.runOnIdle { backEnabled = true }
         compose.runOnIdle { assertEquals("covered:false", events.last()) }
     }
+
+    @Test
+    fun regression_no_refresh_is_offered_while_files_are_selected() {
+        shown = shown.copy(selection = Selection(true, setOf(december.media.first().path)), refreshError = NasError.UNREACHABLE)
+        showChanging()
+        compose.onNodeWithTag("nasRefresh").assertDoesNotExist()
+        compose.onNodeWithTag("nasRetry").assertDoesNotExist()
+        compose.runOnIdle { shown = shown.copy(selection = Selection()) }
+        compose.onNodeWithTag("nasRefresh").assertIsDisplayed()
+        compose.onNodeWithTag("nasRetry").assertIsDisplayed()
+    }
 }

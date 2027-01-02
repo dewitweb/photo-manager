@@ -180,10 +180,13 @@ fun NasGalleryScreen(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp),
             )
-            RefreshButton(state.refreshing, "nas", R.string.gallery_nas_refresh) {
-                scrollAfterRefresh = true
-                scope.launch { gridState.scrollToItem(0) }
-                onRefresh()
+            // A refresh ends the selection.
+            if (!state.selection.active) {
+                RefreshButton(state.refreshing, "nas", R.string.gallery_nas_refresh) {
+                    scrollAfterRefresh = true
+                    scope.launch { gridState.scrollToItem(0) }
+                    onRefresh()
+                }
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.nas_index_menu)) }
@@ -242,7 +245,7 @@ fun NasGalleryScreen(
         restore?.let { RestoreStatus(it, onDismissRestoreFinished) }
         NasRestoreMessage(state.restore, onDismissRestore)
         state.restore.confirm?.let { RestoreConfirmDialog(it, onConfirmRestore, onDismissRestore) }
-        state.refreshError?.let { NasErrorMessage(it, onRefresh, onOpenSettings) }
+        state.refreshError?.takeIf { !state.selection.active }?.let { NasErrorMessage(it, onRefresh, onOpenSettings) }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             state.continuous && state.sections.isNotEmpty() -> ContinuousGrid(state, tiles, gridState, onLoadMore, onRetry, onOpenSettings) { scrollAfterRefresh = false }

@@ -19,6 +19,8 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteEntry
 import io.github.dewitweb.nasbackup.core.remote.UnknownHostKeyException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -105,7 +107,7 @@ data class NasGalleryState(
     val refreshError: NasError? = null,
     /** How many refreshes asked for by the user have ended; the screen scrolls to the top once per new value. */
     val refreshCount: Int = 0,
-    /** How many times the list was renewed by itself after a backup, only while its top was shown. */
+    /** How many times the list was renewed at a moment the user did not choose, only while its top was shown; the screen stays at the top. */
     val autoRefreshCount: Int = 0,
 ) {
     fun presenceOf(path: String): PhonePresence = searched[path]?.presence ?: presence?.of(path) ?: PhonePresence.UNKNOWN
@@ -245,6 +247,9 @@ class NasGalleryViewModel(
     /** Whether the list is at its top; null while the NAS tab is not shown. */
     private val atTop = MutableStateFlow<Boolean?>(null)
     private val covered = MutableStateFlow(false)
+
+    /** Whether the list was scrolled down when last shown. */
+    private val scrolledDown = MutableStateFlow(false)
 
     init {
         viewModelScope.launch { locks.collect { paths -> _state.update { it.copy(locked = paths.toSet()) } } }
@@ -478,7 +483,7 @@ class NasGalleryViewModel(
     /** The NAS tab is shown with its list at the top or not; null when it is no longer shown, e.g. in the background. */
     fun onPlace(top: Boolean?) {
         // Shown again later, the NAS may be reachable.
-        if (top == null) failedRuns = null
+        if (top == null) failedRuns = null else scrolledDown.value = !top
         atTop.value = top
     }
 
@@ -503,6 +508,7 @@ class NasGalleryViewModel(
     /**
      * Reads the first part of a new list next to the shown one and then replaces that. When it fails the shown list stays
      * and can still load more. Not [asked] for by the user: it tells no error, and is given up when it would disturb them.
+     * A timeline that got shorter would move a user who scrolled down, so it is replaced when they are at the top again.
      */
     private fun startRefresh(root: String, path: String, asked: Boolean) {
         cancelRefresh()
@@ -515,7 +521,17 @@ class NasGalleryViewModel(
             try {
                 val sections = newWalker?.let { nextSections(it) }.orEmpty()
                 val folder = if (newWalker == null) browse(path) else null
-                while (asked && inUse()) inUseFlow().first { !it }
+                ensureActive()
+                var waitedForTop = false
+                fun mustWait() = inUse() || (newWalker?.isDone == false && scrolledDown.value)
+                while (asked && mustWait()) {
+                    if (scrolledDown.value) {
+                        waitedForTop = true
+                        // Not busy any more: the button can be used to go to the top and read again.
+                        _state.update { it.copy(refreshing = false) }
+                    }
+                    combine(inUseFlow(), scrolledDown) { _, _ -> mustWait() }.first { !it }
+                }
                 if (asked || (atTop.value == true && !inUse())) {
                     // A part of the old list that still loads must not be added to the new one.
                     loadJob?.cancel()
@@ -526,15 +542,19 @@ class NasGalleryViewModel(
                             folder = folder, sections = sections, endReached = newWalker?.isDone == true, loadingMore = false,
                             error = null, refreshError = null, refreshing = false,
                             refreshCount = it.refreshCount + if (asked) 1 else 0,
-                            autoRefreshCount = it.autoRefreshCount + if (asked) 0 else 1,
+                            autoRefreshCount = it.autoRefreshCount + if (asked && !waitedForTop) 0 else 1,
                         ).without(deletedSinceRefresh)
                     }
                 }
             } catch (e: Exception) {
+                // A read that fails after the cancel throws its own error: another list is shown or loads now.
+                ensureActive()
                 val error = e.toNasError() ?: throw e
-                failedRuns = runs
+                // While the tab is not shown, coming back to it tries again.
+                if (atTop.value != null) failedRuns = runs
                 if (asked) _state.update { it.copy(refreshing = false, refreshError = error, refreshCount = it.refreshCount + 1) }
             }
+            if (refreshJob !== coroutineContext[Job]) return@launch
             refreshJob = null
             refreshAfterBackup()
         }
@@ -587,8 +607,11 @@ class NasGalleryViewModel(
         shownRuns = backupRuns.value
         _state.value = _state.value.copy(root = root, path = path, loading = true, error = null, refreshError = null)
         _state.value = try {
-            _state.value.copy(loading = false, folder = browse(path))
+            val folder = browse(path)
+            currentCoroutineContext().ensureActive()
+            _state.value.copy(loading = false, folder = folder)
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             _state.value.copy(loading = false, folder = null, error = e.toNasError() ?: throw e)
         }
     }
@@ -598,8 +621,10 @@ class NasGalleryViewModel(
         _state.value = _state.value.copy(loadingMore = true, error = null)
         _state.value = try {
             val more = nextSections(w)
+            currentCoroutineContext().ensureActive()
             _state.value.copy(loading = false, loadingMore = false, refreshError = null, sections = _state.value.sections + more, endReached = w.isDone)
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             _state.value.copy(loading = false, loadingMore = false, error = e.toNasError() ?: throw e)
         }
     }

@@ -9,11 +9,13 @@ import io.github.dewitweb.nasbackup.core.remote.RemoteFsException
 import io.github.dewitweb.nasbackup.core.testing.FakeNas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,9 +42,9 @@ class NasGalleryViewModelTest {
 
     private fun vm() = NasGalleryViewModel(
         rootDir = { root },
-        browse = { path -> failure?.let { throw it } ?: nas.connect().use { NasBrowser().list(it, path) }.also { reads++; readGate?.await() } },
+        browse = { path -> failLate(); failure?.let { throw it } ?: nas.connect().use { NasBrowser().list(it, path) }.also { reads++; readGate?.await() } },
         continuous = { continuous },
-        walk = { walker -> failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) }.also { reads++; readGate?.await() } },
+        walk = { walker -> failLate(); failure?.let { throw it } ?: nas.connect().use { walker.next(it, minMedia = 1) }.also { reads++; readGate?.await() } },
         capturedAt = { paths -> dates.filterKeys { it in paths } },
         zone = java.time.ZoneId.of("UTC"),
         locks = locks,
@@ -66,6 +68,11 @@ class NasGalleryViewModelTest {
         searchPhone = { media, progress -> progress(SearchProgress(1, 2)); searches.getValue(media.path).await() },
         backupRuns = backupRuns,
     )
+
+    /** A read that started with this set does not notice a cancel: it goes on and then fails, like a blocking NAS call. */
+    private var lateFailure: kotlinx.coroutines.CompletableDeferred<Exception>? = null
+
+    private suspend fun failLate() = lateFailure?.let { late -> throw withContext(NonCancellable) { late.await() } }
 
     /** How often the NAS was read, and what a read waits for after it has its result. */
     private var reads = 0
@@ -767,5 +774,109 @@ class NasGalleryViewModelTest {
         readGate = null
         gate.complete(Unit)
         assertEquals(listOf("new.jpg"), names(vm))
+    }
+
+    /** The next read fails, but only when the result is completed, also after a cancel. */
+    private fun late() = kotlinx.coroutines.CompletableDeferred<Exception>().also { lateFailure = it }
+
+    @Test
+    fun `regression - a cancelled refresh that fails later changes nothing in the folder opened after it`() = runTest {
+        nas.put(dec, byteArrayOf(1))
+        nas.put(nov, byteArrayOf(1))
+        val vm = vm()
+        val late = late()
+        vm.refresh()
+        lateFailure = null
+        vm.open("/photo/Phone/Camera/2026/12")
+        nas.put("/photo/Phone/Camera/2026/12/b.jpg", byteArrayOf(1))
+        val gate = gate()
+        vm.refresh()
+        readGate = null
+
+        late.complete(RemoteFsException("timeout"))
+        assertEquals(null, vm.state.value.refreshError)
+        assertTrue(vm.state.value.refreshing)
+        assertEquals(0, vm.state.value.refreshCount)
+
+        // The running refresh is still known, so another folder ends it.
+        vm.open("/photo/Phone/Camera/2026/11")
+        gate.complete(Unit)
+        assertEquals("Camera/2026/11", vm.state.value.title)
+        assertEquals(listOf("b.jpg"), names(vm))
+        assertFalse(vm.state.value.loading)
+    }
+
+    @Test
+    fun `regression - a cancelled load of a folder or of more months that fails later tells no error`() = runTest {
+        nas.put(dec, byteArrayOf(1))
+        nas.put(nov, byteArrayOf(1))
+        val folder = vm()
+        val lateFolder = late()
+        folder.open("/photo/Phone/Camera/2026/11")
+        lateFailure = null
+        folder.open("/photo/Phone/Camera/2026/12")
+        lateFolder.complete(RemoteFsException("timeout"))
+        assertEquals(null, folder.state.value.error)
+        assertEquals(listOf("a.jpg"), names(folder))
+
+        continuous = true
+        val timeline = vm()
+        val lateMonths = late()
+        timeline.loadMore()
+        lateFailure = null
+        nas.put(jan, byteArrayOf(1))
+        timeline.refresh()
+        lateMonths.complete(RemoteFsException("timeout"))
+        assertEquals(null, timeline.state.value.error)
+        assertEquals(listOf("new.jpg"), names(timeline))
+    }
+
+    @Test
+    fun `regression - a refresh by itself that fails while the tab is hidden is tried again when it is shown`() = runTest {
+        val vm = timeline()
+        vm.onPlace(true)
+        val late = late()
+        backUp()
+        lateFailure = null
+        vm.onPlace(null)
+        late.complete(RemoteFsException("timeout"))
+        assertEquals(listOf("a.jpg", "b.jpg"), names(vm))
+
+        vm.onPlace(true)
+        assertEquals(listOf("new.jpg"), names(vm))
+    }
+
+    @Test
+    fun `regression - a user who scrolled down during their refresh keeps the list and place until they are at the top`() = runTest {
+        val vm = timeline()
+        vm.onPlace(true)
+        nas.put(jan, byteArrayOf(1))
+        val gate = gate()
+        vm.refresh()
+        vm.onPlace(false)
+        vm.onCovered(true)
+        gate.complete(Unit)
+        readGate = null
+        assertEquals(listOf("a.jpg", "b.jpg"), names(vm))
+        assertFalse(vm.state.value.refreshing)
+        vm.onCovered(false)
+        vm.onPlace(null)
+        assertEquals(listOf("a.jpg", "b.jpg"), names(vm))
+
+        vm.onPlace(true)
+        assertEquals(listOf("new.jpg"), names(vm))
+        // The new month comes above the first shown item, so the screen must go to the top.
+        assertEquals(1, vm.state.value.autoRefreshCount)
+    }
+
+    @Test
+    fun `a folder is read as a whole, so its refresh does not wait for the top`() = runTest {
+        nas.put(dec, byteArrayOf(1))
+        val vm = vm()
+        vm.open("/photo/Phone/Camera/2026/12")
+        vm.onPlace(false)
+        nas.put("/photo/Phone/Camera/2026/12/b.jpg", byteArrayOf(1))
+        vm.refresh()
+        assertEquals(setOf("a.jpg", "b.jpg"), names(vm).toSet())
     }
 }
