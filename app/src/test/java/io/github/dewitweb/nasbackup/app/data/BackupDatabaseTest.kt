@@ -306,7 +306,7 @@ class BackupDatabaseTest {
     }
 
     @Test
-    fun `regression - a seen file whose NAS path gets other content is shown again as gone from both`() = runTest {
+    fun `a seen file whose NAS path gets other content is shown again as gone from both`() = runTest {
         dao.upsert(listOf(scannedRow(1).copy(status = BackupStatus.PHONE_GONE, sha256 = "old", remotePath = "/p/a.jpg", lastError = GONE_ACKNOWLEDGED)))
         dao.disproveOthers("/p/a.jpg", "new")
         assertEquals(BackupStatus.BOTH_GONE to null, dao.get("media:1")!!.let { it.status to it.lastError })
