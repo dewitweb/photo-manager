@@ -1337,6 +1337,7 @@ class AppContainer(private val context: Context) {
         rows = ::observeRows,
         check = missingGroupActions::check,
         restore = missingGroupActions::restore,
+        backUpBlock = ::exclusionBlock,
         backUpAgain = { row -> backUpAgain(row, startBackup) },
         decideDelete = { row -> withContext(Dispatchers.IO) { deleteExecutor.decideSurvivor(row) } },
         approveOriginal = deleteExecutor::approveOriginal,
