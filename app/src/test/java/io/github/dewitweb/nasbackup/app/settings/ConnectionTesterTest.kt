@@ -60,6 +60,13 @@ class ConnectionTesterTest {
     }
 
     @Test
+    fun `regression - backup folders with dot segments are reported as not writable instead of ending the test with an error`() {
+        val result = ConnectionTester { nas.connect() }.test(settings.copy(photoBaseDir = "/homes/../x", folderBaseDir = "/a/./b"))
+        assertEquals(ConnectionTestResult.Ok(home, listOf("/homes/../x", "/a/./b")), result)
+        assertEquals(setOf("/"), nas.dirs)
+    }
+
+    @Test
     fun `host key and password problems stop immediately`() {
         assertEquals(
             ConnectionTestResult.HostKeyChanged(home, "SHA256:x", "SHA256:y"),
