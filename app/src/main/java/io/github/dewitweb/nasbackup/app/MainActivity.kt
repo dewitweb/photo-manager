@@ -72,10 +72,10 @@ import io.github.dewitweb.nasbackup.app.gallery.ExoVideoPlayer
 import io.github.dewitweb.nasbackup.app.gallery.NasGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.NasImage
 import io.github.dewitweb.nasbackup.app.gallery.PhoneDeleteDialogs
+import io.github.dewitweb.nasbackup.app.gallery.OpenViewerViewModel
 import io.github.dewitweb.nasbackup.app.gallery.PhoneGalleryScreen
 import io.github.dewitweb.nasbackup.app.gallery.showExcludeNotices
 import io.github.dewitweb.nasbackup.app.gallery.ViewerHost
-import io.github.dewitweb.nasbackup.app.gallery.ViewerRequest
 import io.github.dewitweb.nasbackup.app.gallery.viewerRequest
 import io.github.dewitweb.nasbackup.core.media.MediaKind
 import io.github.dewitweb.nasbackup.app.share.ShareEvent
@@ -251,7 +251,8 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(target) { if (target == BackupTargetState.NONE) scheduler.cancelAll() }
         var hasMediaPermission by remember { mutableStateOf(hasMediaPermission()) }
-        var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+        val viewerVm = viewModel { OpenViewerViewModel() }
+        val viewer by viewerVm.request.collectAsStateWithLifecycle()
         val manageMediaDeclined by container.settings.manageMediaDeclined.collectAsStateWithLifecycle(initialValue = true)
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
@@ -418,10 +419,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) {
-            showDeletionNotices(container.deletions.notices, snackbar, resources) { container.deletions.undo(it) }
+            showDeletionNotices(container.deletions, snackbar, resources)
         }
         LaunchedEffect(Unit) {
-            showBatchNotices(container.deletions.batchNotices, snackbar, resources) { container.deletions.undo(it) }
+            showBatchNotices(container.deletions, snackbar, resources)
         }
         LaunchedEffect(phoneVm) {
             showExcludeNotices(phoneVm.excludeNotices, snackbar, resources) { phoneVm.undoExclude(it) }
@@ -484,6 +485,7 @@ class MainActivity : ComponentActivity() {
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             val localOnly = target == BackupTargetState.NONE
+            val tabBack = viewer == null && missingGroup == null
             Column(Modifier.padding(padding)) {
                 if (target == BackupTargetState.INCOMPLETE && shownTab != Tab.SETTINGS) CheckSettingsBanner(onOpenSettings = { selectTab(Tab.SETTINGS) })
                 val modifier = Modifier.weight(1f)
@@ -493,7 +495,7 @@ class MainActivity : ComponentActivity() {
                         state = phoneVm.state.collectAsStateWithLifecycle().value,
                         hasMediaPermission = hasMediaPermission,
                         onRequestPermission = requestPermission,
-                        onOpen = { item -> viewer = phoneVm.state.value.viewerRequest(item) },
+                        onOpen = { item -> viewerVm.open(phoneVm.state.value.viewerRequest(item)) },
                         onToggleLock = phoneVm::toggleLock,
                         onViewChange = phoneVm::showByFolder,
                         onToggleSort = phoneVm::toggleFolderSort,
@@ -511,6 +513,7 @@ class MainActivity : ComponentActivity() {
                         showStatus = !localOnly,
                         onDeleteSelected = phoneVm::deleteSelected,
                         onExcludeSelected = phoneVm::excludeSelected,
+                        backEnabled = tabBack,
                     )
                     Tab.NAS -> NasGalleryScreen(
                         state = nasVm.state.collectAsStateWithLifecycle().value,
@@ -518,7 +521,7 @@ class MainActivity : ComponentActivity() {
                         onUp = nasVm::up,
                         onRetry = nasVm::retry,
                         onOpenSettings = { selectTab(Tab.SETTINGS) },
-                        onOpen = { media -> viewer = nasVm.state.value.viewerRequest(media) },
+                        onOpen = { media -> viewerVm.open(nasVm.state.value.viewerRequest(media)) },
                         modifier = modifier,
                         onLoadMore = nasVm::loadMore,
                         onToggleLock = { nasVm.toggleLock(it.path) },
@@ -543,6 +546,7 @@ class MainActivity : ComponentActivity() {
                         onCancelIndex = { nasIndexVm.cancel() },
                         onResumeIndex = { nasIndexVm.resume() },
                         onDiscardIndex = { id, generation -> nasIndexVm.discard(id, generation) },
+                        backEnabled = tabBack,
                     )
                     Tab.STATUS -> StatusScreen(
                         state = statusVm.state.collectAsStateWithLifecycle().value,
@@ -583,6 +587,7 @@ class MainActivity : ComponentActivity() {
                         blockScreenCapture = blockScreenCapture,
                         onOpenExclusions = { showExclusions = true },
                         exclusionsSummary = exclusionsSummary,
+                        backEnabled = tabBack,
                         onBlockScreenCaptureChange = { block ->
                             scope.launch {
                                 try {
@@ -636,7 +641,8 @@ class MainActivity : ComponentActivity() {
                 onSetManageMediaDeclined = { container.settings.setManageMediaDeclined(it) },
                 snackbar = snackbar,
                 share = share,
-                onClose = { viewer = null },
+                onClose = viewerVm::close,
+                onShown = { viewerVm.shown(it.id) },
             )
         }
         ShareProgressDialog(share)

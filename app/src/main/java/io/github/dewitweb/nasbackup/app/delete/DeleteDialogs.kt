@@ -34,25 +34,33 @@ import io.github.dewitweb.nasbackup.app.update.UpdatePendingException
 import io.github.dewitweb.nasbackup.core.media.RecycleBin
 import io.github.dewitweb.nasbackup.core.media.RemoveResultUnknown
 import io.github.dewitweb.nasbackup.core.remote.RemoveRefusedException
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** Shows each deletion notice; a newer notice replaces the one shown. Scheduled deletions offer undo. */
-suspend fun showDeletionNotices(notices: Flow<DeletionNotice>, snackbar: SnackbarHostState, resources: Resources, undo: (Long) -> Unit) {
-    notices.collectLatest { notice ->
+suspend fun showDeletionNotices(deletions: DeletionController, snackbar: SnackbarHostState, resources: Resources) {
+    deletions.notices.collectLatest { notice ->
         snackbar.currentSnackbarData?.dismiss()
         when (notice) {
-            is DeletionNotice.Scheduled -> {
-                val result = snackbar.showSnackbar(
-                    resources.getString(scheduledMessage(notice.plan)),
-                    actionLabel = resources.getString(R.string.delete_undo),
-                    duration = SnackbarDuration.Short,
-                )
-                if (result == SnackbarResult.ActionPerformed) undo(notice.ticket)
+            is DeletionNotice.Scheduled -> showUndo(deletions, notice.ticket, snackbar, resources, resources.getString(scheduledMessage(notice.plan)))
+            is DeletionNotice.Finished -> {
+                snackbar.showSnackbar(resources.getString(finishedMessage(notice.result)), duration = SnackbarDuration.Long)
+                deletions.seen(notice)
             }
-            is DeletionNotice.Finished -> snackbar.showSnackbar(resources.getString(finishedMessage(notice.result)), duration = SnackbarDuration.Long)
         }
     }
+}
+
+/** Offers undo for [ticket]; the message goes away at once when the deletion can no longer be undone. */
+private suspend fun showUndo(deletions: DeletionController, ticket: Long, snackbar: SnackbarHostState, resources: Resources, text: String) = coroutineScope {
+    val message = launch {
+        val result = snackbar.showSnackbar(text, actionLabel = resources.getString(R.string.delete_undo), duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) deletions.undo(ticket)
+    }
+    deletions.undoableTickets.first { ticket !in it }
+    message.cancel()
 }
 
 fun scheduledMessage(plan: DeletePlan): Int = when {
@@ -365,19 +373,15 @@ fun batchFinishedText(resources: Resources, notice: BatchNotice.Finished): Strin
 }
 
 /** Shows each grouped-delete notice; a newer notice replaces the one shown. A scheduled group offers one undo for all. */
-suspend fun showBatchNotices(notices: Flow<BatchNotice>, snackbar: SnackbarHostState, resources: Resources, undo: (Long) -> Unit) {
-    notices.collectLatest { notice ->
+suspend fun showBatchNotices(deletions: DeletionController, snackbar: SnackbarHostState, resources: Resources) {
+    deletions.batchNotices.collectLatest { notice ->
         snackbar.currentSnackbarData?.dismiss()
         when (notice) {
-            is BatchNotice.Scheduled -> {
-                val result = snackbar.showSnackbar(
-                    batchScheduledText(resources, notice.plan.summary),
-                    actionLabel = resources.getString(R.string.delete_undo),
-                    duration = SnackbarDuration.Short,
-                )
-                if (result == SnackbarResult.ActionPerformed) undo(notice.ticket)
+            is BatchNotice.Scheduled -> showUndo(deletions, notice.ticket, snackbar, resources, batchScheduledText(resources, notice.plan.summary))
+            is BatchNotice.Finished -> {
+                snackbar.showSnackbar(batchFinishedText(resources, notice), duration = SnackbarDuration.Long)
+                deletions.seen(notice)
             }
-            is BatchNotice.Finished -> snackbar.showSnackbar(batchFinishedText(resources, notice), duration = SnackbarDuration.Long)
         }
     }
 }

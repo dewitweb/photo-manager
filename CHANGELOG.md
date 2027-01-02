@@ -18,6 +18,10 @@
 
 ### Fixes
 - Pending and failed files of an extra folder you removed from the settings, and videos while Include videos is off, no longer stay in the counts of the Status tab.
+- A full-screen photo or video stays open when you rotate the phone. Before, the app went back to the list.
+- After you rotate the phone, Back closes the full-screen photo first and then the open folder.
+- In the differences, Keep stays on the same file. Before, the text above the photo was about the next file and the buttons stopped working.
+- After you rotate the phone, the message after a delete stays, with Undo for as long as it works. Before, the message was gone but the delete went on.
 - An interrupted restore can continue on Android 13 or older; before, it stopped without a message.
 - Thumbnails of NAS videos without a Synology thumbnail can load on Android 11 and 12.
 - Test connection reports a backup folder with `.` or `..` in its path instead of crashing.

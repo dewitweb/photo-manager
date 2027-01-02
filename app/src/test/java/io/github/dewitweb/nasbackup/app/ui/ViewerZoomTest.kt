@@ -276,10 +276,30 @@ class ViewerZoomTest {
     }
 
     @Test
+    fun regression_a_swipe_that_Android_cancels_does_not_delete_or_lock() {
+        show()
+        listOf(-0.06f, 0.06f).forEach { step ->
+            touch {
+                down(center)
+                repeat(8) { moveBy(Offset(width * step, 0f)) }
+                cancel()
+            }
+            compose.waitForIdle()
+        }
+        assertEquals(emptyList<String>(), events)
+        touch { swipeLeft() }
+        assertEquals(listOf("delete id2"), events)
+    }
+
+    @Test
     fun a_rotated_screen_starts_unzoomed_on_the_same_photo() {
         val restoration = StateRestorationTester(compose)
         var width by mutableStateOf(300.dp)
-        restoration.setContent { MediaViewer(ViewerRequest(items, startIndex = 0), onClose = {}, modifier = Modifier.width(width)) }
+        // Kept outside the screen, as the app does.
+        var request = ViewerRequest(items, startIndex = 0)
+        restoration.setContent {
+            MediaViewer(request, onClose = {}, modifier = Modifier.width(width), onShown = { request = request.copy(startIndex = items.indexOf(it)) })
+        }
         compose.onNodeWithTag("viewer").performTouchInput { swipeUp() }
         waitForPhoto("id2")
         touch { doubleClick() }
