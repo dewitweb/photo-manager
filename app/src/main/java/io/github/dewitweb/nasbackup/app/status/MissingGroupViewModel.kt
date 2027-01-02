@@ -81,7 +81,7 @@ class MissingGroupViewModel(
     private val check: suspend (BackupFileEntity) -> MissingBlock?,
     /** Queues the restore of the NAS copy alone, as its own restore. */
     private val restore: suspend (BackupFileEntity) -> MissingRestore,
-    /** Why a new backup would not copy the file (see [backupBlock]); null when it would. Its reason wins over [check] for a backup. */
+    /** Why a new backup would not copy the file (see [backupBlock]); null when it would. Its reason wins over [check] for a backup, except FAILED: then the reason is not known. */
     private val backUpBlock: suspend (BackupFileEntity) -> MissingBlock?,
     /** Queues the phone file for a new backup; null when queued. */
     private val backUpAgain: suspend (BackupFileEntity) -> MissingBlock?,
@@ -159,7 +159,8 @@ class MissingGroupViewModel(
         child {
             var workId: UUID? = null
             val block = try {
-                (if (action == MissingAction.BACK_UP) backUpBlock(item) else null) ?: check(item).also { ensureActive() } ?: when (action) {
+                val skip = if (action == MissingAction.BACK_UP) backUpBlock(item) else null
+                skip.takeIf { it != MissingBlock.FAILED } ?: check(item).also { ensureActive() } ?: skip ?: when (action) {
                     MissingAction.RESTORE -> restore(item).let { started ->
                         workId = started.workId
                         started.block ?: if (started.workId == null) MissingBlock.FAILED else null

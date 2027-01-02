@@ -153,6 +153,21 @@ class MissingGroupViewModelTest {
     }
 
     @Test
+    fun `regression - while the exclusions cannot be read the check's reason is told, and nothing is queued without one`() {
+        val vm = opened(MissingPhotoGroupKind.NAS_GONE, row("a", BackupStatus.NAS_GONE))
+        backupBlock = MissingBlock.FAILED
+        block = MissingBlock.SURVIVOR_GONE
+        vm.act("a", MissingAction.BACK_UP)
+        assertEquals("a" to MissingBlock.SURVIVOR_GONE, vm.state.value!!.block)
+
+        block = null
+        vm.act("a", MissingAction.BACK_UP)
+        assertEquals("a" to MissingBlock.FAILED, vm.state.value!!.block)
+        assertTrue(vm.state.value!!.marks.isEmpty())
+        assertEquals(listOf("check:a", "check:a"), calls)
+    }
+
+    @Test
     fun `a backup again resolves only on a confirmed NAS copy and a failure keeps the item`() {
         val vm = opened(MissingPhotoGroupKind.NAS_GONE, row("a", BackupStatus.NAS_GONE), row("b", BackupStatus.NAS_GONE))
         vm.act("a", MissingAction.BACK_UP)
